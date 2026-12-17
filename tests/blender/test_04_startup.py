@@ -36,8 +36,11 @@ def _inspect(blend_path: Path) -> dict:
     output = (result.stdout or "") + "\n" + (result.stderr or "")
     assert result.returncode == 0, f"inspect failed for {blend_path}:\n{output}"
     assert BEGIN in output and END in output, f"inspect produced no snapshot:\n{output}"
-    payload = output.split(BEGIN, 1)[1].split(END, 1)[0].strip()
-    return json.loads(payload)
+    payload = output.split(BEGIN, 1)[1].split(END, 1)[0]
+    start = payload.find("{")
+    assert start != -1, f"inspect produced no JSON object:\n{output}"
+    value, _end = json.JSONDecoder().raw_decode(payload[start:])
+    return value
 
 
 def _generate(output: Path) -> dict:
