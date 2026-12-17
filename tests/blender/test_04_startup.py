@@ -44,31 +44,36 @@ def _generate(output: Path) -> dict:
     script = repo_root() / "tools" / "make_startup.py"
     # make_startup.py needs a real window: area_close hangs in background mode (-b).
     # On Linux CI the whole test job runs under xvfb-run.
-    result = subprocess.run(
-        [
-            blender_binary(),
-            "--factory-startup",
-            "--window-geometry",
-            "0",
-            "0",
-            "1440",
-            "900",
-            "--python-exit-code",
-            "1",
-            "--python",
-            str(script),
-            "--",
-            "--output",
-            str(output),
-            "--no-mirror",
-        ],
-        cwd=str(repo_root()),
-        env=os.environ.copy(),
-        capture_output=True,
-        text=True,
-        timeout=150,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [
+                blender_binary(),
+                "--factory-startup",
+                "--window-geometry",
+                "0",
+                "0",
+                "1440",
+                "900",
+                "--python-exit-code",
+                "1",
+                "--python",
+                str(script),
+                "--",
+                "--output",
+                str(output),
+                "--no-mirror",
+            ],
+            cwd=str(repo_root()),
+            env=os.environ.copy(),
+            capture_output=True,
+            text=True,
+            timeout=150,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AssertionError(
+            f"make_startup timed out\nstdout:\n{exc.stdout}\nstderr:\n{exc.stderr}"
+        ) from exc
     output_text = (result.stdout or "") + "\n" + (result.stderr or "")
     assert result.returncode == 0, f"make_startup failed:\n{output_text}"
     assert output.is_file(), f"make_startup did not write {output}\n{output_text}"

@@ -52,9 +52,12 @@ def _close_extra_areas(window: object, screen: object) -> None:
             return
         targets = [area for area in areas if area.type != "VIEW_3D"]
         target = targets[0] if targets else areas[-1]
+        target_type = target.type
         region = next((r for r in target.regions if r.type == "WINDOW"), None)
+        print(f"[make_startup] closing {target_type}", flush=True)
         with bpy.context.temp_override(window=window, screen=screen, area=target, region=region):
             result = bpy.ops.screen.area_close()
+        print(f"[make_startup] closed {target_type}: {result}", flush=True)
         if result != {"FINISHED"}:
             raise RuntimeError(f"screen.area_close failed: {result}")
     raise RuntimeError("could not reduce the layout to one 3D Viewport area")
@@ -77,7 +80,9 @@ def build_startup(output: Path) -> None:
             "on headless Linux run it under xvfb-run"
         )
 
+    print("[make_startup] resetting to empty factory settings", flush=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    print("[make_startup] reset done", flush=True)
 
     scene = bpy.context.scene
     # Millimetres in the UI, metres internally (docs/CONVENTIONS.md).
@@ -88,6 +93,11 @@ def build_startup(output: Path) -> None:
 
     window = bpy.context.window_manager.windows[0]
     screen = window.screen
+    print(
+        "[make_startup] closing factory areas, have",
+        [(a.type, a.width, a.height) for a in screen.areas],
+        flush=True,
+    )
     _close_extra_areas(window, screen)
 
     if len(screen.areas) != 1 or screen.areas[0].type != "VIEW_3D":
@@ -158,6 +168,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def _finish() -> None:
         try:
+            print("[make_startup] window ready", flush=True)
             build_startup(output)
             print(f"Wrote {output}", flush=True)
             if not no_mirror:
@@ -170,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
             os._exit(1)
         bpy.ops.wm.quit_blender()
 
+    print("[make_startup] scheduling build in the Blender window", flush=True)
     bpy.app.timers.register(_finish, first_interval=1.5)
     return 0
 
