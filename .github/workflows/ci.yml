@@ -40,8 +40,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 \
             libxkbcommon0 libsm6 libice6 libx11-6 libxext6 libxrandr2 \
-            libxcursor1 libxinerama1 \
-            libgl1-mesa-dri libwayland-client0 libwayland-egl1 xvfb xauth
+            libxcursor1 libxinerama1
 
       - name: Install dev tools
         run: python -m pip install -r requirements-dev.txt
@@ -61,13 +60,4 @@ jobs:
 
       # CPU rendering only: no GPU is available or requested in CI.
       - name: Test (unit + headless Blender, CPU rendering only)
-        if: runner.os != 'Linux'
         run: make test
-
-      # make_startup.py needs a real window (area_close hangs in -b), so Linux runs the
-      # Blender tests on a virtual X display.
-      - name: Test (unit + headless Blender under Xvfb, CPU rendering only)
-        if: runner.os == 'Linux'
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" make test

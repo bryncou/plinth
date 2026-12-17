@@ -42,18 +42,12 @@ def _inspect(blend_path: Path) -> dict:
 
 def _generate(output: Path) -> dict:
     script = repo_root() / "tools" / "make_startup.py"
-    # make_startup.py needs a real window: area_close hangs in background mode (-b).
-    # On Linux CI the whole test job runs under xvfb-run.
     try:
         result = subprocess.run(
             [
                 blender_binary(),
+                "-b",
                 "--factory-startup",
-                "--window-geometry",
-                "0",
-                "0",
-                "1440",
-                "900",
                 "--python-exit-code",
                 "1",
                 "--python",
@@ -67,7 +61,7 @@ def _generate(output: Path) -> dict:
             env=os.environ.copy(),
             capture_output=True,
             text=True,
-            timeout=150,
+            timeout=120,
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
