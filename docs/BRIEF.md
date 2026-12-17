@@ -1,28 +1,27 @@
+# Plinth project brief
+
 Plinth is a free, open-source product renderer for industrial designers, built on Blender 5.2 LTS + Cycles.
 
-Users:
+**Users:**
+- consultancy industrial designers (CMF colourways, client reviews);
+- freelancers and students on MacBooks;
+- in-house CMF leads.
 
-consultancy industrial designers (CMF colourways, client reviews);
-freelancers and students on MacBooks;
-in-house CMF leads.
-Principles:
+**Principles:**
+1. The live path-traced view is the app. There is no preview-vs-render split.
+2. Drag-and-drop is the main verb.
+3. Place lights by result: click where the highlight should be.
+4. Progressive disclosure: swatch → simple finish (≤6 controls) → Advanced → node graph.
+5. Photographic language: EV, Kelvin, mm, f-stop.
+6. Import is a feature: STEP that just works, and update-geometry that never loses work.
+7. Never show Blender unless the user opens the "Open in Blender" escape hatch.
 
-The live path-traced view is the app. There is no preview-vs-render split.
-Drag-and-drop is the main verb.
-Place lights by result: click where the highlight should be.
-Progressive disclosure: swatch → simple finish (≤6 controls) → Advanced → node graph.
-Photographic language: EV, Kelvin, mm, f-stop.
-Import is a feature: STEP that just works, and update-geometry that never loses work.
-Never show Blender unless the user opens the "Open in Blender" escape hatch.
-Layout: top bar (Import, tools, search, Render) · left: Library (Finishes, Lighting, Backdrops, Textures) above the Scene tree · centre: live Cycles view with a small HUD · right: contextual Inspector · bottom: Shots filmstrip + Variants.
+**Layout:** top bar (Import, tools, search, Render) · left: Library (Finishes, Lighting, Backdrops, Textures) above the Scene tree · centre: live Cycles view with a small HUD · right: contextual Inspector · bottom: Shots filmstrip + Variants.
 
-Licences:
-
-Code is GPL-3.0-or-later.
-Assets are CC0 or self-made only, and recorded in assets/LICENSES.md.
-OCCT (LGPL) runs in a separate importer process.
-Non-goals
-Building any UI beyond the placeholder, any CAD import, or any materials.
+**Licences:**
+- Code is GPL-3.0-or-later.
+- Assets are CC0 or self-made only, and recorded in `assets/LICENSES.md`.
+- OCCT (LGPL) runs in a separate importer process.
 
 ---
 

@@ -46,6 +46,7 @@ def test_ci_workflow_matrix_cache_and_commands() -> None:
         "reuse lint",
         "CPU rendering only",
         "tools/BLENDER_VERSION",
+        "xvfb-run",
     ):
         assert needle in workflow, f"ci.yml missing {needle!r}"
 
@@ -79,7 +80,8 @@ def test_make_startup_tool_defaults_and_args() -> None:
     assert make_startup.ADDON_TEMPLATE_DIR != make_startup.MIRROR_TEMPLATE_DIR
     assert make_startup.script_args(["--output", "x.blend"]) == ["--output", "x.blend"]
     source = (REPO_ROOT / "tools" / "make_startup.py").read_text(encoding="utf-8")
-    assert "screen_full_area" in source
+    assert "area_close" in source
+    assert "bpy.app.background" in source
     assert "save_version = 0" in source
     assert "MILLIMETERS" in source
     assert "CYCLES" in source

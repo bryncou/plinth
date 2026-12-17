@@ -18,6 +18,7 @@ path = [
     "app_template/plinth_studio/startup.blend",
     "tests/data/.gitkeep",
     "handback/.gitkeep",
+    "handback/img/STAGE-00/startup-gui.png",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Plinth contributors"

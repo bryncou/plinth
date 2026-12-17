@@ -56,7 +56,7 @@ notices-check:
 
 startup:
 	@test -n "$(BLENDER)" || { echo "Could not locate Blender. Run: $(PYTHON) tools/fetch_blender.py" >&2; exit 1; }
-	"$(BLENDER)" -b --factory-startup --python tools/make_startup.py
+	"$(BLENDER)" --factory-startup --window-geometry 0 0 1440 900 --python-exit-code 1 --python tools/make_startup.py
 
 package:
 	$(PYTHON) tools/package_extension.py
