@@ -132,9 +132,11 @@ for CAD-side plugins; Stage 00 makes no network calls at runtime).
   `plinth.hello` runs and is undoable, Cycles availability + 64×64/4-sample CPU render under 60 s,
   and deterministic `startup.blend` generation (two runs, plus committed copies in sync).
 - CI (`.github/workflows/ci.yml`): Ubuntu (`ubuntu-latest`), Windows (`windows-latest`), macOS
-  arm64 (`macos-14`); Python 3.12 dev tools; caches `~/.cache/plinth/blender` keyed by OS/arch and
-  the pinned version/checksums; runs `make lint` (including `reuse lint` and notices check) and
-  `make test` with CPU rendering only (no GPU).
+  arm64 (`macos-15`; GitHub retired the `macos-14` image in 2026 and rejects it as
+  "configuration not supported", while `macos-15` is the current standard arm64 M1 runner);
+  Python 3.12 dev tools; caches `~/.cache/plinth/blender` keyed by OS/arch and the pinned
+  version/checksums; runs `make lint` (including `reuse lint` and notices check) and `make test`
+  with CPU rendering only (no GPU).
 - Blender is pinned to **5.2.6 LTS** in `tools/BLENDER_VERSION`; `tools/blender-5.2.6.sha256`
   holds the official checksums; `tools/fetch_blender.py` downloads (resuming partial files),
   verifies and caches the build under `~/.cache/plinth/blender` (override with `PLINTH_CACHE`).

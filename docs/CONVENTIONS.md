@@ -200,7 +200,7 @@ hatch and in developer docs.
   honest acceptance table, evidence, deviations, known issues, the last 40 lines of `make test`,
   and answers or questions for the PM. Screenshots go under `handback/img/STAGE-XX/`.
 - Run `make lint` and `make test` before handback; CI must be green on Ubuntu, Windows and macOS
-  (arm64). CI uses CPU rendering only.
+  (arm64; GitHub retired `macos-14` in 2026, so CI uses `macos-15`). CI uses CPU rendering only.
 
 
 

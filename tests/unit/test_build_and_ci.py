@@ -38,7 +38,7 @@ def test_ci_workflow_matrix_cache_and_commands() -> None:
     for needle in (
         "ubuntu-latest",
         "windows-latest",
-        "macos-14",
+        "macos-15",
         "actions/cache",
         "~/.cache/plinth/blender",
         "make lint",

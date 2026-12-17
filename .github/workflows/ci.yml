@@ -14,7 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-14]
+        # GitHub retired the macos-14 image in 2026 ("configuration not supported");
+        # macos-15 is the current standard macOS arm64 (M1) hosted runner.
+        os: [ubuntu-latest, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
