@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+[project]
+name = "plinth-importer"
+version = "0.0.1"
+description = "Out-of-process CAD import service for Plinth (Stage 02)"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"

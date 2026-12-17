@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+schema_version = "1.0.0"
+
+id = "plinth"
+version = "0.0.1"
+name = "Plinth"
+tagline = "Product visualisation for industrial designers"
+maintainer = "Plinth contributors"
+type = "add-on"
+website = "https://github.com/bryncou/plinth"
+tags = ["Render", "Material", "Lighting"]
+
+blender_version_min = "5.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+copyright = ["2026 Plinth contributors"]
+
+[permissions]
+files = "Import CAD files and read/write finish libraries and renders"
+# Declared now because Stage 11 (LiveLinks) runs a local link server for CAD-side plugins.
+network = "LiveLinks: local link server for CAD-side plugins (Stage 11)"
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "*.pyc", ".*"]

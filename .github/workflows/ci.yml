@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-14]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHON: python
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install Linux runtime libraries for headless Blender
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 \
+            libxkbcommon0 libsm6 libice6 libx11-6 libxext6 libxrandr2 \
+            libxcursor1 libxinerama1
+
+      - name: Install dev tools
+        run: python -m pip install -r requirements-dev.txt
+
+      # Cache the verified Blender 5.2.6 build between runs (keyed by OS/arch and pin).
+      - name: Cache Blender download
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/plinth/blender
+          key: ${{ runner.os }}-${{ runner.arch }}-blender-${{ hashFiles('tools/BLENDER_VERSION', 'tools/blender-*.sha256') }}
+
+      - name: Lint (ruff, mypy, reuse, notices)
+        run: make lint
+
+      - name: REUSE lint
+        run: python -m reuse lint
+
+      # CPU rendering only: no GPU is available or requested in CI.
+      - name: Test (unit + headless Blender, CPU rendering only)
+        run: make test

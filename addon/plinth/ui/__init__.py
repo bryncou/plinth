@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Blender UI for Plinth: operators, panels and (later) gizmos.
+
+Only placeholder registration lives here in Stage 00; the studio shell arrives in Stage 01.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import bpy
+
+
+class PLINTH_OT_hello(bpy.types.Operator):
+    """Placeholder operator proving that registration works."""
+
+    bl_idname = "plinth.hello"
+    bl_label = "Hello Plinth"
+    bl_description = "Placeholder operator: confirms the Plinth extension is registered"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        self.report({"INFO"}, "Hello from Plinth")
+        return {"FINISHED"}
+
+
+class PLINTH_PT_hello(bpy.types.Panel):
+    """Placeholder N-panel proving that a panel registers."""
+
+    bl_label = "Plinth"
+    bl_idname = "PLINTH_PT_hello"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Plinth"
+
+    def draw(self, context):
+        self.layout.operator(PLINTH_OT_hello.bl_idname)
+
+
+classes: tuple[type[Any], ...] = (PLINTH_OT_hello, PLINTH_PT_hello)
+
+
+def register() -> None:
+    """Register UI classes. Idempotent: classes already registered are skipped."""
+    for cls in classes:
+        if not cls.is_registered:
+            bpy.utils.register_class(cls)
+
+
+def unregister() -> None:
+    """Unregister UI classes. Idempotent: classes not registered are skipped."""
+    for cls in reversed(classes):
+        if cls.is_registered:
+            bpy.utils.unregister_class(cls)

@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Development tools for linting, unit tests and licence compliance.
+# Blender itself is fetched by tools/fetch_blender.py, not from PyPI.
+pytest==8.4.2
+ruff==0.17.8
+mypy==1.19.1
+reuse==5.1.1
+tomli==2.5.0; python_version < "3.11"

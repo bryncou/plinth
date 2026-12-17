@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Workspace-wide tool configuration. The Blender extension itself is built from
+# addon/plinth/blender_manifest.toml; the import service has its own pyproject.toml.
+
+[project]
+name = "plinth-workspace"
+version = "0.0.1"
+description = "Plinth: product visualisation on Blender 5.2 LTS + Cycles"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+authors = [{ name = "Plinth contributors" }]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = [
+    ".venv",
+    "addon/plinth/_vendor",
+    "addon/plinth/assets",
+    "addon/plinth/app_template",
+    "app_template",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+# Deliberately lenient: Blender's bpy API has no type stubs and vendor code is excluded.
+python_version = "3.11"
+ignore_missing_imports = true
+follow_imports = "silent"
+check_untyped_defs = false
+disallow_untyped_defs = false
+warn_return_any = false
+warn_unused_ignores = false
+exclude = [
+    "(^|/)\\.venv/",
+    "(^|/)_vendor/",
+    "(^|/)app_template/",
+    "(^|/)assets/",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+addopts = "-ra"
