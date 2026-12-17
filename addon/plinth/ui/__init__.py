@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Blender UI for Plinth: operators, panels and (later) gizmos.
 
-Only placeholder registration lives here in Stage 00; the studio shell arrives in Stage 01.
+Stage 01 registers the placeholder plus the Studio operators; the template-only Studio shell
+classes are registered by ``plinth.ui.studio_shell`` when the app template activates.
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ from __future__ import annotations
 from typing import Any
 
 import bpy
+
+from .studio_ops import studio_operator_classes
 
 
 class PLINTH_OT_hello(bpy.types.Operator):
@@ -38,7 +41,7 @@ class PLINTH_PT_hello(bpy.types.Panel):
         self.layout.operator(PLINTH_OT_hello.bl_idname)
 
 
-classes: tuple[type[Any], ...] = (PLINTH_OT_hello, PLINTH_PT_hello)
+classes: tuple[type[Any], ...] = (PLINTH_OT_hello, PLINTH_PT_hello, *studio_operator_classes)
 
 
 def register() -> None:
@@ -49,7 +52,15 @@ def register() -> None:
 
 
 def unregister() -> None:
-    """Unregister UI classes. Idempotent: classes not registered are skipped."""
+    """Unregister UI classes and restore stock Blender UI if Studio is active."""
+    import sys
+
+    shell = sys.modules.get(f"{__name__}.studio_shell")
+    if shell is not None:
+        try:
+            shell.unregister_template_ui()
+        except Exception:  # noqa: BLE001
+            pass
     for cls in reversed(classes):
         if cls.is_registered:
             bpy.utils.unregister_class(cls)

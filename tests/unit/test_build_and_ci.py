@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from helpers import IMPORTER_ROOT, REPO_ROOT, load_toml, load_tool
+from helpers import EXTENSION_DIR, IMPORTER_ROOT, REPO_ROOT, load_toml, load_tool
 
 package_extension = load_tool("plinth_package_extension", "package_extension.py")
 make_startup = load_tool("plinth_make_startup", "make_startup.py")
@@ -73,7 +73,7 @@ def test_package_extension_tool() -> None:
 
 
 def test_make_startup_tool_defaults_and_args() -> None:
-    assert make_startup.TEMPLATE_NAME == "Plinth"
+    assert make_startup.TEMPLATE_NAME == "Studio"
     assert make_startup.ADDON_TEMPLATE_DIR.name == "plinth_studio"
     assert make_startup.MIRROR_TEMPLATE_DIR.name == "plinth_studio"
     assert make_startup.ADDON_TEMPLATE_DIR != make_startup.MIRROR_TEMPLATE_DIR
@@ -83,6 +83,40 @@ def test_make_startup_tool_defaults_and_args() -> None:
     assert "open_mainfile" in source
     assert "show_fullscreen" in source
     assert "save_version = 0" in source
-    assert "MILLIMETERS" in source
-    assert "CYCLES" in source
+    assert "apply_studio_defaults" in source
+    assert "SAMPLE_BODY_SIZE" in source
+    assert "bpy.ops.screen.area_split" in source
+    assert "screen.screen_full_area" not in source
+    assert "bpy.ops.screen.area_close" not in source
+    assert "bpy.ops.screen.area_join" not in source
+    assert "apply_studio_defaults" in source
     assert make_startup.SEED_FILE.is_file()
+    assert (make_startup.ADDON_TEMPLATE_DIR / "VERSION").is_file()
+
+
+def test_studio_shell_tests_are_wired() -> None:
+    studio_ops = (EXTENSION_DIR / "ui" / "studio_ops.py").read_text(encoding="utf-8")
+    for op in (
+        "plinth.open_studio",
+        "plinth.open_in_blender",
+        "plinth.back_to_studio",
+        "plinth.studio_defaults",
+        "plinth.select",
+        "plinth.move",
+        "plinth.studio_locked",
+        "plinth.place_highlight",
+        "plinth.frame_all",
+        "plinth.frame_selected",
+        "plinth.zoom_in",
+        "plinth.zoom_out",
+    ):
+        assert op in studio_ops, f"studio_ops.py missing {op}"
+    shell = (EXTENSION_DIR / "ui" / "studio_shell.py").read_text(encoding="utf-8")
+    assert "from bl_app_override.helpers import AppOverrideState" in shell
+    assert "class_filter" in shell
+    assert "GIZMO_GT_button_2d" in shell
+    draw = (EXTENSION_DIR / "ui" / "studio_draw.py").read_text(encoding="utf-8")
+    assert "gpu" in draw and "blf" in draw
+    assert "GIZMO_GT_button_2d" in shell
+    theme = (EXTENSION_DIR / "ui" / "theme.py").read_text(encoding="utf-8")
+    assert "Stage 01b" in theme and "ui/tokens.py" in theme

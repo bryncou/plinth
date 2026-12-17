@@ -16,8 +16,43 @@ BEGIN = "PLINTH_STARTUP_JSON_BEGIN"
 END = "PLINTH_STARTUP_JSON_END"
 
 
+def _world_image_path(scene: bpy.types.Scene) -> str | None:
+    world = scene.world
+    if world is None or world.node_tree is None:
+        return None
+    for node in world.node_tree.nodes:
+        if node.type == "TEX_ENVIRONMENT" and node.image is not None:
+            return node.image.filepath
+    return None
+
+
+def _area_snapshot(area) -> dict:
+    data = {
+        "type": area.type,
+        "x": area.x,
+        "y": area.y,
+        "width": area.width,
+        "height": area.height,
+    }
+    if area.type == "VIEW_3D":
+        space = area.spaces.active
+        data.update(
+            {
+                "shading": space.shading.type,
+                "show_region_header": space.show_region_header,
+                "show_region_tool_header": space.show_region_tool_header,
+                "show_region_toolbar": space.show_region_toolbar,
+                "show_region_ui": space.show_region_ui,
+                "show_overlays": space.overlay.show_overlays,
+                "show_gizmo": space.show_gizmo,
+            }
+        )
+    return data
+
+
 def snapshot() -> dict:
     scene = bpy.context.scene
+    cycles = scene.cycles
     return {
         "objects": sorted([obj.name, obj.type] for obj in bpy.data.objects),
         "scene": {
@@ -25,6 +60,20 @@ def snapshot() -> dict:
             "scale_length": scene.unit_settings.scale_length,
             "length_unit": scene.unit_settings.length_unit,
             "render_engine": scene.render.engine,
+            "cycles_device": cycles.device,
+            "samples": cycles.samples,
+            "preview_samples": cycles.preview_samples,
+            "use_denoising": cycles.use_denoising,
+            "denoiser": cycles.denoiser,
+            "use_preview_denoising": cycles.use_preview_denoising,
+            "preview_denoiser": cycles.preview_denoiser,
+            "use_adaptive_sampling": cycles.use_adaptive_sampling,
+            "use_preview_adaptive_sampling": cycles.use_preview_adaptive_sampling,
+            "view_transform": scene.view_settings.view_transform,
+            "exposure": scene.view_settings.exposure,
+            "world": scene.world.name if scene.world else None,
+            "world_image": _world_image_path(scene),
+            "camera": scene.camera.name if scene.camera else None,
         },
         "active_screen": bpy.context.screen.name if bpy.context.screen else None,
         "workspaces": [
@@ -36,16 +85,8 @@ def snapshot() -> dict:
                 {
                     "name": screen.name,
                     "show_fullscreen": screen.show_fullscreen,
-                    "areas": [
-                        {
-                            "type": area.type,
-                            "x": area.x,
-                            "y": area.y,
-                            "width": area.width,
-                            "height": area.height,
-                        }
-                        for area in screen.areas
-                    ],
+                    "show_statusbar": screen.show_statusbar,
+                    "areas": [_area_snapshot(area) for area in screen.areas],
                 }
                 for screen in bpy.data.screens
             ],

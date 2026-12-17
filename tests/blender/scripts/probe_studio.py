@@ -1,0 +1,256 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Headless fresh-user probe for the Stage 01 Studio shell.
+
+Run as: blender -b --factory-startup --python probe_studio.py -- <extension module>
+Prints STUDIO_PROBE_OK on success; any failed assertion exits non-zero.
+"""
+
+from __future__ import annotations
+
+import importlib
+import sys
+
+import bpy
+
+
+def _module_arg() -> str:
+    raw = sys.argv
+    values = raw[raw.index("--") + 1 :] if "--" in raw else []
+    if not values:
+        raise SystemExit("usage: ... -- <extension module>")
+    return values[0]
+
+
+def _studio_modules(module_name: str):
+    installer = importlib.import_module(f"{module_name}.template_installer")
+    core = importlib.import_module(f"{module_name}.core.studio")
+    defaults = importlib.import_module(f"{module_name}.ui.defaults")
+    ops = importlib.import_module(f"{module_name}.ui.studio_ops")
+    shell = importlib.import_module(f"{module_name}.ui.studio_shell")
+    return installer, core, defaults, ops, shell
+
+
+def _check_template_installation(module_name: str, installer) -> None:
+    destination = installer.installed_template_dir()
+    for name in ("__init__.py", "startup.blend", "VERSION"):
+        assert (destination / name).is_file(), f"missing installed template file {name}"
+    assert installer.installed_version(destination) == installer.bundled_version()
+    assert installer.ensure_template_installed() == "unchanged"
+
+    (destination / "VERSION").write_text("0.0.0", encoding="utf-8")
+    assert installer.ensure_template_installed() == "updated"
+    assert installer.installed_version(destination) == installer.bundled_version()
+
+    (destination / "VERSION").write_text("999.0.0", encoding="utf-8")
+    assert installer.ensure_template_installed() == "unchanged"
+    assert installer.installed_version(destination) == "999.0.0"
+    (destination / "VERSION").write_text("0.0.0", encoding="utf-8")
+    assert installer.ensure_template_installed() == "updated"
+
+
+def _check_studio_layout(core, shell) -> None:
+    window = bpy.context.window_manager.windows[0]
+    screen = window.screen
+    assert screen.name == core.STUDIO_NAME
+    assert window.workspace.name == core.STUDIO_NAME
+    assert [ws.name for ws in bpy.data.workspaces] == [core.STUDIO_NAME]
+    assert [sc.name for sc in bpy.data.screens] == [core.STUDIO_NAME]
+    assert screen.show_fullscreen is False
+    assert screen.show_statusbar is False
+    areas = list(screen.areas)
+    assert len(areas) == 4
+    assert {area.type for area in areas} == {"VIEW_3D"}
+    assert all(
+        area.type not in {"PROPERTIES", "OUTLINER", "DOPESHEET_EDITOR"} for area in areas
+    )
+    for area in areas:
+        space = area.spaces.active
+        assert space.show_region_header is False
+        assert space.show_region_tool_header is False
+        assert space.show_region_toolbar is False
+        assert space.show_region_ui is False
+    # Area order from tools/make_startup.py: centre, bottom, left, right.
+    center_space = areas[0].spaces.active
+    assert center_space.shading.type == "RENDERED"
+    assert center_space.overlay.show_overlays is True
+    assert center_space.overlay.show_text is True
+    for area in areas[1:]:
+        assert area.spaces.active.shading.type == "SOLID"
+
+    # Stock header draw methods are replaced while Studio is active; classes stay registered.
+    for cls in (
+        bpy.types.TOPBAR_HT_upper_bar,
+        bpy.types.VIEW3D_HT_header,
+        bpy.types.VIEW3D_HT_tool_header,
+        bpy.types.STATUSBAR_HT_header,
+    ):
+        assert hasattr(bpy.types, cls.__name__)
+    assert bpy.types.TOPBAR_HT_upper_bar.draw is shell.PLINTH_HT_topbar.draw
+    assert bpy.types.VIEW3D_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
+    assert bpy.types.VIEW3D_HT_tool_header.draw is shell.PLINTH_HT_view3d_header.draw
+    assert bpy.types.STATUSBAR_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
+    assert shell.PLINTH_GGT_navigation in shell._REGISTERED_STUDIO_CLASSES
+    assert shell._DRAW_HANDLE is not None
+    assert bpy.context.preferences.view.show_view_name is False
+    assert bpy.context.preferences.view.show_object_info is False
+
+
+def _check_defaults_and_inspector(core, defaults, ops, shell) -> None:
+    scene = bpy.context.scene
+    expected_device = defaults.detect_cycles_device(bpy.context)
+    assert expected_device in {"GPU", "CPU"}
+    assert scene.render.engine == "CYCLES"
+    assert scene.cycles.device == expected_device
+    assert scene.cycles.use_denoising is True
+    assert scene.cycles.denoiser == "OPENIMAGEDENOISE"
+    assert scene.cycles.use_preview_denoising is True
+    assert scene.cycles.preview_denoiser == "OPENIMAGEDENOISE"
+    assert scene.cycles.use_adaptive_sampling is True
+    assert scene.cycles.use_preview_adaptive_sampling is True
+    assert scene.cycles.preview_samples == 1024
+    assert scene.view_settings.view_transform == "Khronos PBR Neutral"
+    assert scene.view_settings.exposure == 0.0
+    assert scene.unit_settings.system == "METRIC"
+    assert scene.unit_settings.scale_length == 1.0
+    assert scene.unit_settings.length_unit == "MILLIMETERS"
+    assert scene.world is not None and scene.world.name == "Studio Backdrop"
+    image_path = defaults.backdrop_filepath()
+    assert image_path.endswith("studiolights/world/studio.exr")
+    assert any(node.type == "TEX_ENVIRONMENT" for node in scene.world.node_tree.nodes)
+    assert "Speaker Body" in scene.objects and scene.objects["Speaker Body"].type == "MESH"
+    assert "Speaker Driver" in scene.objects
+    device_label = defaults.device_label(bpy.context, scene)
+    assert expected_device in device_label
+    assert core.hud_status_text(0.0, "Apple M5 · GPU") == "EV 0.0  ·  Apple M5 · GPU"
+
+    # Contextual Inspector headings: Scene / Part / Light.
+    assert core.inspector_heading(None, None) == "Scene"
+    speaker = scene.objects["Speaker Body"]
+    assert core.inspector_heading(speaker.name, speaker.type) == "Part: Speaker Body"
+    light_data = bpy.data.lights.new("Key Light", "AREA")
+    light = bpy.data.objects.new("Key Light", light_data)
+    scene.collection.objects.link(light)
+    view_layer = bpy.context.view_layer
+    view_layer.objects.active = None
+    active = view_layer.objects.active
+    assert core.inspector_heading(
+        active.name if active else None, active.type if active else None
+    ) == "Scene"
+    view_layer.objects.active = speaker
+    assert core.inspector_heading(
+        view_layer.objects.active.name, view_layer.objects.active.type
+    ) == "Part: Speaker Body"
+    view_layer.objects.active = light
+    assert core.inspector_heading(
+        view_layer.objects.active.name, view_layer.objects.active.type
+    ) == "Light: Key Light"
+    view_layer.objects.active = None
+    bpy.data.objects.remove(light, do_unlink=True)
+
+    # Keymaps: F frames all, double-click frames selection; Ctrl+Z/S/O remain in stock keymaps.
+    assert shell._KEYMAP_ITEMS
+    assert any(
+        item.type == "F" and item.idname == "plinth.frame_all"
+        for item in shell._KEYMAP_ITEMS
+    )
+    assert any(
+        item.type == "LEFTMOUSE"
+        and item.value == "DOUBLE_CLICK"
+        and item.idname == "plinth.frame_selected"
+        for item in shell._KEYMAP_ITEMS
+    )
+    # The stock keymap table in background mode is lazy, so verify the operators remain
+    # available and that Studio only added its own items to the add-on keyconfig.
+    for op_name in ("open_mainfile", "save_mainfile"):
+        assert hasattr(bpy.ops.wm, op_name)
+    assert hasattr(bpy.ops.ed, "undo")
+
+    # Navigation/defaults operators run headlessly.
+    assert bpy.ops.plinth.studio_defaults() == {"FINISHED"}
+    assert bpy.ops.plinth.select() == {"FINISHED"}
+    assert bpy.ops.plinth.move() == {"FINISHED"}
+    assert bpy.ops.plinth.studio_locked() == {"FINISHED"}
+    assert bpy.ops.plinth.place_highlight() == {"FINISHED"}
+    assert bpy.ops.plinth.frame_all() == {"FINISHED"}
+    assert bpy.ops.plinth.zoom_in() == {"FINISHED"}
+    assert bpy.ops.plinth.zoom_out() == {"FINISHED"}
+    view_layer.objects.active = speaker
+    speaker.select_set(True)
+    assert bpy.ops.plinth.frame_selected() == {"FINISHED"}
+    speaker.select_set(False)
+    view_layer.objects.active = None
+    assert bpy.ops.plinth.frame_selected() == {"CANCELLED"}
+    for cls in ops.studio_operator_classes:
+        assert "UNDO" in cls.bl_options, f"{cls.__name__} is not undoable"
+
+
+def _check_mode_cycles(module_name: str, shell) -> None:
+    screen = bpy.context.window_manager.windows[0].screen
+    for _ in range(3):
+        assert bpy.ops.plinth.open_in_blender() == {"FINISHED"}
+        assert shell.is_studio_mode() is False
+        assert shell.is_override_active() is False
+        assert shell._DRAW_HANDLE is None
+        assert shell.PLINTH_GGT_navigation not in shell._REGISTERED_STUDIO_CLASSES
+        assert bpy.types.TOPBAR_HT_upper_bar.draw is not shell.PLINTH_HT_topbar.draw
+        assert bpy.context.preferences.view.show_view_name is True
+        assert bpy.context.preferences.view.show_object_info is True
+        assert screen.show_statusbar is True
+        assert bpy.ops.plinth.back_to_studio() == {"FINISHED"}
+        assert shell.is_studio_mode() is True
+        assert shell.is_override_active() is True
+        assert shell._DRAW_HANDLE is not None
+        assert shell.PLINTH_GGT_navigation in shell._REGISTERED_STUDIO_CLASSES
+        assert bpy.types.TOPBAR_HT_upper_bar.draw is shell.PLINTH_HT_topbar.draw
+        assert bpy.context.preferences.view.show_view_name is False
+        assert bpy.context.preferences.view.show_object_info is False
+        assert screen.show_statusbar is False
+
+    # Disabling the add-on restores stock Blender UI and preferences.
+    assert bpy.ops.preferences.addon_disable(module=module_name) == {"FINISHED"}
+    assert shell.is_studio_mode() is False
+    assert shell.is_override_active() is False
+    assert shell._DRAW_HANDLE is None
+    assert bpy.types.TOPBAR_HT_upper_bar.draw is not shell.PLINTH_HT_topbar.draw
+    assert bpy.context.preferences.view.show_view_name is True
+    assert bpy.context.preferences.view.show_object_info is True
+    assert screen.show_statusbar is True
+
+
+def main() -> None:
+    module_name = _module_arg()
+    result = bpy.ops.preferences.addon_enable(module=module_name)
+    if result != {"FINISHED"}:
+        raise RuntimeError(f"could not enable {module_name}: {result}")
+    installer, core, defaults, ops, shell = _studio_modules(module_name)
+
+    _check_template_installation(module_name, installer)
+    for op_id in (
+        "open_studio",
+        "open_in_blender",
+        "back_to_studio",
+        "studio_defaults",
+        "select",
+        "move",
+        "studio_locked",
+        "frame_all",
+        "frame_selected",
+        "zoom_in",
+        "zoom_out",
+        "place_highlight",
+    ):
+        assert hasattr(bpy.ops.plinth, op_id), f"missing plinth.{op_id}"
+
+    # Open the template from a fresh user folder.
+    assert bpy.ops.plinth.open_studio() == {"FINISHED"}
+    assert bpy.context.preferences.app_template == core.TEMPLATE_ID
+    assert shell.is_template_active() and shell.is_studio_mode() and shell.is_override_active()
+    _check_studio_layout(core, shell)
+    _check_defaults_and_inspector(core, defaults, ops, shell)
+    _check_mode_cycles(module_name, shell)
+    print("STUDIO_PROBE_OK", flush=True)
+
+
+if __name__ == "__main__":
+    main()

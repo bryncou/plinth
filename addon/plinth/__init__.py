@@ -17,6 +17,11 @@ def register() -> None:
 
     for name in _MODULES:
         importlib.import_module(f"{__name__}.{name}").register()
+    # Extensions cannot ship app templates, so the add-on installs/updates the Studio template
+    # into the user's bl_app_templates_user folder on enable (idempotent).
+    from . import template_installer
+
+    template_installer.ensure_template_installed()
 
 
 def unregister() -> None:

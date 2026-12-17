@@ -3,7 +3,7 @@
 
 # Plinth architecture
 
-Status: Stage 00 (foundations). This document describes the system boundaries that every later
+Status: Stage 01 (Studio shell). This document describes the system boundaries that every later
 stage builds on and the planned stages 00–12.
 
 ## Process and data-flow diagram
@@ -89,8 +89,52 @@ stage builds on and the planned stages 00–12.
   no "Back to Previous" button is shown, View > Area > Vertical Split (`screen.area_split`)
   produces two side-by-side 3D Viewport areas, and File > New > General followed by reopening
   the template restores the single viewport, `Plinth` workspace/screen and empty scene.
-  Stage 01 should build the shell by splitting this normal single-viewport screen rather than
-  using `screen_full_area`.
+  Stage 01 builds the shell by splitting this normal single-viewport screen rather than using
+  `screen_full_area`.
+- **Stage 01 Studio shell layout.** `tools/make_startup.py` now splits the seed's original
+  viewport three times (background mode leaves newly created areas zero-sized, so the original
+  area is split repeatedly; areas are never closed, joined or fullscreened) into four
+  `VIEW_3D` areas in saved order `[centre, bottom, left, right]` on one workspace/screen named
+  "Studio". The centre area is the only rendered live Cycles view (gizmos on, overlays reduced to
+  the engine sample line); the left/right/bottom docked areas are covered by GPU/blf-drawn
+  placeholder panels (Library + Scene tree, contextual Inspector, Shots/Variants strip). The
+  Library is a docked left area rather than the 3D view's own UI region because `Region.alignment`
+  is read-only in Blender 5.2 and cannot make the N-panel sidebar left-aligned, while the TOOLS
+  toolbar is a narrow C++ toolsystem region; Stage 01b replaces these placeholders with the
+  floating rail/card. The startup scene is a generated rounded-box speaker with cylinder
+  drivers, a neutral studio floor and a 55 mm shot camera, lit by Blender's runtime-resolved
+  CC0 `datafiles/studiolights/world/studio.exr` Studio Backdrop. The committed file bakes CPU
+  device for cross-OS deterministic tests; runtime `plinth.studio_defaults` auto-detects GPU via
+  the Cycles preferences API and falls back to CPU without crashing (with OIDN GPU denoising
+  only when supported). View transform is Khronos PBR Neutral, exposure 0 EV, metric millimetres,
+  adaptive sampling on, viewport/render sample cap 1024.
+- **Template installation and Studio UI override.** On add-on enable,
+  `plinth.template_installer` copies `app_template/plinth_studio/` (including `VERSION` and the
+  generated `startup.blend`) into the user's `scripts/startup/bl_app_templates_user/plinth_studio`
+  and refreshes script paths; it is idempotent and only overwrites when the bundled `VERSION` is
+  newer or the installed copy is incomplete. `plinth.open_studio` ensures installation, sets the
+  app template and activates it through `bl_app_template_utils`, then opens the template startup
+  file. The template's `__init__.py` enables Cycles first and delegates to
+  `plinth.ui.studio_shell`; it does not duplicate UI code. `studio_shell` uses
+  `bl_app_override.AppOverrideState` and `class_filter` / `ui_draw_filter_register` to filter
+  stock 3D-view panels, replaces `TOPBAR_HT_upper_bar`/`VIEW3D_HT_header`/`TOOL_HEADER`/
+  `STATUSBAR_HT_header` draw methods with the Studio top bar/empty headers, and restores the
+  original draw methods on teardown. Header classes stay registered because unregistering
+  `VIEW3D_HT_header` breaks the bundled Cycles add-on (it appends its pause overlay on enable).
+  Viewport-name/object-info preferences are temporarily suppressed (snapshotted and restored on
+  Open in Blender, unregister and `exit_pre`) so Blender's native engine-info line can supply the
+  live `Sample current/max` text that Blender 5.2 does not expose to Python. `Open in Blender`
+  tears down the override and restores stock viewport chrome/preferences; `Back to Studio`
+  re-applies it (also available in the stock Window menu while escaped). F/zoom/frame keymaps,
+  `GIZMO_GT_button_2d` navigation buttons, double-click frame and hidden-editor shortcut locks
+  (Tab/N/T) are registered in the add-on keyconfig; Ctrl+Z/S/O remain Blender's default bindings.
+- **Stage 01 live HUD and placeholder panels.** The viewport HUD draws EV and device with
+  `gpu`/`blf` in `studio_draw.py`, beside Blender's native engine-info sample line. All Stage 01
+  UI colours live in `ui/theme.py` for Stage 01b to replace with `ui/tokens.py`. The Library tabs,
+  Scene tree, Inspector heading (`Scene` / `Part: <name>` / `Light: <name>`), and disabled
+  Shots/Variants "+" buttons are GPU-drawn placeholders; no Properties/Outliner/Timeline editors
+  exist in the Studio screen. The GPU draw callback classifies screen areas as
+  centre/left/right/bottom from their rectangles.
 
 ## Repository layout and responsibilities
 

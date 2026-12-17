@@ -79,3 +79,53 @@ def test_register_and_unregister_are_defined() -> None:
     source = (EXTENSION_DIR / "__init__.py").read_text(encoding="utf-8")
     assert "def register() -> None:" in source
     assert "def unregister() -> None:" in source
+
+
+def test_studio_shell_helpers() -> None:
+    from plinth.core import studio
+
+    assert studio.TEMPLATE_ID == "plinth_studio"
+    assert studio.STUDIO_NAME == "Studio"
+    assert studio.LIBRARY_TABS == ("Finishes", "Lighting", "Backdrops", "Textures")
+    assert studio.inspector_heading(None, None) == "Scene"
+    assert studio.inspector_heading("", "MESH") == "Scene"
+    assert studio.inspector_heading("Speaker Body", "MESH") == "Part: Speaker Body"
+    assert studio.inspector_heading("Key Light", "LIGHT") == "Light: Key Light"
+    assert studio.inspector_heading("Camera", "CAMERA") == "Object: Camera"
+    assert studio.format_ev(0.0) == "EV 0.0"
+    assert studio.format_ev(-1.5) == "EV -1.5"
+    assert studio.hud_status_text(0.0, "Apple M5 · GPU") == "EV 0.0  ·  Apple M5 · GPU"
+    assert studio.hud_text(0.0, 48, 1024, "CPU") == "EV 0.0  ·  Sample 48/1024  ·  CPU"
+    assert studio.hud_text(0.0, 5000, 1024, "CPU") == "EV 0.0  ·  Sample 1024/1024  ·  CPU"
+
+
+def test_template_version_update_logic() -> None:
+    from plinth.core import studio
+
+    assert studio.version_tuple("1.2.3") == (1, 2, 3)
+    assert studio.version_tuple("1.10") > studio.version_tuple("1.2")
+    assert studio.version_tuple("1.0.0rc1") == (1, 0, 0)
+    assert studio.should_update_template(None, "1.0.0", required_files_present=True)
+    assert studio.should_update_template("0.9.0", "1.0.0", required_files_present=True)
+    assert not studio.should_update_template("1.0.0", "1.0.0", required_files_present=True)
+    assert not studio.should_update_template("2.0.0", "1.0.0", required_files_present=True)
+    assert studio.should_update_template("1.0.0", "1.0.0", required_files_present=False)
+
+
+def test_studio_layout_role_classification() -> None:
+    from plinth.core import studio
+
+    # x, y, width, height of the Stage 01 Studio screen (order centre, bottom, left, right).
+    rects = [
+        (576.0, 246.0, 1729.0, 1360.0),
+        (0.0, 43.0, 2880.0, 203.0),
+        (0.0, 246.0, 577.0, 1360.0),
+        (2304.0, 246.0, 576.0, 1360.0),
+    ]
+    assert studio.assign_viewport_roles(rects) == [
+        "center",
+        "bottom",
+        "left",
+        "right",
+    ]
+    assert studio.assign_viewport_roles(rects[:3]) == [None, None, None]

@@ -1,0 +1,315 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Operators for the Plinth Studio shell, template switching and navigation."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import bpy
+
+from ..core import studio as studio_core
+
+
+def _view3d_override() -> dict[str, Any] | None:
+    """Return a temp_override dict for a Studio 3D Viewport, or ``None`` headlessly."""
+    try:
+        manager = bpy.context.window_manager
+        for window in manager.windows:
+            screen = window.screen
+            if screen is None:
+                continue
+            areas = [area for area in screen.areas if area.type == "VIEW_3D"]
+            if not areas:
+                continue
+            area = max(areas, key=lambda item: item.width * item.height)
+            region = next((item for item in area.regions if item.type == "WINDOW"), None)
+            if region is None:
+                continue
+            return {"window": window, "screen": screen, "area": area, "region": region}
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _active_space():
+    override = _view3d_override()
+    if override is None:
+        return None
+    try:
+        return override["area"].spaces.active
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _apply_defaults_to_all_scenes(context) -> None:
+    from . import defaults
+
+    scenes = list(getattr(bpy.data, "scenes", ()) or ())
+    if not scenes:
+        try:
+            scenes = [context.scene]
+        except Exception:  # noqa: BLE001
+            scenes = []
+    for scene in scenes:
+        defaults.apply_studio_defaults(scene, context=context, detect_gpu=True)
+
+
+class PLINTH_OT_studio_defaults(bpy.types.Operator):
+    """Apply the Plinth Studio live-render defaults to the scene."""
+
+    bl_idname = "plinth.studio_defaults"
+    bl_label = "Studio Defaults"
+    bl_description = (
+        "Apply Cycles rendered view, Khronos PBR Neutral, millimetres and Studio Backdrop"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        _apply_defaults_to_all_scenes(context)
+        from . import studio_shell
+
+        studio_shell.apply_studio_viewports(context)
+        return {"FINISHED"}
+
+
+class PLINTH_OT_open_studio(bpy.types.Operator):
+    """Install (if needed) and open the Plinth Studio application template."""
+
+    bl_idname = "plinth.open_studio"
+    bl_label = "Open Plinth Studio"
+    bl_description = "Switch to the Plinth Studio application template"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from .. import template_installer
+
+        status = template_installer.ensure_template_installed()
+        if status == "failed":
+            self.report({"ERROR"}, "Could not install the Plinth Studio template")
+            return {"CANCELLED"}
+        startup_path = template_installer.installed_template_dir() / "startup.blend"
+        if not startup_path.is_file():
+            self.report({"ERROR"}, "Plinth Studio template is missing startup.blend")
+            return {"CANCELLED"}
+        try:
+            import bl_app_template_utils
+
+            context.preferences.app_template = studio_core.TEMPLATE_ID
+            bl_app_template_utils.activate(
+                template_id=studio_core.TEMPLATE_ID, reload_scripts=False
+            )
+            result = bpy.ops.wm.open_mainfile(filepath=str(startup_path), load_ui=True)
+        except Exception as exc:  # noqa: BLE001 - surface a useful operator error
+            self.report({"ERROR"}, f"Could not open Plinth Studio: {exc}")
+            return {"CANCELLED"}
+        if result != {"FINISHED"}:
+            self.report({"ERROR"}, "Could not open Plinth Studio")
+            return {"CANCELLED"}
+        if bpy.app.background:
+            # In a GUI the deferred template timer applies viewport state after load; headless
+            # runs have no timer loop, so apply defaults and viewport state now.
+            try:
+                from . import studio_shell
+
+                studio_shell.activate_active_window()
+            except Exception:  # noqa: BLE001
+                pass
+        return {"FINISHED"}
+
+
+class PLINTH_OT_open_in_blender(bpy.types.Operator):
+    """Temporarily restore Blender's stock UI for this session."""
+
+    bl_idname = "plinth.open_in_blender"
+    bl_label = "Open in Blender"
+    bl_description = "Show the full Blender interface for this session"
+    # UI-session state only; there is no scene data to undo, but UNDO keeps the operator
+    # consistent with the project-wide operator contract.
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from . import studio_shell
+
+        studio_shell.set_studio_mode(False, context)
+        return {"FINISHED"}
+
+
+class PLINTH_OT_back_to_studio(bpy.types.Operator):
+    """Return from the stock Blender UI to the Plinth Studio shell."""
+
+    bl_idname = "plinth.back_to_studio"
+    bl_label = "Back to Studio"
+    bl_description = "Hide Blender's interface again and return to Plinth Studio"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from . import studio_shell
+
+        studio_shell.set_studio_mode(True, context)
+        return {"FINISHED"}
+
+
+class _ToolSetBase(bpy.types.Operator):
+    bl_options = {"REGISTER", "UNDO"}
+    tool_idname = ""
+
+    def execute(self, context):
+        override = _view3d_override()
+        if override is not None:
+            try:
+                with bpy.context.temp_override(**override):
+                    bpy.ops.wm.tool_set_by_id(name=self.tool_idname)
+            except Exception:  # noqa: BLE001 - the tool is a convenience shortcut
+                pass
+        return {"FINISHED"}
+
+
+class PLINTH_OT_select(_ToolSetBase):
+    """Activate the box-select tool in the Studio viewport."""
+
+    bl_idname = "plinth.select"
+    bl_label = "Select"
+    bl_description = "Select parts in the viewport"
+    tool_idname = "builtin.select_box"
+
+
+class PLINTH_OT_move(_ToolSetBase):
+    """Activate the move tool in the Studio viewport."""
+
+    bl_idname = "plinth.move"
+    bl_label = "Move"
+    bl_description = "Move the selected part"
+    tool_idname = "builtin.move"
+
+
+class PLINTH_OT_studio_locked(bpy.types.Operator):
+    """Swallow editing shortcuts that would open hidden Blender chrome in Studio."""
+
+    bl_idname = "plinth.studio_locked"
+    bl_label = "Studio Mode"
+    bl_description = "This Blender shortcut is not available in Plinth Studio"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        return {"FINISHED"}
+
+
+class PLINTH_OT_place_highlight(bpy.types.Operator):
+    """Placeholder for the Stage 05 Place Highlight tool."""
+
+    bl_idname = "plinth.place_highlight"
+    bl_label = "Place Highlight"
+    bl_description = "Place a light where the highlight should appear (coming in Stage 05)"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        self.report({"INFO"}, "Place Highlight is not available yet")
+        return {"FINISHED"}
+
+
+class PLINTH_OT_frame_all(bpy.types.Operator):
+    """Frame all objects in the Studio viewport (F key and navigation button)."""
+
+    bl_idname = "plinth.frame_all"
+    bl_label = "Frame All"
+    bl_description = "Frame every visible part in the viewport"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        override = _view3d_override()
+        if override is not None:
+            try:
+                with bpy.context.temp_override(**override):
+                    result = bpy.ops.view3d.view_all(center=False)
+                if result == {"FINISHED"}:
+                    return {"FINISHED"}
+            except Exception:  # noqa: BLE001 - fall through to a safe no-op
+                pass
+        return {"FINISHED"}
+
+
+class PLINTH_OT_frame_selected(bpy.types.Operator):
+    """Frame the selected part (double-click in the viewport)."""
+
+    bl_idname = "plinth.frame_selected"
+    bl_label = "Frame Part"
+    bl_description = "Frame the selected part in the viewport"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        try:
+            selected = [obj for obj in context.selected_objects if obj.type != "CAMERA"]
+        except Exception:  # noqa: BLE001
+            selected = []
+        if not selected:
+            return {"CANCELLED"}
+        override = _view3d_override()
+        if override is not None:
+            try:
+                with bpy.context.temp_override(**override):
+                    result = bpy.ops.view3d.view_selected(use_all_regions=False)
+                if result == {"FINISHED"}:
+                    return {"FINISHED"}
+            except Exception:  # noqa: BLE001
+                pass
+        return {"FINISHED"}
+
+
+class _ZoomBase(bpy.types.Operator):
+    bl_options = {"REGISTER", "UNDO"}
+    zoom_delta = 0.0
+
+    def execute(self, context):
+        override = _view3d_override()
+        if override is not None:
+            try:
+                with bpy.context.temp_override(**override):
+                    result = bpy.ops.view3d.zoom(delta=self.zoom_delta)
+                if result == {"FINISHED"}:
+                    return {"FINISHED"}
+            except Exception:  # noqa: BLE001
+                pass
+        space = _active_space()
+        try:
+            rv3d = space.region_3d if space is not None else None
+            if rv3d is not None:
+                factor = 0.85 if self.zoom_delta > 0 else 1.18
+                rv3d.view_distance = max(0.05, rv3d.view_distance * factor)
+        except Exception:  # noqa: BLE001
+            pass
+        return {"FINISHED"}
+
+
+class PLINTH_OT_zoom_in(_ZoomBase):
+    """Zoom the viewport in."""
+
+    bl_idname = "plinth.zoom_in"
+    bl_label = "Zoom In"
+    bl_description = "Zoom the viewport in"
+    zoom_delta = 1.0
+
+
+class PLINTH_OT_zoom_out(_ZoomBase):
+    """Zoom the viewport out."""
+
+    bl_idname = "plinth.zoom_out"
+    bl_label = "Zoom Out"
+    bl_description = "Zoom the viewport out"
+    zoom_delta = -1.0
+
+
+studio_operator_classes: tuple[type[Any], ...] = (
+    PLINTH_OT_studio_defaults,
+    PLINTH_OT_open_studio,
+    PLINTH_OT_open_in_blender,
+    PLINTH_OT_back_to_studio,
+    PLINTH_OT_select,
+    PLINTH_OT_move,
+    PLINTH_OT_studio_locked,
+    PLINTH_OT_place_highlight,
+    PLINTH_OT_frame_all,
+    PLINTH_OT_frame_selected,
+    PLINTH_OT_zoom_in,
+    PLINTH_OT_zoom_out,
+)

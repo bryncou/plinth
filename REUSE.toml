@@ -16,10 +16,15 @@ path = [
     "tools/blender-5.2.6.sha256",
     "tools/startup_seed.blend",
     "addon/plinth/app_template/plinth_studio/startup.blend",
+    "addon/plinth/app_template/plinth_studio/VERSION",
     "app_template/plinth_studio/startup.blend",
+    "app_template/plinth_studio/VERSION",
     "tests/data/.gitkeep",
     "handback/.gitkeep",
     "handback/img/STAGE-00/startup-gui.png",
+    "handback/img/STAGE-01/fresh.png",
+    "handback/img/STAGE-01/selection-part.png",
+    "handback/img/STAGE-01/open-in-blender.png",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Plinth contributors"
