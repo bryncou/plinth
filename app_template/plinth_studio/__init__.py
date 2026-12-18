@@ -11,9 +11,34 @@ kept in sync by ``tools/make_startup.py``.
 
 from __future__ import annotations
 
-TEMPLATE_VERSION = "1.0.0"
+TEMPLATE_VERSION = "1.0.1"
 
 _STUDIO_MODULE = None
+MISSING_ADDON_MESSAGE = "Plinth Studio needs the Plinth extension enabled"
+
+
+def _plinth_enabled() -> bool:
+    """Return whether the Plinth add-on is enabled for this Blender session."""
+    try:
+        import bpy
+
+        for name in bpy.context.preferences.addons.keys():
+            if name == "plinth" or name.endswith(".plinth"):
+                return True
+    except Exception:  # noqa: BLE001 - context is restricted while an app template loads
+        pass
+    try:
+        import addon_utils
+
+        for name in _candidate_modules():
+            try:
+                if addon_utils.check(name)[1]:
+                    return True
+            except Exception:  # noqa: BLE001 - try the next candidate
+                continue
+    except Exception:  # noqa: BLE001
+        pass
+    return False
 
 
 def _candidate_modules() -> list[str]:
@@ -70,17 +95,22 @@ def _ensure_cycles_enabled() -> None:
 def register() -> None:
     """Called by Blender when the template loads."""
     global _STUDIO_MODULE
+    if not _plinth_enabled():
+        print(MISSING_ADDON_MESSAGE, flush=True)
+        return
     _ensure_cycles_enabled()
     module = _find_studio_module()
-    if module is not None:
-        _STUDIO_MODULE = module
-        module.register_template_ui()
+    if module is None:
+        print(MISSING_ADDON_MESSAGE, flush=True)
+        return
+    _STUDIO_MODULE = module
+    module.register_template_ui()
 
 
 def unregister() -> None:
     """Called by Blender when the template unloads."""
     global _STUDIO_MODULE
-    module = _STUDIO_MODULE or _find_studio_module()
+    module = _STUDIO_MODULE
     _STUDIO_MODULE = None
     if module is not None and hasattr(module, "unregister_template_ui"):
         module.unregister_template_ui()

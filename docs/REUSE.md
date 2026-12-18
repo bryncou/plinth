@@ -12,7 +12,7 @@ Researched on 17 Dec 2026 against Blender **5.2.6 LTS** (`github.com/blender/ble
 
 ## The node editor and the rest of Blender's UI
 
-We keep Blender's Shader Editor as the **"Advanced: Open graph"** layer. Each Plinth finish is a node group, so a power user can press *Open graph* and land in the real node editor, with all of Blender's nodes, OSL, node groups and Node Wrangler. That is Principle 4 (progressive disclosure), and it costs us nothing.
+We keep Blender's Shader Editor as the **"Advanced: Open graph"** layer. Each Plinth finish is an ordinary Blender material, usually built on a finish-type node group. Any Blender material works in Plinth, and Plinth finishes open in plain Blender (see the two-way compatibility rule in docs/CONVENTIONS.md). A power user can press *Open graph* and land in the real node editor, with all of Blender's nodes, OSL, node groups and Node Wrangler. That is Principle 4 (progressive disclosure), and it costs us nothing.
 
 The same applies elsewhere:
 

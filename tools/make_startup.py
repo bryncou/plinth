@@ -255,7 +255,8 @@ def _build_speaker(bpy, scene):
         bm.verts.new((-2.5, 2.5, 0.0)),
     ]
     bm.faces.new(verts)
-    _link_mesh_object(bpy, scene, "Backdrop Floor", bm, floor_mat)
+    floor = _link_mesh_object(bpy, scene, "Backdrop Floor", bm, floor_mat)
+    floor.hide_select = True
 
 
 def _build_camera(bpy, scene):
@@ -326,6 +327,12 @@ def build_startup(output: Path) -> None:
     defaults.apply_studio_defaults(scene, context=bpy.context, detect_gpu=False)
     _build_speaker(bpy, scene)
     _build_camera(bpy, scene)
+
+    # Open with nothing selected: the Inspector starts on "Scene", not a part.
+    view_layer = bpy.context.view_layer
+    for obj in view_layer.objects:
+        obj.select_set(False)
+    view_layer.objects.active = None
 
     # Deterministic output: no .blend1 backup files when regenerating in place.
     bpy.context.preferences.filepaths.save_version = 0

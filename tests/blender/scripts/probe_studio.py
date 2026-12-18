@@ -98,6 +98,16 @@ def _check_studio_layout(core, shell) -> None:
 
 def _check_defaults_and_inspector(core, defaults, ops, shell) -> None:
     scene = bpy.context.scene
+    view_layer = bpy.context.view_layer
+    active = view_layer.objects.active
+    assert active is None, f"startup should have no active object, got {active.name}"
+    assert not any(obj.select_get() for obj in view_layer.objects), (
+        "startup should have no selected objects"
+    )
+    assert scene.objects["Backdrop Floor"].hide_select is True
+    assert core.inspector_heading(
+        active.name if active else None, active.type if active else None
+    ) == "Scene"
     expected_device = defaults.detect_cycles_device(bpy.context)
     assert expected_device in {"GPU", "CPU"}
     assert scene.render.engine == "CYCLES"
@@ -131,7 +141,6 @@ def _check_defaults_and_inspector(core, defaults, ops, shell) -> None:
     light_data = bpy.data.lights.new("Key Light", "AREA")
     light = bpy.data.objects.new("Key Light", light_data)
     scene.collection.objects.link(light)
-    view_layer = bpy.context.view_layer
     view_layer.objects.active = None
     active = view_layer.objects.active
     assert core.inspector_heading(
@@ -183,6 +192,43 @@ def _check_defaults_and_inspector(core, defaults, ops, shell) -> None:
     assert bpy.ops.plinth.frame_selected() == {"CANCELLED"}
     for cls in ops.studio_operator_classes:
         assert "UNDO" in cls.bl_options, f"{cls.__name__} is not undoable"
+
+
+def _check_disabled_template(installer, shell) -> None:
+    """Loading the template with the add-on disabled must leave stock Blender untouched."""
+    import contextlib
+    import importlib.util
+    import io
+
+    template_file = installer.installed_template_dir() / "__init__.py"
+    spec = importlib.util.spec_from_file_location("plinth_studio_disabled_probe", template_file)
+    assert spec is not None and spec.loader is not None
+    template = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(template)
+
+    headers = (
+        bpy.types.TOPBAR_HT_upper_bar,
+        bpy.types.VIEW3D_HT_header,
+        bpy.types.VIEW3D_HT_tool_header,
+        bpy.types.STATUSBAR_HT_header,
+    )
+    before = [cls.draw for cls in headers]
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        template.register()
+    combined = out.getvalue() + err.getvalue()
+    assert [cls.draw for cls in headers] == before, "disabled template changed stock headers"
+    assert "Plinth Studio needs the Plinth extension enabled" in out.getvalue()
+    assert "Traceback" not in combined, combined
+    assert shell.is_studio_mode() is False
+    assert shell.is_override_active() is False
+    assert shell._DRAW_HANDLE is None
+    assert bpy.context.preferences.view.show_view_name is True
+    assert bpy.context.preferences.view.show_object_info is True
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        template.unregister()
+    assert "Traceback" not in out.getvalue() + err.getvalue()
 
 
 def _check_mode_cycles(module_name: str, shell) -> None:
@@ -249,6 +295,7 @@ def main() -> None:
     _check_studio_layout(core, shell)
     _check_defaults_and_inspector(core, defaults, ops, shell)
     _check_mode_cycles(module_name, shell)
+    _check_disabled_template(installer, shell)
     print("STUDIO_PROBE_OK", flush=True)
 
 

@@ -84,6 +84,9 @@ def _structure(snapshot: dict) -> dict:
         scene["world_image"] = Path(scene["world_image"]).name
     return {
         "objects": snapshot["objects"],
+        "active_object": snapshot["active_object"],
+        "selected_objects": snapshot["selected_objects"],
+        "hide_select_objects": snapshot["hide_select_objects"],
         "scene": scene,
         "active_screen": snapshot["active_screen"],
         "workspaces": snapshot["workspaces"],
@@ -125,6 +128,10 @@ def test_committed_startup_has_studio_shell_sample_scene_and_defaults() -> None:
     assert objects["Backdrop Floor"] == "MESH"
     assert objects["Shot Camera"] == "CAMERA"
     assert len(objects) == 5
+    assert snapshot["active_object"] is None
+    assert snapshot["selected_objects"] == []
+    assert "Backdrop Floor" in snapshot["hide_select_objects"]
+    assert "Speaker Body" not in snapshot["hide_select_objects"]
 
     scene = snapshot["scene"]
     assert scene["length_unit"] == "MILLIMETERS"

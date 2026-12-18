@@ -55,6 +55,15 @@ def snapshot() -> dict:
     cycles = scene.cycles
     return {
         "objects": sorted([obj.name, obj.type] for obj in bpy.data.objects),
+        "active_object": (
+            bpy.context.view_layer.objects.active.name
+            if bpy.context.view_layer.objects.active is not None
+            else None
+        ),
+        "selected_objects": sorted(
+            obj.name for obj in bpy.context.view_layer.objects if obj.select_get()
+        ),
+        "hide_select_objects": sorted(obj.name for obj in bpy.data.objects if obj.hide_select),
         "scene": {
             "unit_system": scene.unit_settings.system,
             "scale_length": scene.unit_settings.scale_length,

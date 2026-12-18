@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 TEMPLATE_ID = "plinth_studio"
-TEMPLATE_VERSION = "1.0.0"
+TEMPLATE_VERSION = "1.0.1"
 STUDIO_NAME = "Studio"
 
 LIBRARY_TABS: tuple[str, ...] = ("Finishes", "Lighting", "Backdrops", "Textures")

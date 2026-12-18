@@ -100,8 +100,9 @@ stage builds on and the planned stages 00–12.
   placeholder panels (Library + Scene tree, contextual Inspector, Shots/Variants strip). The
   Library is a docked left area rather than the 3D view's own UI region because `Region.alignment`
   is read-only in Blender 5.2 and cannot make the N-panel sidebar left-aligned, while the TOOLS
-  toolbar is a narrow C++ toolsystem region; Stage 01b replaces these placeholders with the
-  floating rail/card. The startup scene is a generated rounded-box speaker with cylinder
+  toolbar is a narrow C++ toolsystem region; Stage 01b is on hold (UI polish parked; MVP first)
+  and will replace these placeholders with the floating rail/card when resumed. The startup
+  scene is a generated rounded-box speaker with cylinder
   drivers, a neutral studio floor and a 55 mm shot camera, lit by Blender's runtime-resolved
   CC0 `datafiles/studiolights/world/studio.exr` Studio Backdrop. The committed file bakes CPU
   device for cross-OS deterministic tests; runtime `plinth.studio_defaults` auto-detects GPU via
@@ -130,7 +131,8 @@ stage builds on and the planned stages 00–12.
   (Tab/N/T) are registered in the add-on keyconfig; Ctrl+Z/S/O remain Blender's default bindings.
 - **Stage 01 live HUD and placeholder panels.** The viewport HUD draws EV and device with
   `gpu`/`blf` in `studio_draw.py`, beside Blender's native engine-info sample line. All Stage 01
-  UI colours live in `ui/theme.py` for Stage 01b to replace with `ui/tokens.py`. The Library tabs,
+  UI colours live in `ui/theme.py` for Stage 01b (on hold: UI polish parked; MVP first) to replace
+  with `ui/tokens.py` when resumed. The Library tabs,
   Scene tree, Inspector heading (`Scene` / `Part: <name>` / `Light: <name>`), and disabled
   Shots/Variants "+" buttons are GPU-drawn placeholders; no Properties/Outliner/Timeline editors
   exist in the Studio screen. The GPU draw callback classifies screen areas as

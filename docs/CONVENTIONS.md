@@ -83,7 +83,7 @@ user-facing text.
 
 | Use | Avoid in user-facing text | Notes |
 |---|---|---|
-| **Finish** | material, shader, paint | A Finish is a Plinth node group with a swatch and ≤6 simple controls. "Material" and "Shader Editor" may appear only in the **Open in Blender / Open graph** escape hatch and in bpy-mapping code. |
+| **Finish** | material, shader, paint | A Finish is an ordinary Blender material, usually built on a Plinth finish-type node group, with a swatch and ≤6 simple controls. Any Blender material is a valid Finish. "Material" and "Shader Editor" may appear only in the **Open in Blender / Open graph** escape hatch and in bpy-mapping code. |
 | **Backdrop** | HDRI, environment, world | The photographic surface/background placed behind the model. **Light Dome** is the lighting part of a Backdrop. "World" may appear only inside Blender's escape hatch; file formats (`.exr`, `.hdr`) are fine in technical docs. |
 | **Shots** | cameras, views, renders (for saved compositions) | A Shot is a saved camera composition with its own Output settings. |
 | **Variants** | colourways, versions, alternatives | A Variant is a named set of Finish/Label/Backdrop assignments (e.g. a CMF colourway) rendered across Shots. |
@@ -202,5 +202,12 @@ hatch and in developer docs.
 - Run `make lint` and `make test` before handback; CI must be green on Ubuntu, Windows and macOS
   (arm64; GitHub retired `macos-14` in 2026, so CI uses `macos-15`). CI uses CPU rendering only.
 
+## 11. Two-way Blender material compatibility (hard rule)
 
+- Plinth Finishes are ordinary Blender materials. There is no Plinth-only material format.
+- Any existing Blender material (a user's own, or from any Blender asset library) works in Plinth: assign, drop, render, "Open graph".
+- Every Plinth Finish opens and renders the same in plain Blender 5.2 with the Plinth add-on disabled or not installed.
+- Use only built-in shader nodes: no custom node types, Python drivers, OSL scripts or handlers that a material needs in order to render.
+- `plinth_*` custom properties are optional metadata, never needed to render. Pack images or store them as relative paths.
+- Finish libraries are standard Blender material asset libraries (catalogs + previews) that also work in Blender's own Asset Browser.
 
