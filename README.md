@@ -8,15 +8,19 @@ LTS extension plus application template and rendered with Cycles. It aims for th
 dedicated product renderers: drag finishes onto parts, click to place highlights, import CAD and
 it just works.
 
-**Status:** Stage 01 (Studio shell). The extension installs the Plinth Studio app template into
-the user's app-template folder and opens a clean product-studio shell: top bar, Library and
-Scene tree, contextual Inspector, live rendered Cycles view with a small HUD, Shots/Variants
-strip, zoom/frame navigation and an **Open in Blender** / **Back to Studio** escape hatch.
-Libraries, lighting tools, import, finishes and the render queue are later stages.
+**Status:** Stage 01c (two-way `.blend` files) on top of the Stage 01 Studio shell. A Plinth
+project is a plain `.blend` file: Plinth-saved files open and render in stock Blender 5.2+ with
+Plinth not installed, ordinary `.blend` files open in Plinth without being changed, Plinth
+metadata survives stock round-trips, and a standard `Layout` workspace is always kept. The
+extension installs the Plinth Studio app template into the user's app-template folder and opens
+a clean product-studio shell with live Cycles, Shots/Variants placeholders and an **Open in
+Blender** / **Back to Studio** escape hatch. Libraries, lighting tools, import, finishes and the
+render queue are later stages.
 
 - [Project brief](docs/BRIEF.md)
 - [Conventions](docs/CONVENTIONS.md) — code style, naming, vocabulary, units, licences
 - [Architecture and stage plan](docs/ARCHITECTURE.md)
+- [File compatibility](docs/FILE_COMPATIBILITY.md) — how Plinth files stay plain `.blend` files
 - [Reuse map](docs/REUSE.md) — read before writing code: import > vendor > write
 - [Handback template](docs/HANDBACK_TEMPLATE.md)
 

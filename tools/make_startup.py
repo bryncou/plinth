@@ -38,6 +38,7 @@ ADDON_TEMPLATE_DIR = ADDON_DIR / "plinth" / "app_template" / "plinth_studio"
 MIRROR_TEMPLATE_DIR = REPO_ROOT / "app_template" / "plinth_studio"
 DEFAULT_OUTPUT = ADDON_TEMPLATE_DIR / "startup.blend"
 SEED_FILE = Path(__file__).resolve().parent / "startup_seed.blend"
+LAYOUT_ASSET = ADDON_DIR / "plinth" / "assets" / "factory_layout.blend"
 TEMPLATE_NAME = "Studio"
 
 # Fractions of the seed viewport. Splitting the original area three times yields
@@ -325,8 +326,39 @@ def build_startup(output: Path) -> None:
     defaults = _studio_defaults_module()
     # Bake CPU in the committed file for cross-OS determinism; template runtime detects GPU.
     defaults.apply_studio_defaults(scene, context=bpy.context, detect_gpu=False)
+    # Pack the bundled CC0 studio HDRI so the generated file renders identically in stock Blender
+    # on every OS (the runtime keeps resolving the installed datafile at open_studio time too).
+    for image in bpy.data.images:
+        try:
+            if image.source == "FILE" and str(image.filepath).endswith("studio.exr"):
+                image.pack()
+        except Exception:  # noqa: BLE001
+            pass
     _build_speaker(bpy, scene)
     _build_camera(bpy, scene)
+
+    # Add the standard factory "Layout" workspace so the file is friendly in stock Blender.
+    if not LAYOUT_ASSET.is_file():
+        raise RuntimeError(f"missing factory Layout asset: {LAYOUT_ASSET}")
+    with bpy.data.libraries.load(str(LAYOUT_ASSET), link=False) as (data_from, data_to):
+        if "Layout" not in list(data_from.workspaces):
+            raise RuntimeError("factory Layout asset contains no Layout workspace")
+        data_to.workspaces = ["Layout"]
+    if bpy.data.workspaces.get("Layout") is None:
+        raise RuntimeError("could not append the factory Layout workspace")
+    if bpy.context.window_manager.windows:
+        for window in bpy.context.window_manager.windows:
+            try:
+                window.workspace = bpy.data.workspaces[TEMPLATE_NAME]
+            except Exception:  # noqa: BLE001
+                pass
+
+    # Mark the generated startup as a Plinth file with the current schema version.
+    from plinth.core import migrations
+    from plinth.ui import plinth_props
+
+    plinth_props.register()
+    plinth_props.set_scene_schema_version(scene, migrations.CURRENT_SCHEMA_VERSION)
 
     # Open with nothing selected: the Inspector starts on "Scene", not a part.
     view_layer = bpy.context.view_layer

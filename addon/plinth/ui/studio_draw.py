@@ -9,8 +9,9 @@ import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 
+from ..core import compat as compat_core
 from ..core import studio as studio_core
-from . import defaults, theme
+from . import defaults, plinth_props, theme
 
 _FONT_ID = 0
 
@@ -97,6 +98,16 @@ def _draw_panel_frame(width: float, height: float) -> None:
     _rect(0.0, height - 1.0, width, 1.0, theme.PANEL_BORDER)
 
 
+def scene_tree_objects(scene) -> list:
+    """Return every object in the scene tree, regardless of Blender object type."""
+    if scene is None:
+        return []
+    try:
+        return sorted(scene.objects, key=lambda obj: obj.name)
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _draw_left_panel(context, width: float, height: float, scale: float) -> None:
     _draw_panel_frame(width, height)
     pad = 16.0 * scale
@@ -129,11 +140,8 @@ def _draw_left_panel(context, width: float, height: float, scale: float) -> None
     tree_top = min(content_y - 18.0 * scale, height * 0.42)
     _rect(pad, tree_top, width - 2.0 * pad, 1.0, theme.PANEL_BORDER)
     _text("Scene tree", pad, tree_top - 24.0 * scale, 13.0 * scale, theme.PANEL_HEADING)
-    objects = []
     try:
-        scene = context.scene
-        if scene is not None:
-            objects = sorted(scene.objects, key=lambda obj: obj.name)
+        objects = scene_tree_objects(context.scene)
     except Exception:  # noqa: BLE001
         objects = []
     y = tree_top - 46.0 * scale
@@ -185,7 +193,20 @@ def _draw_right_panel(context, width: float, height: float, scale: float) -> Non
         section = "Scene / Output"
     _text(section, pad, heading_y - 28.0 * scale, 12.0 * scale, theme.PANEL_TEXT)
     _rect(pad, heading_y - 42.0 * scale, width - 2.0 * pad, 1.0, theme.PANEL_BORDER)
-    _draw_empty_state(studio_core.EMPTY_STATE_TEXT, pad, heading_y - 68.0 * scale, scale)
+    detail_y = heading_y - 68.0 * scale
+    if object_type == "MESH" and active is not None:
+        material = None
+        try:
+            slots = active.material_slots
+            if slots and slots[0].material is not None:
+                material = slots[0].material
+        except Exception:  # noqa: BLE001
+            material = None
+        if material is not None:
+            label = plinth_props.material_finish_label(material)
+            _text(label, pad, detail_y, 12.0 * scale, theme.PANEL_TEXT)
+            detail_y -= 28.0 * scale
+    _draw_empty_state(studio_core.EMPTY_STATE_TEXT, pad, detail_y, scale)
 
 
 def _draw_bottom_bar(context, width: float, height: float, scale: float) -> None:
@@ -245,6 +266,26 @@ def _draw_hud(context, width: float, height: float, scale: float) -> None:
     _text(text, x + pad, y + 7.0 * scale, text_size, theme.HUD_TEXT)
 
 
+def _draw_engine_banner(context, width: float, height: float, scale: float) -> None:
+    """Draw a non-Cycles engine banner; the scene is never switched silently."""
+    try:
+        engine = str(context.scene.render.engine)
+    except Exception:  # noqa: BLE001
+        return
+    if engine == "CYCLES":
+        return
+    text = f"Scene uses {engine}. {compat_core.SWITCH_TO_CYCLES_LABEL}"
+    text_size = 12.0 * scale
+    pad = 10.0 * scale
+    box_w = _text_width(text, text_size) + 2.0 * pad
+    box_h = 28.0 * scale
+    x = (width - box_w) * 0.5
+    y = height - 18.0 * scale - box_h
+    _rect(x, y, box_w, box_h, theme.HUD_BACKGROUND)
+    _rect(x, y, box_w, 1.0 * scale, theme.PANEL_TAB_UNDERLINE)
+    _text(text, x + pad, y + 8.0 * scale, text_size, theme.HUD_TEXT)
+
+
 def draw_studio_overlay() -> None:
     """SpaceView3D POST_PIXEL draw callback: docked panels and centre HUD."""
     try:
@@ -267,6 +308,7 @@ def draw_studio_overlay() -> None:
         return
     scale = _scale(context)
     if role == studio_core.ROLE_CENTER:
+        _draw_engine_banner(context, width, height, scale)
         _draw_hud(context, width, height, scale)
     elif role == studio_core.ROLE_LEFT:
         _draw_left_panel(context, width, height, scale)

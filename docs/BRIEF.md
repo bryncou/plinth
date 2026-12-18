@@ -56,6 +56,25 @@ undo and file engine, but is never shown unless the user opens the **Open in Ble
 - **Layout contract.** Top bar: Import, tools, search, Render. Left: Library above Scene tree.
   Centre: live Cycles view with a small HUD. Right: contextual Inspector. Bottom: Shots filmstrip
   plus Variants.
+- **File compatibility.** A Plinth project is a plain `.blend` file. Plinth files open and render
+  in stock Blender 5.2+ with Plinth not installed; ordinary `.blend` files open in Plinth without
+  being changed; and saving in either app never loses the other app's data.
+
+### File compatibility (principle 8)
+
+> **A Plinth project is a plain .blend file.**
+> 1. Any file Plinth saves opens in stock Blender 5.2+ **with Plinth not installed**. It renders the same in Cycles, and nothing is missing or broken.
+> 2. Any ordinary .blend opens in Plinth. Plinth shows and renders it without changing it, and only adds Plinth data when the user does something Plinth-specific.
+> 3. Opening a file in either app and saving it again never loses the other app's data.
+
+Everything that affects the image is native Blender data: Finishes (node groups and materials),
+lights and light groups, the world/dome node tree, cameras, the compositor tree, labels
+(projector Empties, images and mesh attributes), and mesh normals and UVs. Plinth-only data is
+metadata under the `plinth` namespace (for example part keys, fingerprints, Finish Rule sets,
+Shots, Variants, Dome JSON, label definitions and the schema version). No Python drivers,
+handlers or `bpy.app.driver_namespace` are needed at render time. Every Plinth-saved file also
+keeps a standard `Layout` workspace; external files use relative paths or are packed by
+**Save as package**. See `docs/CONVENTIONS.md` section 12 and `docs/FILE_COMPATIBILITY.md`.
 
 ### Users and primary jobs
 

@@ -54,8 +54,17 @@ def _check_studio_layout(core, shell) -> None:
     screen = window.screen
     assert screen.name == core.STUDIO_NAME
     assert window.workspace.name == core.STUDIO_NAME
-    assert [ws.name for ws in bpy.data.workspaces] == [core.STUDIO_NAME]
-    assert [sc.name for sc in bpy.data.screens] == [core.STUDIO_NAME]
+    workspace_names = {ws.name for ws in bpy.data.workspaces}
+    assert workspace_names == {core.STUDIO_NAME, "Layout"}, workspace_names
+    screen_names = {sc.name for sc in bpy.data.screens}
+    assert {core.STUDIO_NAME, "Layout"} <= screen_names, screen_names
+    layout_workspace = bpy.data.workspaces.get("Layout")
+    assert layout_workspace is not None
+    layout_areas = [
+        area.type for layout_screen in layout_workspace.screens for area in layout_screen.areas
+    ]
+    assert "VIEW_3D" in layout_areas
+    assert [area.type for area in bpy.data.screens["Layout"].areas][3] == "VIEW_3D"
     assert screen.show_fullscreen is False
     assert screen.show_statusbar is False
     areas = list(screen.areas)

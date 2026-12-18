@@ -155,11 +155,17 @@ def test_committed_startup_has_studio_shell_sample_scene_and_defaults() -> None:
     )
     assert scene["camera"] == "Shot Camera"
 
-    assert snapshot["workspaces"] == [{"name": "Studio", "screens": ["Studio"]}]
+    workspaces = {workspace["name"]: workspace["screens"] for workspace in snapshot["workspaces"]}
+    assert workspaces == {"Layout": ["Layout"], "Studio": ["Studio"]}
     assert snapshot["active_screen"] == "Studio"
-    assert len(snapshot["screens"]) == 1
-    screen = snapshot["screens"][0]
-    assert screen["name"] == "Studio"
+    screens = {screen["name"]: screen for screen in snapshot["screens"]}
+    assert set(screens) == {"Layout", "Studio"}
+    layout_screen = screens["Layout"]
+    layout_view3d = [area for area in layout_screen["areas"] if area["type"] == "VIEW_3D"]
+    assert layout_view3d
+    assert layout_screen["show_statusbar"] is True
+    assert all(area.get("show_region_header") is True for area in layout_view3d)
+    screen = screens["Studio"]
     assert screen["show_fullscreen"] is False
     assert screen["show_statusbar"] is False
     areas = screen["areas"]
@@ -191,4 +197,5 @@ def test_regenerating_startup_is_deterministic_and_matches_committed() -> None:
     assert first == second, "two make_startup.py runs produced different layouts"
     committed = _inspect(ADDON_TEMPLATE / "startup.blend")
     assert _structure(first) == _structure(committed)
-    assert [area["type"] for area in first["screens"][0]["areas"]] == ["VIEW_3D"] * 4
+    first_studio = next(screen for screen in first["screens"] if screen["name"] == "Studio")
+    assert [area["type"] for area in first_studio["areas"]] == ["VIEW_3D"] * 4

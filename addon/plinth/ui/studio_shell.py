@@ -4,10 +4,13 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 import bpy
 
+from ..core import compat as compat_core
 from ..core import studio as studio_core
 from . import defaults, studio_draw, theme
 
@@ -80,6 +83,68 @@ def is_template_active() -> bool:
 
 def is_override_active() -> bool:
     return _OVERRIDE is not None
+
+
+_TEMPLATE_STARTUP = (
+    Path(__file__).resolve().parents[1] / "app_template" / "plinth_studio" / "startup.blend"
+)
+
+
+def _same_file(a: str, b: Path) -> bool:
+    try:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(
+            os.path.abspath(str(b))
+        )
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _is_template_startup_file() -> bool:
+    """Whether the loaded file is the generated Studio template startup file."""
+    try:
+        current = str(bpy.data.filepath or "")
+    except Exception:  # noqa: BLE001
+        return False
+    if not current:
+        return False
+    if _same_file(current, _TEMPLATE_STARTUP):
+        return True
+    try:
+        from .. import template_installer
+
+        return _same_file(current, template_installer.installed_template_dir() / "startup.blend")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ensure_studio_workspace() -> bool:
+    """Append the Studio workspace from the bundled template when an adopted file lacks it.
+
+    This is the documented UI exception for ordinary .blends opened in Studio: only the Studio
+    workspace/screen is added, and only when the user saves while Studio is shown.
+    """
+    if bpy.data.workspaces.get(studio_core.STUDIO_NAME) is not None:
+        return False
+    if not _TEMPLATE_STARTUP.is_file():
+        return False
+    try:
+        with bpy.data.libraries.load(str(_TEMPLATE_STARTUP), link=False) as (
+            data_from,
+            data_to,
+        ):
+            if studio_core.STUDIO_NAME not in list(data_from.workspaces):
+                return False
+            data_to.workspaces = [studio_core.STUDIO_NAME]
+    except Exception:  # noqa: BLE001
+        return False
+    try:
+        workspace = bpy.data.workspaces.get(studio_core.STUDIO_NAME)
+        for window in bpy.context.window_manager.windows:
+            if workspace is not None:
+                window.workspace = workspace
+    except Exception:  # noqa: BLE001
+        pass
+    return bpy.data.workspaces.get(studio_core.STUDIO_NAME) is not None
 
 
 class PLINTH_GGT_navigation(bpy.types.GizmoGroup):
@@ -157,10 +222,26 @@ class PLINTH_MT_project(bpy.types.Menu):
     def draw(self, context):
         layout = self.layout
         layout.operator_context = "INVOKE_AREA"
-        layout.operator("wm.open_mainfile", text="Open...", icon="FILE_FOLDER")
+        layout.operator("plinth.open_blend", text=compat_core.OPEN_BLEND_LABEL, icon="FILE_FOLDER")
+        layout.operator("wm.append", text=compat_core.APPEND_BLEND_LABEL)
         layout.operator("wm.save_mainfile", text="Save", icon="FILE_TICK")
         layout.operator("wm.save_as_mainfile", text="Save As...")
+        layout.operator(
+            "plinth.save_as_package",
+            text=compat_core.SAVE_AS_PACKAGE_LABEL,
+            icon="FILE_TICK",
+        )
         layout.separator()
+        try:
+            if context.scene is not None and context.scene.render.engine != "CYCLES":
+                layout.operator(
+                    "plinth.switch_to_cycles",
+                    text=compat_core.SWITCH_TO_CYCLES_LABEL,
+                    icon="ERROR",
+                )
+                layout.separator()
+        except Exception:  # noqa: BLE001
+            pass
         if is_studio_mode():
             layout.operator("plinth.open_in_blender", text="Open in Blender", icon="BLENDER")
         else:
@@ -178,10 +259,10 @@ class PLINTH_HT_topbar(bpy.types.Header):
         if alignment == "RIGHT":
             PLINTH_HT_topbar._draw_right(layout)
         else:
-            PLINTH_HT_topbar._draw_left(layout)
+            PLINTH_HT_topbar._draw_left(layout, context)
 
     @staticmethod
-    def _draw_left(layout) -> None:
+    def _draw_left(layout, context=None) -> None:
         row = layout.row()
         row.menu("PLINTH_MT_app", text="Plinth")
         row.menu("PLINTH_MT_project", text="Project")
@@ -191,6 +272,16 @@ class PLINTH_HT_topbar(bpy.types.Header):
         row.operator("plinth.move", text="Move", icon="OBJECT_ORIGIN")
         row.operator("plinth.place_highlight", text="Place Highlight", icon="LIGHT_SUN")
         row.operator("plinth.frame_all", text="Frame", icon="ZOOM_ALL")
+        try:
+            if context is not None and context.scene.render.engine != "CYCLES":
+                row.separator(type="LINE")
+                row.operator(
+                    "plinth.switch_to_cycles",
+                    text=compat_core.SWITCH_TO_CYCLES_LABEL,
+                    icon="ERROR",
+                )
+        except Exception:  # noqa: BLE001
+            pass
 
     @staticmethod
     def _draw_right(layout) -> None:
@@ -372,6 +463,17 @@ def _all_screens() -> list:
     return [screen for _window, screen in _window_screens()]
 
 
+def _studio_screens() -> list:
+    """Screens belonging to the Studio workspace (never the stock Layout fallback)."""
+    try:
+        workspace = bpy.data.workspaces.get(studio_core.STUDIO_NAME)
+        if workspace is not None:
+            return list(workspace.screens)
+    except Exception:  # noqa: BLE001
+        pass
+    return []
+
+
 def _window_screens() -> list[tuple[Any, Any]]:
     pairs: list[tuple[Any, Any]] = []
     try:
@@ -404,9 +506,12 @@ def _apply_area_with_context(window, screen, area, callback) -> None:
 
 
 def apply_studio_viewports(context=None) -> None:
-    """Apply Studio viewport settings to every screen of every window (idempotent)."""
+    """Apply Studio viewport settings to Studio screens only (idempotent)."""
     _suppress_viewport_info()
+    studio_screens = _studio_screens()
     for window, screen in _window_screens():
+        if studio_screens and screen not in studio_screens:
+            continue
         areas = studio_draw.viewport_areas(screen)
         roles = _role_for_areas(screen)
         for index, area in enumerate(areas):
@@ -439,7 +544,10 @@ def apply_studio_viewports(context=None) -> None:
 def apply_blender_viewports(context=None) -> None:
     """Restore stock Blender viewport chrome for the Open in Blender session mode."""
     _restore_viewport_info()
+    studio_screens = _studio_screens()
     for window, screen in _window_screens():
+        if studio_screens and screen not in studio_screens:
+            continue
         for area in studio_draw.viewport_areas(screen):
             space = area.spaces.active
             if space is None or space.type != "VIEW_3D":
@@ -636,9 +744,9 @@ def _load_post_handler(_dummy) -> None:
         return
     try:
         if _STUDIO_MODE:
-            # Scene defaults are safe during load; viewport region flags are deferred to the
-            # timer so Blender has finished initialising the new areas before they are touched.
-            apply_active_scene_defaults()
+            # Viewport region flags and adoption workspace changes are deferred to the timer so
+            # Blender has finished initialising the newly loaded areas. Scene defaults are only
+            # applied to the generated Studio startup, never to ordinary or user project files.
             _schedule_activation()
     except Exception:  # noqa: BLE001
         pass
@@ -697,12 +805,17 @@ def _ensure_load_handler() -> None:
 
 
 def _activate_active_window() -> None:
-    """Re-apply defaults, GPU detection and Studio viewport chrome to live windows."""
+    """Apply template defaults or adopt a file and apply Studio viewport chrome."""
     if not _STUDIO_MODE:
         return
     _ensure_load_handler()
     _register_keymaps()
-    apply_active_scene_defaults()
+    if _is_template_startup_file():
+        # Only the generated Studio startup gets the Stage 01 live-render defaults applied at
+        # load time. Opened stock and Plinth projects keep their own render/world settings.
+        apply_active_scene_defaults()
+    else:
+        _ensure_studio_workspace()
     apply_studio_viewports()
     try:
         for screen in _all_screens():

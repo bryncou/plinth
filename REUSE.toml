@@ -19,12 +19,15 @@ path = [
     "addon/plinth/app_template/plinth_studio/VERSION",
     "app_template/plinth_studio/startup.blend",
     "app_template/plinth_studio/VERSION",
+    "addon/plinth/assets/factory_layout.blend",
+    "tests/compat/fixtures/stock_scene.blend",
     "tests/data/.gitkeep",
     "handback/.gitkeep",
     "handback/img/STAGE-00/startup-gui.png",
     "handback/img/STAGE-01/fresh.png",
     "handback/img/STAGE-01/selection-part.png",
     "handback/img/STAGE-01/open-in-blender.png",
+    "handback/img/STAGE-01c/stock_open.png",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Plinth contributors"

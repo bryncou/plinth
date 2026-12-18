@@ -3,8 +3,8 @@
 
 # Plinth architecture
 
-Status: Stage 01 (Studio shell). This document describes the system boundaries that every later
-stage builds on and the planned stages 00–12.
+Status: Stage 01c (two-way `.blend` files) on top of the Stage 01 Studio shell. This document
+describes the system boundaries that every later stage builds on and the planned stages 00–12.
 
 ## Process and data-flow diagram
 
@@ -137,6 +137,22 @@ stage builds on and the planned stages 00–12.
   Shots/Variants "+" buttons are GPU-drawn placeholders; no Properties/Outliner/Timeline editors
   exist in the Studio screen. The GPU draw callback classifies screen areas as
   centre/left/right/bottom from their rectangles.
+- **Stage 01c file compatibility.** `scene.plinth` (`PLINTH_PG_scene`, schema version) and
+  `object.plinth` (`PLINTH_PG_object`, lazy part key/fingerprint/B-rep cache placeholder) live in
+  `ui/plinth_props.py`; pure schema migration/classification is in `core/migrations.py` and pure
+  compatibility helpers in `core/compat.py`. `ui/file_compat.py` owns the persistent `save_pre`
+  and `load_post` hooks: on save it ensures the factory `Layout` workspace (from
+  `assets/factory_layout.blend`), writes `schema_version`, rejects Python (`SCRIPTED`) drivers
+  and relativizes existing external paths; on load it migrates older schemas, warns and marks
+  newer schemas read-only, reports missing externals and changes nothing for ordinary `.blend`
+  files. `ui/file_ops.py` adds **Open .blend…**, **Append from .blend…** (native `wm.append`) and
+  **Save as package** to the File and Studio Project menus. Opening an ordinary file in Studio
+  appends only the bundled `Studio` workspace/screen; the stock `Layout` workspace is never
+  repainted. `tools/make_startup.py` appends the same factory Layout and packs the bundled CC0
+  studio HDRI so the generated file renders in stock Blender on every OS. `tests/compat/` is the
+  reusable round-trip harness (`run_stock`, `run_plinth`, `render_compare`,
+  `metadata_survives`) with the stock-generated `fixtures/stock_scene.blend`; the compatibility
+  tests run in `tests/blender/test_06_file_compat.py` on all three CI operating systems.
 
 ## Repository layout and responsibilities
 
@@ -144,8 +160,8 @@ stage builds on and the planned stages 00–12.
 addon/plinth/                 Blender extension (manifest id "plinth")
   blender_manifest.toml       id, version, blender_version_min 5.2.0, SPDX licence, permissions
   __init__.py                 register()/unregister(), lazy imports so plinth.core works without bpy
-  core/                       pure Python: units, models, rules, protocol helpers (no bpy)
-  ui/                         Blender operators, panels, menus, gizmos (PLINTH_* classes)
+  core/                       pure Python: units, compatibility/migrations, models, rules (no bpy)
+  ui/                         Blender operators, panels, menus, gizmos, save/load hooks (PLINTH_*)
   importers/                  CAD import client: worker protocol, glTF user extension (Stage 02)
   assets/                     bundled data; LICENSES.md; third_party/<project>/VENDOR.toml
   _vendor/                    vendored source; <project>/VENDOR.toml + patches/*.diff
@@ -154,9 +170,10 @@ app_template/plinth_studio/   development mirror (source + generated startup.ble
 importer_service/             separate process/package, plinth_importer, own pyproject.toml
 tests/unit/                   pytest, no Blender
 tests/blender/                headless Blender harness: run.py, suite.py, test_*.py, scripts/
+tests/compat/                 reusable stock/plinth round-trip harness, scripts and stock fixture
 tests/data/                   generated test data (Stage 02)
-tools/                        fetch_blender.py, make_startup.py, package_extension.py, gen_notices.py
-docs/                         BRIEF.md, CONVENTIONS.md, ARCHITECTURE.md, REUSE.md, HANDBACK_TEMPLATE.md
+tools/                        fetch_blender.py, make_startup.py, make_layout.py, package_extension.py, gen_notices.py
+docs/                         BRIEF.md, CONVENTIONS.md, FILE_COMPATIBILITY.md, ARCHITECTURE.md, REUSE.md, HANDBACK_TEMPLATE.md
 handback/                     STAGE-XX.md handbacks, img/STAGE-XX/ screenshots
 LICENSES/                     GPL-3.0-or-later.txt, CC0-1.0.txt (REUSE)
 REUSE.toml                    SPDX annotations for verbatim/generated files

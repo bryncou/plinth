@@ -8,6 +8,7 @@ from typing import Any
 
 import bpy
 
+from ..core import compat as compat_core
 from ..core import studio as studio_core
 
 
@@ -70,6 +71,38 @@ class PLINTH_OT_studio_defaults(bpy.types.Operator):
         from . import studio_shell
 
         studio_shell.apply_studio_viewports(context)
+        return {"FINISHED"}
+
+
+class PLINTH_OT_switch_to_cycles(bpy.types.Operator):
+    """Switch the current scene to Cycles without changing any other scene data."""
+
+    bl_idname = "plinth.switch_to_cycles"
+    bl_label = compat_core.SWITCH_TO_CYCLES_LABEL
+    bl_description = "Switch this scene to Cycles; an EEVEE or Workbench file is not changed"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        try:
+            import addon_utils
+
+            if not addon_utils.check("cycles")[1]:
+                addon_utils.enable("cycles", default_set=False)
+        except Exception:  # noqa: BLE001 - Cycles may already be enabled
+            pass
+        scene = getattr(context, "scene", None)
+        if scene is None:
+            scenes = list(getattr(bpy.data, "scenes", []) or [])
+            scene = scenes[0] if scenes else None
+        if scene is None:
+            self.report({"ERROR"}, "No scene to switch to Cycles")
+            return {"CANCELLED"}
+        try:
+            scene.render.engine = "CYCLES"
+        except Exception as exc:  # noqa: BLE001
+            self.report({"ERROR"}, f"Could not switch to Cycles: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, "Switched to Cycles")
         return {"FINISHED"}
 
 
@@ -301,6 +334,7 @@ class PLINTH_OT_zoom_out(_ZoomBase):
 
 studio_operator_classes: tuple[type[Any], ...] = (
     PLINTH_OT_studio_defaults,
+    PLINTH_OT_switch_to_cycles,
     PLINTH_OT_open_studio,
     PLINTH_OT_open_in_blender,
     PLINTH_OT_back_to_studio,

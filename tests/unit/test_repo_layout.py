@@ -19,6 +19,9 @@ REQUIRED_DIRS = [
     "importer_service",
     "tests/unit",
     "tests/blender",
+    "tests/compat",
+    "tests/compat/fixtures",
+    "tests/compat/scripts",
     "tests/data",
     "tools",
     "docs",
@@ -32,7 +35,13 @@ REQUIRED_FILES = [
     "addon/plinth/__init__.py",
     "addon/plinth/core/__init__.py",
     "addon/plinth/core/units.py",
+    "addon/plinth/core/migrations.py",
+    "addon/plinth/core/compat.py",
     "addon/plinth/ui/__init__.py",
+    "addon/plinth/ui/file_compat.py",
+    "addon/plinth/ui/file_ops.py",
+    "addon/plinth/ui/plinth_props.py",
+    "addon/plinth/assets/factory_layout.blend",
     "addon/plinth/importers/__init__.py",
     "addon/plinth/assets/LICENSES.md",
     "addon/plinth/assets/third_party/README.md",
@@ -45,6 +54,9 @@ REQUIRED_FILES = [
     "importer_service/plinth_importer/__init__.py",
     "tests/blender/run.py",
     "tests/blender/suite.py",
+    "tests/compat/harness.py",
+    "tests/compat/make_stock_scene.py",
+    "tests/compat/fixtures/stock_scene.blend",
     "tools/fetch_blender.py",
     "tools/make_startup.py",
     "tools/package_extension.py",
@@ -55,6 +67,7 @@ REQUIRED_FILES = [
     "docs/CONVENTIONS.md",
     "docs/ARCHITECTURE.md",
     "docs/REUSE.md",
+    "docs/FILE_COMPATIBILITY.md",
     "docs/HANDBACK_TEMPLATE.md",
     "handback/STAGE-00.md",
     "LICENSE",
@@ -89,7 +102,7 @@ def test_template_mirror_is_in_sync() -> None:
         mirror = (MIRROR_TEMPLATE_DIR / name).read_bytes()
         assert canonical == mirror, f"app_template/plinth_studio/{name} is out of sync"
     assert (EXTENSION_DIR / "app_template" / "plinth_studio" / "__init__.py").exists()
-    assert (ADDON_TEMPLATE_DIR / "VERSION").read_text(encoding="utf-8").strip() == "1.0.1"
+    assert (ADDON_TEMPLATE_DIR / "VERSION").read_text(encoding="utf-8").strip() == "1.0.2"
 
 
 def test_generated_blend_is_not_hand_edited_text() -> None:

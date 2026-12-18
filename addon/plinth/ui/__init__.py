@@ -12,6 +12,7 @@ from typing import Any
 
 import bpy
 
+from . import file_compat, file_ops, plinth_props
 from .studio_ops import studio_operator_classes
 
 
@@ -41,20 +42,30 @@ class PLINTH_PT_hello(bpy.types.Panel):
         self.layout.operator(PLINTH_OT_hello.bl_idname)
 
 
-classes: tuple[type[Any], ...] = (PLINTH_OT_hello, PLINTH_PT_hello, *studio_operator_classes)
+classes: tuple[type[Any], ...] = (
+    PLINTH_OT_hello,
+    PLINTH_PT_hello,
+    *studio_operator_classes,
+    *file_ops.file_operator_classes,
+)
 
 
 def register() -> None:
-    """Register UI classes. Idempotent: classes already registered are skipped."""
+    """Register UI classes and file-compat hooks. Idempotent."""
+    plinth_props.register()
     for cls in classes:
         if not cls.is_registered:
             bpy.utils.register_class(cls)
+    file_compat.register_hooks()
+    file_ops.register_menu()
 
 
 def unregister() -> None:
     """Unregister UI classes and restore stock Blender UI if Studio is active."""
     import sys
 
+    file_ops.unregister_menu()
+    file_compat.unregister_hooks()
     shell = sys.modules.get(f"{__name__}.studio_shell")
     if shell is not None:
         try:
@@ -64,3 +75,4 @@ def unregister() -> None:
     for cls in reversed(classes):
         if cls.is_registered:
             bpy.utils.unregister_class(cls)
+    plinth_props.unregister()
