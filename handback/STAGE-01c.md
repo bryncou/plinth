@@ -146,6 +146,7 @@ None.
 Commits and CI:
 
 - Fix-up implementation + screenshots: `0c8eb44` (`stage 01c: fix-up non-destructive saves, GPU launch and warnings`). CI run `50664688241` (https://github.com/bryncou/plinth/actions/runs/50664688241): `ubuntu-latest`, `windows-latest`, `macos-15` all `success`.
+- Fix-up handback: `41f7645` (`stage 01c: document fix-up handback`). CI run `50665992359`: `ubuntu-latest`, `windows-latest`, `macos-15` all `success`.
 - Base Stage 01c: `0c1d478` (CI run `50321333877`) and `8ac272c` (CI run `50322648219`), both green on all three OSes.
 
 One line per fix, with the test that proves it:
@@ -173,8 +174,8 @@ RENDER_RESULT {'FINISHED'} DEVICE_AFTER GPU
 
 Fix-up screenshots under `handback/img/STAGE-01c/`:
 
-- `stock_first_open.png` (3024×1834) — clean stock Blender with no Plinth installed, opening the Plinth file saved with Studio active, captured before any click: stock `File/Edit/Render/Window/Help`, `Layout` + `Studio` tabs with Studio active, four plain stock 3D viewports showing the product and floor (usable, not blank; Plinth's docked panels are absent because Plinth is not installed).
-- `stock_studio_tab.png` (3024×1834) — same stock session switched to Layout, showing the `Studio` tab next to `Layout` plus stock Outliner/Properties and the product.
+- `stock_first_open.png` (3024×1658) — clean stock Blender with no Plinth installed, opening the Plinth file saved with Studio active, captured before any click: stock `File/Edit/Render/Window/Help`, `Layout` + `Studio` tabs with Studio active, four plain stock 3D viewports showing the product and floor (usable, not blank; Plinth's docked panels are absent because Plinth is not installed).
+- `stock_studio_tab.png` (3024×1658) — same stock session switched to Layout, showing the `Studio` tab next to `Layout` plus stock Outliner/Properties and the product.
 
 
 Updated data-footprint table (adds GPU-device exception; removes schema stamp on ordinary files):
