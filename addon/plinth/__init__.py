@@ -11,6 +11,15 @@ from __future__ import annotations
 _MODULES = ("ui",)
 
 
+def __getattr__(name: str):
+    """Expose the glTF importer user extension to Blender's bundled importer."""
+    if name == "glTF2ImportUserExtension":
+        from .importers.gltf_extension import glTF2ImportUserExtension
+
+        return glTF2ImportUserExtension
+    raise AttributeError(name)
+
+
 def register() -> None:
     """Register the extension. Safe to call more than once."""
     import importlib

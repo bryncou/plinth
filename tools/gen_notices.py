@@ -147,45 +147,70 @@ def collect(root: Path) -> list[Entry]:
     return entries
 
 
+RUNTIME_DEPENDENCIES = """## External runtime dependencies (not vendored)
+
+These libraries are installed separately (or ship with Blender) and are not
+bundled in the Plinth extension or importer service wheel:
+
+- **OCP / `cadquery-ocp-novtk` 8.0.1.1.0** — BSD-2-Clause Python bindings for
+  Open CASCADE Technology (OCCT, LGPL-2.1 with exception). Runs only inside the
+  out-of-process `importer_service` worker.
+- **cascadio 0.1.1** — MIT. Reference for the `TM_brep_faces` GLB extension
+  layout; not required at runtime.
+- **STEPper Reborn** — GPL-3.0-or-later. Reference for XCAF hierarchy, colour
+  and name handling; no STEPper source is vendored.
+- **Blender bundled glTF importer `io_scene_gltf2`** — Apache-2.0. Consumed
+  through the public `glTF2ImportUserExtension` hooks in Blender 5.2.
+"""
+
+
 def render(entries: list[Entry]) -> str:
     """Render the notices document for the given entries."""
     lines = [HEADER.rstrip("\n")]
     if not entries:
         lines.append("")
         lines.append("No third-party code or assets are currently vendored in this build.")
-        lines.append("")
-        return "\n".join(lines)
-
-    for kind in ("Code", "Assets"):
-        group = [entry for entry in entries if entry.kind == kind]
-        if not group:
-            continue
-        lines.append("")
-        lines.append(f"## Vendored {kind.lower()}")
-        for entry in group:
+    else:
+        for kind in ("Code", "Assets"):
+            group = [entry for entry in entries if entry.kind == kind]
+            if not group:
+                continue
             lines.append("")
-            lines.append(f"### {entry.project}")
-            lines.append("")
-            lines.append(f"- **Directory:** `{entry.directory}`")
-            lines.append(f"- **Upstream:** <{entry.upstream_url}>")
-            lines.append(f"- **Commit:** `{entry.commit}` ({entry.commit_date})")
-            lines.append(f"- **SPDX licence:** `{entry.spdx_license}`")
-            lines.append(f"- **Copyright:** {entry.copyright}")
-            lines.append(
-                "- **Files taken:** "
-                + (", ".join(f"`{item}`" for item in entry.files) if entry.files else "none")
-            )
-            lines.append(
-                "- **Local patches:** "
-                + (", ".join(f"`{item}`" for item in entry.patches) if entry.patches else "none")
-            )
-            lines.append(f"- **VENDOR.toml:** `{entry.directory}/VENDOR.toml`")
-            if entry.assets:
-                lines.append("- **Binaries (SHA-256):**")
-                for asset_path, asset_hash in entry.assets:
-                    lines.append(f"  - `{asset_path}` — `{asset_hash}`")
-            if entry.notes:
-                lines.append(f"- **Notes:** {entry.notes}")
+            lines.append(f"## Vendored {kind.lower()}")
+            for entry in group:
+                lines.append("")
+                lines.append(f"### {entry.project}")
+                lines.append("")
+                lines.append(f"- **Directory:** `{entry.directory}`")
+                lines.append(f"- **Upstream:** <{entry.upstream_url}>")
+                lines.append(f"- **Commit:** `{entry.commit}` ({entry.commit_date})")
+                lines.append(f"- **SPDX licence:** `{entry.spdx_license}`")
+                lines.append(f"- **Copyright:** {entry.copyright}")
+                lines.append(
+                    "- **Files taken:** "
+                    + (
+                        ", ".join(f"`{item}`" for item in entry.files)
+                        if entry.files
+                        else "none"
+                    )
+                )
+                lines.append(
+                    "- **Local patches:** "
+                    + (
+                        ", ".join(f"`{item}`" for item in entry.patches)
+                        if entry.patches
+                        else "none"
+                    )
+                )
+                lines.append(f"- **VENDOR.toml:** `{entry.directory}/VENDOR.toml`")
+                if entry.assets:
+                    lines.append("- **Binaries (SHA-256):**")
+                    for asset_path, asset_hash in entry.assets:
+                        lines.append(f"  - `{asset_path}` — `{asset_hash}`")
+                if entry.notes:
+                    lines.append(f"- **Notes:** {entry.notes}")
+    lines.append("")
+    lines.append(RUNTIME_DEPENDENCIES.rstrip("\n"))
     lines.append("")
     return "\n".join(lines)
 

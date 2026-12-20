@@ -10,3 +10,18 @@ Plinth is licensed under GPL-3.0-or-later (see `LICENSE`). This file is generate
 build/test time and is not bundled with the extension.
 
 No third-party code or assets are currently vendored in this build.
+
+## External runtime dependencies (not vendored)
+
+These libraries are installed separately (or ship with Blender) and are not
+bundled in the Plinth extension or importer service wheel:
+
+- **OCP / `cadquery-ocp-novtk` 8.0.1.1.0** — BSD-2-Clause Python bindings for
+  Open CASCADE Technology (OCCT, LGPL-2.1 with exception). Runs only inside the
+  out-of-process `importer_service` worker.
+- **cascadio 0.1.1** — MIT. Reference for the `TM_brep_faces` GLB extension
+  layout; not required at runtime.
+- **STEPper Reborn** — GPL-3.0-or-later. Reference for XCAF hierarchy, colour
+  and name handling; no STEPper source is vendored.
+- **Blender bundled glTF importer `io_scene_gltf2`** — Apache-2.0. Consumed
+  through the public `glTF2ImportUserExtension` hooks in Blender 5.2.

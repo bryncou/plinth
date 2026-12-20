@@ -1,0 +1,279 @@
+{
+  "generator": "tests/data/gen_cad.py",
+  "ocp_version": "8.0.1.1.0",
+  "files": {
+    "simple_box.step": {
+      "path": "simple_box.step",
+      "units": "mm",
+      "object_count": 1,
+      "mesh_count": 1,
+      "empty_count": 0,
+      "part_count": 1,
+      "part_definition_count": 1,
+      "max_empty_depth": 0,
+      "names": [
+        "Simple Box"
+      ],
+      "unique_colors": 1,
+      "color_hexes": [
+        "#4080C0"
+      ],
+      "bbox_size_mm": [
+        100.0,
+        60.0,
+        40.0
+      ],
+      "instanced_part": null,
+      "face_color_part": null
+    },
+    "simple_box.igs": {
+      "path": "simple_box.igs",
+      "units": "mm",
+      "object_count": 1,
+      "mesh_count": 1,
+      "empty_count": 0,
+      "part_count": 1,
+      "part_definition_count": 1,
+      "max_empty_depth": 0,
+      "names": [
+        "Simple Box"
+      ],
+      "unique_colors": 1,
+      "color_hexes": [
+        "#4080C0"
+      ],
+      "bbox_size_mm": [
+        100.0,
+        60.0,
+        40.0
+      ],
+      "instanced_part": null,
+      "face_color_part": null,
+      "format": "iges"
+    },
+    "assembly_colours.step": {
+      "path": "assembly_colours.step",
+      "units": "mm",
+      "object_count": 16,
+      "mesh_count": 12,
+      "empty_count": 4,
+      "part_count": 12,
+      "part_definition_count": 9,
+      "max_empty_depth": 3,
+      "names": [
+        "Assembly Colours",
+        "Housing",
+        "Housing Base",
+        "Housing Cover",
+        "Face Plate",
+        "Mechanism",
+        "Drive",
+        "Bracket",
+        "Shaft",
+        "Gear",
+        "Knob",
+        "Insert",
+        "Clamp 1",
+        "Clamp 2",
+        "Clamp 3",
+        "Clamp 4"
+      ],
+      "unique_colors": 11,
+      "color_hexes": [
+        "#C0392B",
+        "#F39C12",
+        "#2980B9",
+        "#27AE60",
+        "#8E44AD",
+        "#7F8C8D",
+        "#D35400",
+        "#34495E",
+        "#16A085",
+        "#E67E22",
+        "#95A5A6"
+      ],
+      "bbox_size_mm": [
+        390.0,
+        80.0,
+        90.0
+      ],
+      "instanced_part": {
+        "name": "Clamp",
+        "object_count": 4,
+        "mesh_count": 1
+      },
+      "face_color_part": {
+        "name": "Face Plate",
+        "material_slots": 3,
+        "min_polygons_per_slot": 1
+      },
+      "hierarchy": {
+        "Assembly Colours": [
+          {
+            "Housing": [
+              "Housing Base",
+              "Housing Cover",
+              "Face Plate"
+            ]
+          },
+          {
+            "Mechanism": [
+              {
+                "Drive": [
+                  "Bracket",
+                  "Shaft",
+                  "Gear",
+                  "Knob",
+                  "Insert"
+                ]
+              },
+              "Clamp 1",
+              "Clamp 2",
+              "Clamp 3",
+              "Clamp 4"
+            ]
+          }
+        ]
+      }
+    },
+    "units_inch.step": {
+      "path": "units_inch.step",
+      "units": "inch",
+      "object_count": 1,
+      "mesh_count": 1,
+      "empty_count": 0,
+      "part_count": 1,
+      "part_definition_count": 1,
+      "max_empty_depth": 0,
+      "names": [
+        "Inch Block"
+      ],
+      "unique_colors": 1,
+      "color_hexes": [
+        "#2ECC71"
+      ],
+      "bbox_size_mm": [
+        4.0,
+        3.0,
+        2.0
+      ],
+      "instanced_part": null,
+      "face_color_part": null
+    },
+    "fillets_smooth.step": {
+      "path": "fillets_smooth.step",
+      "units": "mm",
+      "object_count": 1,
+      "mesh_count": 1,
+      "empty_count": 0,
+      "part_count": 1,
+      "part_definition_count": 1,
+      "max_empty_depth": 0,
+      "names": [
+        "Fillet Block"
+      ],
+      "unique_colors": 1,
+      "color_hexes": [
+        "#B4B9BE"
+      ],
+      "bbox_size_mm": [
+        100.0,
+        100.0,
+        100.0
+      ],
+      "fillet_radius_mm": 10.0,
+      "instanced_part": null,
+      "face_color_part": null
+    },
+    "big_assembly.step": {
+      "path": "big_assembly.step",
+      "units": "mm",
+      "object_count": 5051,
+      "mesh_count": 5000,
+      "empty_count": 51,
+      "part_count": 5000,
+      "part_definition_count": 10,
+      "max_empty_depth": 2,
+      "max_hierarchy_depth": 3,
+      "names": [
+        "Big Assembly",
+        "Row 01",
+        "Row 02",
+        "Row 03",
+        "Row 04",
+        "Row 05",
+        "Row 06",
+        "Row 07",
+        "Row 08",
+        "Row 09",
+        "Row 10",
+        "Row 11",
+        "Row 12",
+        "Row 13",
+        "Row 14",
+        "Row 15",
+        "Row 16",
+        "Row 17",
+        "Row 18",
+        "Row 19",
+        "Row 20",
+        "Row 21",
+        "Row 22",
+        "Row 23",
+        "Row 24",
+        "Row 25",
+        "Row 26",
+        "Row 27",
+        "Row 28",
+        "Row 29",
+        "Row 30",
+        "Row 31",
+        "Row 32",
+        "Row 33",
+        "Row 34",
+        "Row 35",
+        "Row 36",
+        "Row 37",
+        "Row 38",
+        "Row 39",
+        "Row 40",
+        "Row 41",
+        "Row 42",
+        "Row 43",
+        "Row 44",
+        "Row 45",
+        "Row 46",
+        "Row 47",
+        "Row 48",
+        "Row 49",
+        "Row 50"
+      ],
+      "unique_colors": 10,
+      "color_hexes": [
+        "#E74C3C",
+        "#3498DB",
+        "#2ECC71",
+        "#9B59B6",
+        "#F1C40F",
+        "#E67E22",
+        "#1ABC9C",
+        "#95A5A6",
+        "#C0392B",
+        "#7F8C8D"
+      ],
+      "bbox_size_mm": [
+        1801.0,
+        703.0,
+        12.0
+      ],
+      "instanced_part": {
+        "name": "Tile 0",
+        "object_count": 500,
+        "mesh_count": 1
+      },
+      "face_color_part": null,
+      "row_count": 50,
+      "parts_per_row": 100
+    }
+  }
+}

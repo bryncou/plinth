@@ -90,3 +90,15 @@ Plinth hides these by default and opens them on demand in a docked area.
 | OCP | `c69f194` |
 | IfcOpenShell | `9b0dcc5` |
 | Poly-Haven/Public-API | `a279cb8` |
+
+## Stage 02 implementation notes
+
+The Stage 02 worker uses `cadquery-ocp-novtk` 8.0.1.1.0 (OCP/OCCT, BSD-2-Clause /
+LGPL-2.1 with exception) directly in the out-of-process `plinth_importer`
+package. cascadio 0.1.1 (MIT) is kept as the reference for the GLB
+`TM_brep_faces` extension layout and output conventions; it is not required at
+runtime. STEPper Reborn (GPL-3.0-or-later) and Mayo informed the XCAF
+hierarchy/colour/name/UV handling; no STEPper source is vendored. Blender's
+bundled glTF importer `glTF2ImportUserExtension` (Apache-2.0) is used through
+its public extension hooks by `addon/plinth/importers/gltf_extension.py`.
+

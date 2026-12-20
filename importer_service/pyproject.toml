@@ -8,6 +8,17 @@ license = "GPL-3.0-or-later"
 requires-python = ">=3.11"
 dependencies = []
 
+[project.optional-dependencies]
+# Worker runtime environment: OCCT Python bindings used by the out-of-process
+# worker. The add-on itself never imports these.
+occt = [
+    "cadquery-ocp-novtk==8.0.1.1.0",
+    "numpy>=1.26",
+]
+dev = [
+    "pytest==8.4.2",
+]
+
 [build-system]
 requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
