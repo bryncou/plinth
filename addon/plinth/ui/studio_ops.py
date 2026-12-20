@@ -66,12 +66,74 @@ class PLINTH_OT_studio_defaults(bpy.types.Operator):
     )
     bl_options = {"REGISTER", "UNDO"}
 
+    @classmethod
+    def poll(cls, context):
+        from . import plinth_props
+
+        scene = getattr(context, "scene", None)
+        if scene is not None and plinth_props.scene_is_read_only(scene):
+            try:
+                cls.poll_message_set(
+                    "Plinth data is read-only because this file uses a newer Plinth schema"
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            return False
+        return True
+
     def execute(self, context):
         _apply_defaults_to_all_scenes(context)
         from . import studio_shell
 
         studio_shell.apply_studio_viewports(context)
         return {"FINISHED"}
+
+
+def _draw_file_warnings(menu, _context) -> None:
+    """Draw the active file warnings in the popup opened by the top-bar button."""
+    from . import file_compat
+
+    layout = menu.layout
+    warnings = file_compat.active_warnings()
+    if not warnings:
+        layout.label(text="No active file warnings")
+        return
+    column = layout.column(align=True)
+    for message in warnings:
+        column.label(text=message)
+
+
+class PLINTH_OT_show_warnings(bpy.types.Operator):
+    """Show the active file warnings in the Studio warning popup."""
+
+    bl_idname = "plinth.show_warnings"
+    bl_label = "File Warnings"
+    bl_description = "Show active Plinth file warnings"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def _show(self, context):
+        from . import file_compat
+
+        warnings = file_compat.active_warnings()
+        if not warnings:
+            self.report({"INFO"}, "No active file warnings")
+            return {"CANCELLED"}
+        if not bpy.app.background:
+            try:
+                window_manager = context.window_manager
+                if window_manager is not None:
+                    window_manager.popup_menu(
+                        _draw_file_warnings, title="Plinth file warnings", icon="ERROR"
+                    )
+            except Exception:  # noqa: BLE001
+                pass
+        return {"FINISHED"}
+
+    def invoke(self, context, event):
+        return self._show(context)
+
+    def execute(self, context):
+        return self._show(context)
 
 
 class PLINTH_OT_switch_to_cycles(bpy.types.Operator):
@@ -126,13 +188,18 @@ class PLINTH_OT_open_studio(bpy.types.Operator):
             self.report({"ERROR"}, "Plinth Studio template is missing startup.blend")
             return {"CANCELLED"}
         try:
-            import bl_app_template_utils
+            # Load the installed template startup as an untitled file (filepath == ""), then
+            # activate the template UI. This is the filepath= form of wm.read_homefile; it
+            # avoids Blender's read_homefile(app_template=...) operator-report crash and Ctrl+S
+            # can never overwrite the installed startup.blend.
+            result = bpy.ops.wm.read_homefile(filepath=str(startup_path), load_ui=True)
+            if result == {"FINISHED"}:
+                import bl_app_template_utils
 
-            context.preferences.app_template = studio_core.TEMPLATE_ID
-            bl_app_template_utils.activate(
-                template_id=studio_core.TEMPLATE_ID, reload_scripts=False
-            )
-            result = bpy.ops.wm.open_mainfile(filepath=str(startup_path), load_ui=True)
+                context.preferences.app_template = studio_core.TEMPLATE_ID
+                bl_app_template_utils.activate(
+                    template_id=studio_core.TEMPLATE_ID, reload_scripts=False
+                )
         except Exception as exc:  # noqa: BLE001 - surface a useful operator error
             self.report({"ERROR"}, f"Could not open Plinth Studio: {exc}")
             return {"CANCELLED"}
@@ -334,6 +401,7 @@ class PLINTH_OT_zoom_out(_ZoomBase):
 
 studio_operator_classes: tuple[type[Any], ...] = (
     PLINTH_OT_studio_defaults,
+    PLINTH_OT_show_warnings,
     PLINTH_OT_switch_to_cycles,
     PLINTH_OT_open_studio,
     PLINTH_OT_open_in_blender,

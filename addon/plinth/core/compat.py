@@ -14,16 +14,17 @@ APPEND_BLEND_LABEL = "Append from .blend…"
 SAVE_AS_PACKAGE_LABEL = "Save as package"
 
 
-def is_python_driver(driver_type: str, expression: str = "") -> bool:
+def is_python_driver(driver_type: str, expression: str = "", is_simple: bool = False) -> bool:
     """Return whether a Blender driver requires Python at evaluation time.
 
-    Blender's ``SCRIPTED`` driver type evaluates ``driver.expression`` with Python (including
-    expressions with variables or registered functions). Simple variable/average/sum/min/max
-    drivers are allowed. The ``expression`` argument is accepted so callers can also pass a raw
-    expression; expressions beginning with ``#`` are Python expressions.
+    A ``SCRIPTED`` driver is Python only when Blender does not classify its expression as a
+    simple expression (``driver.is_simple_expression`` is False). Simple expressions such as
+    ``sin(frame)*0.1`` run without Python and are allowed. Simple variable/average/sum/min/max
+    drivers are allowed. Non-scripted drivers whose expression begins with ``#`` are also
+    treated as Python.
     """
     if str(driver_type).upper() == "SCRIPTED":
-        return True
+        return not bool(is_simple)
     return str(expression).lstrip().startswith("#")
 
 
@@ -77,9 +78,27 @@ def newer_schema_message(version: int, installed: int, *, path: str = "") -> str
 
 
 def python_driver_message(offenders: list[dict[str, str]]) -> str:
-    """Return a concise error/warning message for Python drivers found during save."""
+    """Return a concise error message for Python drivers found by the lint helper."""
     details = "; ".join(
         f"{item.get('id', '?')}:{item.get('data_path', '?')} ({item.get('expression', '')})"
         for item in offenders
     )
     return f"Plinth: Python drivers are not allowed in a Plinth project: {details}"
+
+
+def python_driver_warning(offenders: list[dict[str, str]]) -> str:
+    """Return the non-destructive warning shown when a file contains Python drivers."""
+    details = "; ".join(
+        f"{item.get('id', '?')}:{item.get('data_path', '?')} ({item.get('expression', '')})"
+        for item in offenders
+    )
+    return f"Plinth warning: Python drivers found (flagged, not removed): {details}"
+
+
+def warning_button_label(count: int) -> str:
+    """Return the Studio top-bar warning button label for ``count`` active warnings."""
+    safe = max(0, int(count))
+    if safe == 0:
+        return ""
+    noun = "warning" if safe == 1 else "warnings"
+    return f"⚠ {safe} file {noun}"

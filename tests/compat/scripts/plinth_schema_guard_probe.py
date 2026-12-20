@@ -22,12 +22,15 @@ def main() -> int:
     import bpy
 
     module = enable_plinth_from_env()
+    file_compat = plinth_module("ui.file_compat")
     plinth_props = plinth_module("ui.plinth_props")
     if bpy.ops.wm.open_mainfile(filepath=source, load_ui=True) != {"FINISHED"}:
         raise RuntimeError(f"could not open {source}")
     scene = bpy.context.scene
     schema_before_save = plinth_props.scene_schema_version(scene)
     read_only = plinth_props.scene_is_read_only(scene)
+    warnings_before_save = file_compat.active_warnings()
+    studio_defaults_poll = bool(bpy.ops.plinth.studio_defaults.poll())
     edit_ok = False
     try:
         obj = next(iter(bpy.data.objects), None)
@@ -50,6 +53,9 @@ def main() -> int:
             "target": target,
             "schema_before_save": schema_before_save,
             "read_only": read_only,
+            "studio_defaults_poll": studio_defaults_poll,
+            "warnings_before_save": warnings_before_save,
+            "warnings": file_compat.active_warnings(),
             "blender_edit_ok": edit_ok,
             "metadata": metadata_snapshot(),
         }

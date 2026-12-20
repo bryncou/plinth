@@ -93,15 +93,16 @@ def test_stock_to_plinth_shows_every_object_and_same_render() -> None:
     assert probe["finish_labels"]["Stock Custom Finish"] == "Custom finish → Open graph"
     assert probe["workspaces"].count("Studio") == 1
     assert "Layout" in probe["workspaces"]
+    assert probe["warnings"] == [], probe
 
     metrics = compat.render_compare(
         STOCK_SCENE,
         STOCK_SCENE,
         a_runner="stock",
-        b_runner="plinth",
+        b_runner="plinth_studio",
         blender=blender_binary(),
     )
-    _render_metrics("stock->plinth", metrics)
+    _render_metrics("stock->plinth (Studio)", metrics)
     compat.assert_render_match(metrics)
 
 
@@ -116,6 +117,7 @@ def test_stock_scene_saved_untouched_keeps_ids_custom_props_and_render() -> None
         )
         assert probe["saved"] is True
         assert probe["schema_version"] == 0
+        assert probe["schema_after_save"] == 0
         after = compat.stock_snapshot(resaved, blender=blender_binary())
 
         # Custom properties and scene/object data are untouched.
@@ -129,7 +131,16 @@ def test_stock_scene_saved_untouched_keeps_ids_custom_props_and_render() -> None
         saved_meta = compat.parse_json(
             compat.run_plinth(resaved, "plinth_snapshot.py", blender=blender_binary())
         )
-        assert saved_meta["metadata"]["schema_version"] == 1
+        assert saved_meta["metadata"]["schema_version"] == 0
+
+        # Stock Blender reads bl_system_properties_get(): scene.plinth must not be written.
+        stock_system = compat.plinth_system_property_check(
+            resaved, blender=blender_binary()
+        )
+        assert stock_system["any_plinth"] is False, stock_system
+        for scene_name, info in stock_system["scenes"].items():
+            assert info["has_plinth_system_property"] is False, (scene_name, info)
+            assert "plinth" not in info["system_property_keys"], (scene_name, info)
 
         # The only allowed ID additions are the documented Studio workspace and its screen.
         for attr, before_names in before["ids"].items():
@@ -199,22 +210,41 @@ def test_python_driver_lint_saved_file_has_none() -> None:
         scan = compat.scan_python_drivers(plinth_saved, blender=blender_binary())
         assert scan["python_drivers"] == []
         assert scan["driver_count"] == 0
-        stripped = temp / "driver_stripped.blend"
+        print("[compat] python-driver lint: 0 Python drivers in Plinth-saved sample files")
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+
+
+def test_plinth_project_python_driver_is_kept_and_warned() -> None:
+    temp = _tmp_dir("plinth-compat-driver-keep-")
+    try:
+        kept = temp / "driver_kept.blend"
         result = compat.run_plinth(
             STARTUP,
-            "plinth_driver_strip_probe.py",
-            stripped,
+            "plinth_driver_keep_probe.py",
+            kept,
             blender=blender_binary(),
         )
         output = (result.stdout or "") + "\n" + (result.stderr or "")
         assert "Traceback" not in output, output
-        assert "Plinth warning: Python drivers are not allowed" in output, output
+        assert "Plinth warning: Python drivers found (flagged, not removed)" in output, output
+        assert 'len("ab")' in output, output
         probe = compat.parse_json(result)
-        assert probe["before_count"] == 1
-        assert probe["after_count"] == 0
-        scan_after = compat.scan_python_drivers(stripped, blender=blender_binary())
-        assert scan_after["python_drivers"] == []
-        print("[compat] python-driver lint: 0 Python drivers in Plinth-saved files; hook strips")
+        assert probe["schema_version"] == 1
+        assert probe["before_count"] == 1, probe
+        assert probe["after_count"] == 1, probe
+        assert probe["after"] == probe["before"], probe
+        assert probe["warnings"], probe
+        assert any(
+            "Python drivers found" in message
+            and "flagged, not removed" in message
+            and 'len("ab")' in message
+            for message in probe["warnings"]
+        ), probe["warnings"]
+        scan_after = compat.scan_python_drivers(kept, blender=blender_binary())
+        assert scan_after["driver_count"] == 1, scan_after
+        assert scan_after["python_drivers"][0]["expression"] == 'len("ab")', scan_after
+        print("[compat] Plinth project Python driver kept unchanged and flagged with warning")
     finally:
         shutil.rmtree(temp, ignore_errors=True)
 
@@ -245,6 +275,14 @@ def test_missing_externals_warn_and_render_without_exception() -> None:
         assert "//missing_label.png" in probe["missing"], probe
         assert "//missing_part.brep" in probe["missing"], probe
         assert "//missing_label.png" in probe["last_missing"], probe
+        assert probe["warnings"], probe
+        assert any(
+            "missing external files" in message
+            and "//missing_label.png" in message
+            and "//missing_part.brep" in message
+            for message in probe["warnings"]
+        ), probe["warnings"]
+        assert probe["show_warnings_result"] == ["FINISHED"], probe
         assert probe["render_result"] == ["FINISHED"], probe
         assert probe["pinkish_pixels"] > 0, probe
         assert png.is_file()
@@ -278,6 +316,12 @@ def test_newer_schema_warns_read_only_and_keeps_blender_editable() -> None:
         probe = compat.parse_json(result)
         assert probe["schema_before_save"] == info["current"] + 1
         assert probe["read_only"] is True
+        assert probe["studio_defaults_poll"] is False, probe
+        assert probe["warnings"], probe
+        assert any(
+            "newer than this Plinth supports" in message and "read-only" in message
+            for message in probe["warnings"]
+        ), probe["warnings"]
         assert probe["blender_edit_ok"] is True
         assert probe["metadata"]["schema_version"] == info["current"] + 1
         assert probe["metadata"]["read_only"] is True
@@ -330,24 +374,39 @@ def test_save_hook_adds_factory_layout_when_missing() -> None:
     temp = _tmp_dir("plinth-compat-layout-")
     try:
         seed = repo_root() / "tools" / "startup_seed.blend"
+        studio_seed = temp / "studio_only_seed.blend"
+        created = compat.create_studio_only_seed(
+            seed, studio_seed, blender=blender_binary()
+        )
+        assert "Studio" in created["workspaces"], created
+        assert "Layout" not in created["workspaces"], created
         before = compat.parse_json(
-            compat.run_stock(seed, "stock_open_check.py", blender=blender_binary())
+            compat.run_stock(studio_seed, "stock_open_check.py", blender=blender_binary())
         )
         assert before["layout_present"] is False
+        assert "Studio" in before["workspaces"]
         resaved = temp / "with_layout.blend"
         saved = compat.parse_json(
             compat.run_plinth(
-                seed, "plinth_open_save.py", resaved, blender=blender_binary()
+                studio_seed, "plinth_open_save.py", resaved, blender=blender_binary()
             )
         )
         assert saved["target"] == str(resaved)
+        assert saved["metadata"]["schema_version"] == 0
+        stock_system = compat.plinth_system_property_check(
+            resaved, blender=blender_binary()
+        )
+        assert stock_system["any_plinth"] is False, stock_system
         check = compat.parse_json(
             compat.run_stock(resaved, "stock_open_check.py", blender=blender_binary())
         )
         assert check["layout_present"] is True
         assert "VIEW_3D" in check["layout_areas"]
         assert check["view3d_areas"] >= 1
-        print("[compat] save hook added standard Layout workspace with VIEW_3D")
+        print(
+            "[compat] save hook added standard Layout workspace with VIEW_3D "
+            "(ordinary file with Studio workspace; no schema stamp)"
+        )
     finally:
         shutil.rmtree(temp, ignore_errors=True)
 
@@ -386,6 +445,157 @@ def test_file_menu_entries_open_append_and_save_as_package() -> None:
         print(
             "[compat] File menu/operators OK: Open .blend, native Append, Save as package "
             "packed external image"
+        )
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+
+
+def test_ordinary_file_drivers_and_absolute_path_are_never_changed() -> None:
+    temp = _tmp_dir("plinth-compat-ordinary-")
+    try:
+        fixture = temp / "ordinary_drivers.blend"
+        image_path = temp / "external_label_abs.png"
+        image_abs = str(image_path.resolve())
+        info = compat.create_ordinary_fixture(
+            STOCK_SCENE, fixture, image_path, blender=blender_binary()
+        )
+        assert info["image_path"] == image_abs
+        before = compat.ordinary_snapshot(fixture, blender=blender_binary())
+        drivers_by_expr = {item["expression"]: item for item in before["drivers"]}
+        assert set(drivers_by_expr) == {"sin(frame)*0.1", 'len("ab")'}, before["drivers"]
+        assert drivers_by_expr["sin(frame)*0.1"]["is_simple_expression"] is True
+        assert drivers_by_expr['len("ab")']["is_simple_expression"] is False
+        absolute_images = [
+            item for item in before["images"] if item["filepath"] == image_abs
+        ]
+        assert len(absolute_images) == 1, before["images"]
+        assert absolute_images[0]["packed"] is False
+
+        for mode in ("stock", "studio"):
+            saved = temp / f"ordinary_saved_{mode}.blend"
+            result = compat.run_plinth(
+                fixture,
+                "plinth_ordinary_save_probe.py",
+                saved,
+                mode,
+                blender=blender_binary(),
+            )
+            output = (result.stdout or "") + "\n" + (result.stderr or "")
+            assert "Traceback" not in output, output
+            assert "Plinth warning: Python drivers found (flagged, not removed)" in output, output
+            assert 'len("ab")' in output, output
+            probe = compat.parse_json(result)
+            assert probe["mode"] == mode, probe
+            assert probe["saved"] is True, probe
+            assert probe["schema_before_save"] == 0, probe
+            assert probe["schema_after_save"] == 0, probe
+            assert probe["warnings"], probe
+            assert any(
+                "Python drivers found" in message
+                and "flagged, not removed" in message
+                and 'len("ab")' in message
+                for message in probe["warnings"]
+            ), probe["warnings"]
+            assert not any("sin(frame)*0.1" in message for message in probe["warnings"])
+            if mode == "studio":
+                assert probe["show_warnings_result"] == ["FINISHED"], probe
+            assert probe["after"]["drivers"] == before["drivers"], (mode, probe["after"])
+
+            after = compat.ordinary_snapshot(saved, blender=blender_binary())
+            assert after["drivers"] == before["drivers"], (
+                mode,
+                before["drivers"],
+                after["drivers"],
+            )
+            assert after["images"] == before["images"], (
+                mode,
+                before["images"],
+                after["images"],
+            )
+            scan_saved = compat.scan_python_drivers(saved, blender=blender_binary())
+            assert scan_saved["driver_count"] == 1, (mode, scan_saved)
+            assert scan_saved["python_drivers"][0]["expression"] == 'len("ab")', (
+                mode,
+                scan_saved,
+            )
+            assert any(
+                item["filepath"] == image_abs and not item["packed"]
+                for item in after["images"]
+            ), after["images"]
+            for scene_name, scene_info in after["scenes_system_properties"].items():
+                assert scene_info["has_plinth_system_property"] is False, (mode, scene_name)
+                assert "plinth" not in scene_info["system_property_keys"], (mode, scene_name)
+            stock_system = compat.plinth_system_property_check(saved, blender=blender_binary())
+            assert stock_system["any_plinth"] is False, (mode, stock_system)
+        print(
+            "[compat] ordinary file kept both drivers, absolute image path and schema 0 "
+            "in stock UI and Studio; Python driver flagged with warning"
+        )
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+
+
+def test_custom_hdri_world_and_render_settings_untouched_except_gpu_device() -> None:
+    temp = _tmp_dir("plinth-compat-world-")
+    try:
+        fixture = temp / "custom_hdri.blend"
+        created = compat.create_hdri_fixture(
+            STOCK_SCENE, fixture, blender=blender_binary()
+        )
+        assert created["snapshot"]["cycles_samples"] == 64
+        before = compat.custom_snapshot(fixture, blender=blender_binary())
+        assert before["render_engine"] == "CYCLES", before
+        assert before["cycles_samples"] == 64, before
+        assert before["view_transform"] == "AgX", before
+        assert before["world_name"] == "Custom HDRI World", before
+        assert before["world_custom_hdri_marker"] == "keep-me", before
+        assert before["world_backdrop_marker"] == "", before
+        node_types = {node["type"] for node in before["world_nodes"]}
+        expected_types = {
+            "TEX_COORD",
+            "MAPPING",
+            "TEX_ENVIRONMENT",
+            "BACKGROUND",
+            "OUTPUT_WORLD",
+        }
+        assert expected_types <= node_types, node_types
+        assert len(before["world_links"]) >= 4, before["world_links"]
+
+        result = compat.run_plinth(
+            fixture, "plinth_custom_probe.py", blender=blender_binary()
+        )
+        output = (result.stdout or "") + "\n" + (result.stderr or "")
+        assert "Traceback" not in output, output
+        probe = compat.parse_json(result)
+        after = probe["snapshot"]
+        after_backdrop = probe["after_backdrop"]
+        assert after["world_nodes"] == before["world_nodes"], (before, after)
+        assert after["world_links"] == before["world_links"], (before, after)
+        assert after["cycles_samples"] == 64, after
+        assert after["view_transform"] == "AgX", after
+
+        def without_device(snapshot: dict) -> dict:
+            return {
+                key: value
+                for key, value in snapshot.items()
+                if key != "cycles_device"
+            }
+
+        assert without_device(after) == without_device(before), (before, after)
+        assert without_device(after_backdrop) == without_device(before), (
+            before,
+            after_backdrop,
+        )
+        assert after["cycles_device"] in {"CPU", "GPU"}, after
+        assert after_backdrop["cycles_device"] == after["cycles_device"]
+        assert probe["backdrop_world_name"] == "Custom HDRI World", probe
+        assert after_backdrop["world_name"] == "Custom HDRI World", after_backdrop
+        if before["cycles_device"] == "CPU" and probe["gpu_available"]:
+            assert after["cycles_device"] == "GPU", (before, probe)
+        print(
+            "[compat] custom HDRI world/64 samples/AgX unchanged in Studio; "
+            f"device {before['cycles_device']}->{after['cycles_device']} "
+            f"(gpu_available={probe['gpu_available']}); backdrop left untouched"
         )
     finally:
         shutil.rmtree(temp, ignore_errors=True)

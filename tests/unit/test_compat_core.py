@@ -29,10 +29,18 @@ def test_migrations_classify_and_upgrade() -> None:
 def test_python_driver_and_path_helpers() -> None:
     from plinth.core import compat
 
-    assert compat.is_python_driver("SCRIPTED")
-    assert compat.is_python_driver("AVERAGE", "#expr")
-    assert not compat.is_python_driver("AVERAGE", "var")
-    assert not compat.is_python_driver("SUM", "")
+    assert not compat.is_python_driver("SCRIPTED", "sin(frame)*0.1", True)
+    assert compat.is_python_driver("SCRIPTED", 'len("ab")', False)
+    assert compat.is_python_driver("SCRIPTED", "x * 2", False)
+    assert compat.is_python_driver("AVERAGE", "#expr", True)
+    assert not compat.is_python_driver("AVERAGE", "var", False)
+    assert not compat.is_python_driver("SUM", "", False)
+    assert compat.warning_button_label(1) == "⚠ 1 file warning"
+    assert compat.warning_button_label(2) == "⚠ 2 file warnings"
+    assert compat.warning_button_label(0) == ""
+    assert "flagged, not removed" in compat.python_driver_warning(
+        [{"id": "Cube", "data_path": "location", "expression": 'len("ab")'}]
+    )
     assert compat.is_relative_blend_path("//labels/a.png")
     assert compat.is_relative_blend_path("labels/a.png")
     assert not compat.is_relative_blend_path("/tmp/a.png")
@@ -54,6 +62,29 @@ def test_file_compatibility_docs_and_fixture_exist() -> None:
     assert rule in conventions and "## 12. File compatibility (hard rule)" in conventions
     assert "Layout" in user_doc and "Open .blend…" in user_doc
     assert "Save as package" in user_doc and "Switch to Cycles" in user_doc
+    never_rewrite = (
+        "Plinth never deletes or rewrites your data on save. "
+        "Python drivers are flagged, not removed."
+    )
+    assert never_rewrite in conventions and never_rewrite in user_doc
+    poll_rule = (
+        "Every operator that writes Plinth metadata must check "
+        "`scene.plinth.read_only` in `poll()`"
+    )
+    assert poll_rule in conventions
+    assert "say why it is disabled" in conventions
+    assert "cycles.device" in user_doc and "GPU" in user_doc
     assert (REPO_ROOT / "tests" / "compat" / "fixtures" / "stock_scene.blend").is_file()
     assert (REPO_ROOT / "tests" / "compat" / "harness.py").is_file()
     assert (REPO_ROOT / "addon" / "plinth" / "assets" / "factory_layout.blend").is_file()
+
+
+def test_device_backend_choice_order() -> None:
+    from plinth.core import devices
+
+    assert devices.choose_backend({"METAL": 1}) == "METAL"
+    assert devices.choose_backend({"CUDA": 1, "OPTIX": 1}) == "OPTIX"
+    assert devices.choose_backend({"CUDA": 0, "HIP": 1}) == "HIP"
+    assert devices.choose_backend({}) is None
+    assert devices.choose_backend({"CUDA": 0}) is None
+    assert devices.choose_backend({"ONEAPI": 2, "METAL": 0}) == "ONEAPI"

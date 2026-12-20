@@ -48,13 +48,19 @@ def main() -> int:
                         continue
                     driver_type = str(getattr(driver, "type", ""))
                     expression = str(getattr(driver, "expression", "") or "")
-                    if driver_type == "SCRIPTED" or expression.lstrip().startswith("#"):
+                    is_simple = bool(getattr(driver, "is_simple_expression", False))
+                    is_python = (
+                        (driver_type == "SCRIPTED" and not is_simple)
+                        or (driver_type != "SCRIPTED" and expression.lstrip().startswith("#"))
+                    )
+                    if is_python:
                         offenders.append(
                             {
                                 "id": label,
                                 "data_path": str(getattr(fcurve, "data_path", "")),
                                 "driver_type": driver_type,
                                 "expression": expression,
+                                "is_simple": is_simple,
                             }
                         )
     emit({"file": filepath, "python_drivers": offenders, "driver_count": len(offenders)})

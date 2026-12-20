@@ -59,6 +59,8 @@ def main() -> int:
             "file": source,
             "missing": missing,
             "last_missing": last_missing,
+            "warnings": file_compat.active_warnings(),
+            "show_warnings_result": sorted(bpy.ops.plinth.show_warnings()),
             "render_result": sorted(render_result),
             "pinkish_pixels": pinkish,
             "pixel_count": pixel_count,

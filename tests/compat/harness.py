@@ -138,6 +138,7 @@ def run_plinth(
     *args: Any,
     blender: str | os.PathLike[str] | None = None,
     module: str | None = None,
+    studio: bool = False,
     timeout: float = 300.0,
     check: bool = True,
 ) -> subprocess.CompletedProcess[str]:
@@ -145,6 +146,8 @@ def run_plinth(
 
     The caller runs inside the test harness user resources where the extension is installed
     (``BLENDER_USER_RESOURCES``); the script enables it with ``PLINTH_COMPAT_ENABLE_MODULE``.
+    ``studio=True`` sets ``PLINTH_COMPAT_STUDIO=1`` for scripts that support the Studio load
+    path (``render_scene.py`` opens Studio, opens the file, runs activation, then renders).
     """
     base_env = os.environ.copy()
     if not base_env.get("BLENDER_USER_RESOURCES"):
@@ -161,6 +164,10 @@ def run_plinth(
         or DEFAULT_EXTENSION_MODULE
     )
     base_env["PLINTH_COMPAT_ENABLE_MODULE"] = extension_module
+    if studio:
+        base_env["PLINTH_COMPAT_STUDIO"] = "1"
+    else:
+        base_env.pop("PLINTH_COMPAT_STUDIO", None)
     command = [
         blender_binary(blender),
         "-b",
@@ -317,7 +324,9 @@ def _render_one(
     if runner == "stock":
         run_stock(file, "render_scene.py", *args, blender=blender)
     elif runner == "plinth":
-        run_plinth(file, "render_scene.py", *args, blender=blender)
+        run_plinth(file, "render_scene.py", *args, blender=blender, studio=False)
+    elif runner == "plinth_studio":
+        run_plinth(file, "render_scene.py", *args, blender=blender, studio=True)
     else:
         raise ValueError(f"unknown render runner: {runner!r}")
     if not out_path.is_file():
@@ -330,6 +339,7 @@ def render_compare(
     *,
     a_runner: str = "stock",
     b_runner: str = "plinth",
+    studio: bool = False,
     blender: str | os.PathLike[str] | None = None,
     out_dir: str | os.PathLike[str] | None = None,
     scene: str | None = None,
@@ -337,8 +347,12 @@ def render_compare(
     """Render two files at 256x256, fixed seed, 64 samples, denoise off and compare.
 
     Defaults to rendering ``file_a`` in stock Blender (no Plinth installed) and ``file_b``
-    in a Plinth-enabled process, which is the "stock vs plinth" comparison.
+    in a Plinth-enabled process, which is the "stock vs plinth" comparison. Runners are
+    ``"stock"``, ``"plinth"`` and ``"plinth_studio"``; ``studio=True`` upgrades a ``"plinth"``
+    runner to the Studio load path (open Studio, open file, activation, then render settings).
     """
+    if studio and b_runner == "plinth":
+        b_runner = "plinth_studio"
     own_tmp = out_dir is None
     work_dir = Path(tempfile.mkdtemp(prefix="plinth-compat-render-")) if own_tmp else Path(out_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -438,6 +452,76 @@ def open_in_plinth_studio(
     """Open a file in Plinth Studio headlessly and return the adoption probe payload."""
     args = [save_to] if save_to is not None else []
     return parse_json(run_plinth(file, "plinth_adopt_probe.py", *args, blender=blender))
+
+
+def plinth_system_property_check(
+    file: str | os.PathLike[str], *, blender: str | os.PathLike[str] | None = None
+) -> dict[str, Any]:
+    """Stock-Blender check for a stored system ``plinth`` property (``scene.plinth``)."""
+    return parse_json(
+        run_stock(file, "stock_plinth_system_property.py", blender=blender)
+    )
+
+
+def ordinary_snapshot(
+    file: str | os.PathLike[str], *, blender: str | os.PathLike[str] | None = None
+) -> dict[str, Any]:
+    """Stock-Blender snapshot of drivers, image paths and system properties."""
+    return parse_json(run_stock(file, "stock_ordinary_check.py", blender=blender))[
+        "snapshot"
+    ]
+
+
+def create_studio_only_seed(
+    source: str | os.PathLike[str],
+    target: str | os.PathLike[str],
+    *,
+    blender: str | os.PathLike[str] | None = None,
+) -> dict[str, Any]:
+    """Create an ordinary file with a Studio workspace and no Layout workspace."""
+    return parse_json(
+        run_stock(source, "stock_studio_only_seed.py", target, blender=blender)
+    )
+
+
+def create_ordinary_fixture(
+    source: str | os.PathLike[str],
+    target: str | os.PathLike[str],
+    image_path: str | os.PathLike[str],
+    *,
+    blender: str | os.PathLike[str] | None = None,
+) -> dict[str, Any]:
+    """Create an ordinary file with simple + Python drivers and an absolute image path."""
+    return parse_json(
+        run_stock(
+            source,
+            "stock_ordinary_fixture.py",
+            target,
+            image_path,
+            blender=blender,
+        )
+    )
+
+
+def create_hdri_fixture(
+    source: str | os.PathLike[str],
+    target: str | os.PathLike[str],
+    *,
+    blender: str | os.PathLike[str] | None = None,
+) -> dict[str, Any]:
+    """Create a scene with a custom HDRI world, 64 samples and AgX."""
+    return parse_json(
+        run_stock(source, "stock_hdri_fixture.py", target, blender=blender)
+    )
+
+
+def custom_snapshot(
+    file: str | os.PathLike[str], *, blender: str | os.PathLike[str] | None = None
+) -> dict[str, Any]:
+    """Stock-Blender snapshot of world nodes/links, samples, view transform and render."""
+    return parse_json(run_stock(file, "stock_custom_snapshot.py", blender=blender))[
+        "snapshot"
+    ]
 
 
 def prepare_metadata_file(

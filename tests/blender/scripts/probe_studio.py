@@ -240,6 +240,28 @@ def _check_disabled_template(installer, shell) -> None:
     assert "Traceback" not in out.getvalue() + err.getvalue()
 
 
+def _check_fresh_launch_defaults(core, defaults, shell) -> None:
+    """Simulate a normal launch from the installed template startup (filepath is empty)."""
+    result = bpy.ops.wm.read_homefile(app_template=core.TEMPLATE_ID, load_ui=True)
+    assert result == {"FINISHED"}
+    assert bpy.data.filepath == ""
+    assert shell.is_template_active() and shell.is_studio_mode()
+    assert shell._is_template_startup_file() is True
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_EEVEE"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 7
+    scene.view_settings.view_transform = "Standard"
+    scene.unit_settings.system = "IMPERIAL"
+    shell.activate_active_window()
+    assert scene.render.engine == core.ENGINE
+    assert scene.cycles.samples == core.PREVIEW_SAMPLES
+    assert scene.view_settings.view_transform == core.VIEW_TRANSFORM
+    assert scene.unit_settings.system == core.UNIT_SYSTEM
+    assert scene.cycles.device == defaults.detect_cycles_device(bpy.context)
+    assert scene.world is not None and scene.world.name == "Studio Backdrop"
+
+
 def _check_mode_cycles(module_name: str, shell) -> None:
     screen = bpy.context.window_manager.windows[0].screen
     for _ in range(3):
@@ -286,6 +308,7 @@ def main() -> None:
         "open_in_blender",
         "back_to_studio",
         "studio_defaults",
+        "show_warnings",
         "select",
         "move",
         "studio_locked",
@@ -297,12 +320,16 @@ def main() -> None:
     ):
         assert hasattr(bpy.ops.plinth, op_id), f"missing plinth.{op_id}"
 
-    # Open the template from a fresh user folder.
+    # Open the template from a fresh user folder: it must be an untitled file, never the
+    # installed startup.blend path (so Ctrl+S cannot overwrite the template).
     assert bpy.ops.plinth.open_studio() == {"FINISHED"}
     assert bpy.context.preferences.app_template == core.TEMPLATE_ID
     assert shell.is_template_active() and shell.is_studio_mode() and shell.is_override_active()
+    assert bpy.data.filepath == ""
+    assert shell._is_template_startup_file() is True
     _check_studio_layout(core, shell)
     _check_defaults_and_inspector(core, defaults, ops, shell)
+    _check_fresh_launch_defaults(core, defaults, shell)
     _check_mode_cycles(module_name, shell)
     _check_disabled_template(installer, shell)
     print("STUDIO_PROBE_OK", flush=True)

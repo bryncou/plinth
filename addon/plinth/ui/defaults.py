@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 
+from ..core import devices as devices_core
 from ..core import studio as studio_core
 
 
@@ -23,29 +24,68 @@ def _cycles_preferences(context):
 def detect_cycles_device(context) -> str:
     """Return ``"GPU"`` when a Cycles GPU device exists, otherwise ``"CPU"``.
 
-    Uses the preferences API and never raises on machines without a GPU or a Cycles add-on.
+    Probes backends in preference order METAL, OPTIX, CUDA, HIP, ONEAPI. A user's existing
+    non-NONE backend with a GPU is respected; otherwise the first backend with a device is
+    selected and its non-CPU devices are enabled (``use = True``). Never raises on machines
+    without a GPU or a Cycles add-on.
     """
     prefs = _cycles_preferences(context)
     if prefs is None:
         return "CPU"
     try:
-        device_types = [
+        supported = [
             entry[0]
             for entry in prefs.get_device_types(context)
             if entry and entry[0] not in {"", "NONE"}
         ]
-        if not device_types:
+        if not supported:
             return "CPU"
-        if getattr(prefs, "compute_device_type", "NONE") == "NONE":
-            prefs.compute_device_type = device_types[0]
-        if hasattr(prefs, "refresh_devices"):
-            prefs.refresh_devices()
-        gpu_count = prefs.get_num_gpu_devices() if hasattr(prefs, "get_num_gpu_devices") else 0
-        if getattr(prefs, "compute_device_type", "NONE") != "NONE" and int(gpu_count) > 0:
-            return "GPU"
+
+        def refresh() -> None:
+            if hasattr(prefs, "refresh_devices"):
+                prefs.refresh_devices()
+
+        def backend_gpu_entries(backend: str):
+            if backend not in supported:
+                return []
+            refresh()
+            try:
+                entries = list(prefs.get_devices_for_type(backend))
+            except Exception:  # noqa: BLE001
+                return []
+            return [
+                entry
+                for entry in entries
+                if str(getattr(entry, "type", "")) != "CPU"
+            ]
+
+        def enable_entries(entries) -> None:
+            for entry in entries:
+                try:
+                    entry.use = True
+                except Exception:  # noqa: BLE001
+                    pass
+
+        current = str(getattr(prefs, "compute_device_type", "NONE") or "NONE")
+        if current not in {"", "NONE"}:
+            current_entries = backend_gpu_entries(current)
+            if current_entries:
+                enable_entries(current_entries)
+                return "GPU"
+
+        available: dict[str, int] = {}
+        for backend in devices_core.BACKEND_ORDER:
+            if backend in supported:
+                available[backend] = len(backend_gpu_entries(backend))
+        chosen = devices_core.choose_backend(available)
+        if chosen is None:
+            return "CPU"
+        prefs.compute_device_type = chosen
+        refresh()
+        enable_entries(backend_gpu_entries(chosen))
+        return "GPU"
     except Exception:  # noqa: BLE001 - never crash on GPU probes (headless CI, unsupported GPUs)
         return "CPU"
-    return "CPU"
 
 
 def oidn_gpu_supported(context, device: str) -> bool:
@@ -77,8 +117,20 @@ def backdrop_filepath() -> str:
 
 
 def ensure_studio_backdrop(scene):
-    """Create/reuse the Studio Backdrop world from Blender's bundled ``studio.exr``."""
+    """Create/reuse the Studio Backdrop world from Blender's bundled ``studio.exr``.
+
+    Never clears or replaces a world Plinth did not create: when ``scene.world`` already exists
+    and has no ``plinth_backdrop`` marker, it is returned untouched.
+    """
     import bpy
+
+    world = scene.world
+    if world is not None:
+        try:
+            if not world.get("plinth_backdrop"):
+                return world
+        except Exception:  # noqa: BLE001
+            return world
 
     path = backdrop_filepath()
     if not path or not os.path.isfile(path):
@@ -88,9 +140,12 @@ def ensure_studio_backdrop(scene):
     except Exception:  # noqa: BLE001
         return None
 
-    world = scene.world
     if world is None:
-        world = bpy.data.worlds.get("Studio Backdrop") or bpy.data.worlds.new("Studio Backdrop")
+        existing = bpy.data.worlds.get("Studio Backdrop")
+        if existing is not None and existing.get("plinth_backdrop"):
+            world = existing
+        else:
+            world = bpy.data.worlds.new("Studio Backdrop")
         scene.world = world
     world.use_nodes = True
     tree = world.node_tree
@@ -109,6 +164,39 @@ def ensure_studio_backdrop(scene):
     tree.links.new(background.outputs["Background"], output.inputs["Surface"])
     world["plinth_backdrop"] = "studio"
     return world
+
+
+def apply_loaded_file_device(scene, *, context=None) -> str:
+    """Set only ``scene.cycles.device`` to GPU for an opened user file when a GPU exists.
+
+    This is the one documented exception to "change nothing on open" in Studio: if the file
+    says CPU and a GPU is available, the device switches to GPU; no other scene or render data
+    is touched. Returns the resulting device string.
+    """
+    if scene is None:
+        return "CPU"
+    try:
+        current = str(getattr(scene.cycles, "device", "CPU"))
+    except Exception:  # noqa: BLE001
+        return "CPU"
+    if current != "CPU":
+        return current
+    if context is None:
+        try:
+            import bpy
+
+            context = bpy.context
+        except Exception:  # noqa: BLE001
+            context = None
+    if context is None:
+        return current
+    try:
+        if detect_cycles_device(context) == "GPU":
+            scene.cycles.device = "GPU"
+            return "GPU"
+    except Exception:  # noqa: BLE001
+        pass
+    return current
 
 
 def apply_studio_defaults(

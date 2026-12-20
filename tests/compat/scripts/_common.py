@@ -150,6 +150,191 @@ def file_snapshot() -> dict[str, Any]:
     }
 
 
+def drivers_snapshot() -> list[dict[str, Any]]:
+    """Return every driver on every ID with type, expression and is_simple_expression."""
+    import bpy
+
+    drivers: list[dict[str, Any]] = []
+    seen_anim: set[int] = set()
+    for attr in ID_COLLECTIONS:
+        collection = getattr(bpy.data, attr, None)
+        if collection is None:
+            continue
+        try:
+            blocks = list(collection)
+        except Exception:  # noqa: BLE001
+            blocks = []
+        for block in blocks:
+            owners = [(block, str(getattr(block, "name", "?")))]
+            node_tree = getattr(block, "node_tree", None)
+            if node_tree is not None:
+                owners.append((node_tree, f"{block.name}.node_tree"))
+            shape_keys = getattr(block, "shape_keys", None)
+            if shape_keys is not None:
+                owners.append((shape_keys, f"{block.name}.shape_keys"))
+            for owner, label in owners:
+                anim = getattr(owner, "animation_data", None)
+                if anim is None or id(anim) in seen_anim:
+                    continue
+                seen_anim.add(id(anim))
+                try:
+                    fcurves = list(anim.drivers)
+                except Exception:  # noqa: BLE001
+                    continue
+                for fcurve in fcurves:
+                    try:
+                        driver = fcurve.driver
+                    except Exception:  # noqa: BLE001
+                        continue
+                    if driver is None:
+                        continue
+                    drivers.append(
+                        {
+                            "id": label,
+                            "data_path": str(getattr(fcurve, "data_path", "")),
+                            "array_index": int(getattr(fcurve, "array_index", 0)),
+                            "type": str(getattr(driver, "type", "")),
+                            "expression": str(getattr(driver, "expression", "") or ""),
+                            "is_simple_expression": bool(
+                                getattr(driver, "is_simple_expression", False)
+                            ),
+                        }
+                    )
+    return sorted(
+        drivers,
+        key=lambda item: (
+            item["id"],
+            item["data_path"],
+            item["array_index"],
+            item["type"],
+            item["expression"],
+        ),
+    )
+
+
+def images_snapshot() -> list[dict[str, Any]]:
+    """Return image datablocks and their file paths (for external path checks)."""
+    import bpy
+
+    images: list[dict[str, Any]] = []
+    for image in sorted(getattr(bpy.data, "images", []), key=lambda item: item.name):
+        try:
+            images.append(
+                {
+                    "name": str(image.name),
+                    "source": str(image.source),
+                    "filepath": str(image.filepath or ""),
+                    "packed": image.packed_file is not None,
+                }
+            )
+        except Exception:  # noqa: BLE001
+            continue
+    return images
+
+
+def ordinary_file_snapshot() -> dict[str, Any]:
+    """Snapshot drivers and image paths for ordinary-file non-rewrite tests."""
+    import bpy
+
+    scenes: dict[str, Any] = {}
+    for scene in sorted(getattr(bpy.data, "scenes", []), key=lambda item: item.name):
+        system_props = None
+        try:
+            system_props = scene.bl_system_properties_get()
+        except Exception:  # noqa: BLE001
+            system_props = None
+        keys = list(system_props.keys()) if system_props is not None else []
+        scenes[str(scene.name)] = {
+            "system_property_keys": sorted(str(key) for key in keys),
+            "has_plinth_system_property": "plinth" in keys,
+        }
+    return {
+        "drivers": drivers_snapshot(),
+        "images": images_snapshot(),
+        "scenes_system_properties": scenes,
+    }
+
+
+def render_world_snapshot() -> dict[str, Any]:
+    """Snapshot world node tree, Cycles samples, view transform and render settings."""
+    import bpy
+
+    scene = bpy.context.scene
+    world = scene.world if scene is not None else None
+    nodes: list[dict[str, Any]] = []
+    links: list[dict[str, Any]] = []
+    if world is not None:
+        try:
+            tree = world.node_tree
+        except Exception:  # noqa: BLE001
+            tree = None
+        if tree is not None:
+            for node in tree.nodes:
+                nodes.append(
+                    {
+                        "name": str(node.name),
+                        "type": str(node.type),
+                        "label": str(getattr(node, "label", "") or ""),
+                        "mute": bool(getattr(node, "mute", False)),
+                    }
+                )
+            for link in tree.links:
+                links.append(
+                    {
+                        "from_node": str(link.from_node.name),
+                        "from_socket": str(link.from_socket.name),
+                        "to_node": str(link.to_node.name),
+                        "to_socket": str(link.to_socket.name),
+                    }
+                )
+    nodes.sort(key=lambda item: item["name"])
+    links.sort(
+        key=lambda item: (
+            item["from_node"],
+            item["from_socket"],
+            item["to_node"],
+            item["to_socket"],
+        )
+    )
+    return {
+        "scene": str(scene.name) if scene is not None else "",
+        "render_engine": str(scene.render.engine) if scene is not None else "",
+        "resolution_x": int(scene.render.resolution_x) if scene is not None else 0,
+        "resolution_y": int(scene.render.resolution_y) if scene is not None else 0,
+        "resolution_percentage": (
+            int(scene.render.resolution_percentage) if scene is not None else 0
+        ),
+        "cycles_samples": int(scene.cycles.samples) if scene is not None else 0,
+        "cycles_device": str(scene.cycles.device) if scene is not None else "",
+        "view_transform": (
+            str(scene.view_settings.view_transform) if scene is not None else ""
+        ),
+        "view_look": str(scene.view_settings.look) if scene is not None else "",
+        "view_exposure": float(scene.view_settings.exposure) if scene is not None else 0.0,
+        "view_gamma": float(scene.view_settings.gamma) if scene is not None else 0.0,
+        "unit_system": str(scene.unit_settings.system) if scene is not None else "",
+        "unit_scale": float(scene.unit_settings.scale_length) if scene is not None else 0.0,
+        "length_unit": str(scene.unit_settings.length_unit) if scene is not None else "",
+        "camera": (
+            str(scene.camera.name)
+            if scene is not None and scene.camera is not None
+            else None
+        ),
+        "world_name": str(world.name) if world is not None else None,
+        "world_use_nodes": bool(getattr(world, "use_nodes", False))
+        if world is not None
+        else False,
+        "world_custom_hdri_marker": (
+            str(world.get("custom_hdri_world", "")) if world is not None else ""
+        ),
+        "world_backdrop_marker": (
+            str(world.get("plinth_backdrop", "")) if world is not None else ""
+        ),
+        "world_nodes": nodes,
+        "world_links": links,
+    }
+
+
 def metadata_snapshot() -> dict[str, Any]:
     import bpy
 

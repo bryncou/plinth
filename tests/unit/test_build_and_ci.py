@@ -101,6 +101,7 @@ def test_studio_shell_tests_are_wired() -> None:
         "plinth.open_in_blender",
         "plinth.back_to_studio",
         "plinth.studio_defaults",
+        "plinth.show_warnings",
         "plinth.select",
         "plinth.move",
         "plinth.studio_locked",

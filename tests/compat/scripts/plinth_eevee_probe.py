@@ -22,6 +22,7 @@ def main() -> int:
 
     module = enable_plinth_from_env()
     compat_core = plinth_module("core.compat")
+    file_compat = plinth_module("ui.file_compat")
     studio_draw = plinth_module("ui.studio_draw")
     if bpy.ops.plinth.open_studio() != {"FINISHED"}:
         raise RuntimeError("open_studio failed")
@@ -46,6 +47,7 @@ def main() -> int:
             "switch_result": sorted(switch_result),
             "switch_label": compat_core.SWITCH_TO_CYCLES_LABEL,
             "banner_callable": banner_callable,
+            "warnings": file_compat.active_warnings(),
         }
     )
     return 0

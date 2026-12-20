@@ -24,6 +24,7 @@ def main() -> int:
     module = enable_plinth_from_env()
     compat_core = plinth_module("core.compat")
     studio_core = plinth_module("core.studio")
+    file_compat = plinth_module("ui.file_compat")
     plinth_props = plinth_module("ui.plinth_props")
     studio_draw = plinth_module("ui.studio_draw")
     studio_result = bpy.ops.plinth.open_studio()
@@ -47,12 +48,14 @@ def main() -> int:
     except Exception:  # noqa: BLE001
         active_workspace = ""
     schema_before_save = plinth_props.scene_schema_version(scene) if scene else 0
+    warnings_before_save = file_compat.active_warnings()
     saved = False
     if target:
         result = bpy.ops.wm.save_as_mainfile(filepath=target, copy=False)
         if result != {"FINISHED"}:
             raise RuntimeError(f"save failed: {result}")
         saved = True
+    schema_after_save = plinth_props.scene_schema_version(scene) if scene else 0
     emit(
         {
             "module": module,
@@ -62,6 +65,7 @@ def main() -> int:
             "scene": scene.name if scene else "",
             "render_engine": scene.render.engine if scene else "",
             "schema_version": schema_before_save,
+            "schema_after_save": schema_after_save,
             "active_workspace": active_workspace,
             "workspaces": sorted(str(w.name) for w in bpy.data.workspaces),
             "objects": objects,
@@ -69,6 +73,8 @@ def main() -> int:
             "inspector_headings": inspector,
             "finish_labels": finish_labels,
             "switch_label": compat_core.SWITCH_TO_CYCLES_LABEL,
+            "warnings_before_save": warnings_before_save,
+            "warnings": file_compat.active_warnings(),
         }
     )
     return 0

@@ -229,10 +229,16 @@ hatch and in developer docs.
    sets, Shots, Variants, Dome JSON, label definitions and the schema version). Blender keeps
    unknown ID properties when the add-on isn't installed. A test must prove metadata survives:
    save with Plinth, open and re-save in stock Blender, reopen in Plinth.
-3. **No Python at render time.** No Python drivers (`#expr` or registered functions), no handlers
-   required to produce the image, and no `bpy.app.driver_namespace` usage. Simple non-Python
-   drivers (variable/averaged) are allowed. A lint test scans a saved file for Python drivers and
-   fails if it finds any.
+3. **No Python at render time.** Plinth's own features never create Python drivers (`#expr`,
+   complex `SCRIPTED` expressions or registered functions), no handlers are required to produce
+   the image, and there is no `bpy.app.driver_namespace` usage. Simple non-Python drivers
+   (variable/averaged) and simple expressions (`driver.is_simple_expression`, such as
+   `sin(frame)*0.1`) are allowed. A lint test scans Plinth-saved sample files for Python drivers
+   and fails if it finds any.
+
+   **Plinth never deletes or rewrites your data on save. Python drivers are flagged, not removed.**
+
+   Any Python drivers found in a file are reported as a warning and kept unchanged.
 4. **The UI layout must not trap stock users.** Plinth's `Studio` workspace and screen can be saved
    in the file, but every Plinth-saved file must also contain a standard `Layout` workspace copied
    from factory settings. In stock Blender without Plinth, Plinth's areas still show usable
@@ -246,15 +252,19 @@ hatch and in developer docs.
 6. **Schema versioning.** `scene.plinth.schema_version` holds an int. `core/migrations.py` upgrades
    older Plinth files on load. Opening a file whose schema is newer than the installed Plinth
    shows a warning and makes Plinth data read-only; Blender data stays editable.
+   Every operator that writes Plinth metadata must check `scene.plinth.read_only` in `poll()` and say why it is disabled.
 7. **Adopting an ordinary `.blend`.** Change nothing on open. Re-saving untouched produces a file
    that renders identically and adds no data, except the Studio workspace if the user saves while
-   it is shown (documented in `docs/FILE_COMPATIBILITY.md`). Show every object type normally
-   (meshes, curves, text, particles, Geometry Nodes, volumes, Grease Pencil); the Inspector shows
-   `Blender object` for types Plinth doesn't edit. Materials that aren't Plinth finishes show as
-   `Custom finish → Open graph` (Stage 03). The render engine is respected: an EEVEE or Workbench
-   file gets a one-click `Switch to Cycles` banner instead of switching silently. Part keys and
-   fingerprints are created lazily, only for objects involved. Add **Open .blend…** and **Append
-   from .blend…** (Blender's native append/link) to the File menu, plus **Save as package**.
+   it is shown (documented in `docs/FILE_COMPATIBILITY.md`). The one documented render exception
+   is the Cycles device: when Studio opens an existing file whose `cycles.device` is CPU and a GPU
+   is available, it sets `cycles.device = GPU`; nothing else changes. Show every object type
+   normally (meshes, curves, text, particles, Geometry Nodes, volumes, Grease Pencil); the
+   Inspector shows `Blender object` for types Plinth doesn't edit. Materials that aren't Plinth
+   finishes show as `Custom finish → Open graph` (Stage 03). The render engine is respected: an
+   EEVEE or Workbench file gets a one-click `Switch to Cycles` banner instead of switching
+   silently. Part keys and fingerprints are created lazily, only for objects involved. Add **Open
+   .blend…** and **Append from .blend…** (Blender's native append/link) to the File menu, plus
+   **Save as package**.
 8. **Opening a Plinth file in stock Blender is pleasant.** It shows the product, lights, camera
    and world, the active Shot's camera as the scene camera and the active Variant's finishes
    applied. The on-save hook makes the saved state equal the currently selected Shot and Variant.

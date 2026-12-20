@@ -4,12 +4,13 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _common import cli_args, emit, enable_plinth_from_env, ensure_cycles
+from _common import cli_args, emit, enable_plinth_from_env, ensure_cycles, plinth_module
 
 
 def main() -> int:
@@ -18,14 +19,24 @@ def main() -> int:
         raise SystemExit("usage: render_scene.py -- <file.blend> <out.png> [scene]")
     filepath, out_path = args[0], args[1]
     scene_name = args[2] if len(args) > 2 else ""
+    studio_mode = os.environ.get("PLINTH_COMPAT_STUDIO") == "1"
 
     import bpy
 
     enable_plinth_from_env()
     ensure_cycles()
-    result = bpy.ops.wm.open_mainfile(filepath=filepath, load_ui=False)
-    if result != {"FINISHED"}:
-        raise RuntimeError(f"could not open {filepath}: {result}")
+    if studio_mode:
+        if bpy.ops.plinth.open_studio() != {"FINISHED"}:
+            raise RuntimeError("open_studio failed")
+        result = bpy.ops.plinth.open_blend(filepath=filepath)
+        if result != {"FINISHED"}:
+            raise RuntimeError(f"could not open {filepath} in Studio: {result}")
+        shell = plinth_module("ui.studio_shell")
+        shell.activate_active_window()
+    else:
+        result = bpy.ops.wm.open_mainfile(filepath=filepath, load_ui=False)
+        if result != {"FINISHED"}:
+            raise RuntimeError(f"could not open {filepath}: {result}")
     scene = bpy.data.scenes.get(scene_name) if scene_name else bpy.context.scene
     if scene is None:
         raise RuntimeError(f"scene not found in {filepath}: {scene_name!r}")
@@ -51,7 +62,15 @@ def main() -> int:
     output = Path(out_path)
     if not output.is_file():
         raise RuntimeError(f"render did not write {output}")
-    emit({"file": filepath, "scene": scene.name, "engine": scene.render.engine, "out": str(output)})
+    emit(
+        {
+            "file": filepath,
+            "scene": scene.name,
+            "engine": scene.render.engine,
+            "studio": studio_mode,
+            "out": str(output),
+        }
+    )
     return 0
 
 

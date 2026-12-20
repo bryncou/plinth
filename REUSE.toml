@@ -28,6 +28,8 @@ path = [
     "handback/img/STAGE-01/selection-part.png",
     "handback/img/STAGE-01/open-in-blender.png",
     "handback/img/STAGE-01c/stock_open.png",
+    "handback/img/STAGE-01c/stock_first_open.png",
+    "handback/img/STAGE-01c/stock_studio_tab.png",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Plinth contributors"

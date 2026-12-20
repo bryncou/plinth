@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import bpy
 
 from ..core import compat as compat_core
 from ..core import migrations
+from ..core import studio as studio_core
 from . import plinth_props
 
 ASSET_LAYOUT = Path(__file__).resolve().parents[1] / "assets" / "factory_layout.blend"
@@ -53,6 +55,37 @@ _ID_COLLECTIONS = (
 )
 
 _LAST_MISSING_EXTERNALS: list[str] = []
+ACTIVE_WARNINGS: list[str] = []
+_POPUP_TIMER_PENDING = False
+
+
+def active_warnings() -> list[str]:
+    """Return a copy of the active file warnings for the current file."""
+    return list(ACTIVE_WARNINGS)
+
+
+def get_warnings() -> list[str]:
+    """Alias used by tests and UI probes for :func:`active_warnings`."""
+    return active_warnings()
+
+
+def clear_warnings() -> None:
+    """Clear the active warning list (a new file load starts a fresh list)."""
+    ACTIVE_WARNINGS.clear()
+
+
+def add_warning(message: str) -> None:
+    """Record a warning message once (deduplicated) and refresh Studio UI if possible."""
+    text = str(message or "").strip()
+    if not text or text in ACTIVE_WARNINGS:
+        return
+    ACTIVE_WARNINGS.append(text)
+    try:
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                area.tag_redraw()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _iter_id_blocks():
@@ -104,7 +137,8 @@ def python_driver_report() -> list[dict[str, str]]:
                     continue
                 driver_type = str(getattr(driver, "type", ""))
                 expression = str(getattr(driver, "expression", "") or "")
-                if compat_core.is_python_driver(driver_type, expression):
+                is_simple = bool(getattr(driver, "is_simple_expression", False))
+                if compat_core.is_python_driver(driver_type, expression, is_simple):
                     report.append(
                         {
                             "id": label,
@@ -117,72 +151,23 @@ def python_driver_report() -> list[dict[str, str]]:
 
 
 def verify_no_python_drivers() -> None:
-    """Raise when the current file contains any Python driver."""
+    """Raise when the current file contains a Python driver that is not a simple expression."""
     offenders = python_driver_report()
     if offenders:
         raise RuntimeError(compat_core.python_driver_message(offenders))
 
 
-def strip_python_drivers() -> list[dict[str, str]]:
-    """Remove Python (``SCRIPTED``) drivers so a saved Plinth file never contains any.
-
-    Blender's ``save_pre`` handler cannot cancel a save (raising only logs a traceback and the
-    save still proceeds), so the safe guard is to strip offending drivers before writing and
-    report exactly what was removed. Simple non-Python drivers are left untouched.
-    """
-    removed: list[dict[str, str]] = []
-    seen_anim: set[int] = set()
-    for block in _iter_id_blocks():
-        block_name = str(getattr(block, "name", "?"))
-        block_type = str(getattr(block, "id_type", type(block).__name__))
-        owners: list[tuple[Any, str, str]] = [(block, block_name, block_type)]
-        node_tree = getattr(block, "node_tree", None)
-        if node_tree is not None:
-            owners.append((node_tree, f"{block_name}.node_tree", "NodeTree"))
-        shape_keys = getattr(block, "shape_keys", None)
-        if shape_keys is not None:
-            owners.append((shape_keys, f"{block_name}.shape_keys", "ShapeKey"))
-        for owner, label, kind in owners:
-            anim = getattr(owner, "animation_data", None)
-            if anim is None or id(anim) in seen_anim:
-                continue
-            seen_anim.add(id(anim))
-            try:
-                fcurves = list(anim.drivers)
-            except Exception:  # noqa: BLE001
-                continue
-            for fcurve in fcurves:
-                try:
-                    driver = fcurve.driver
-                except Exception:  # noqa: BLE001
-                    continue
-                if driver is None:
-                    continue
-                driver_type = str(getattr(driver, "type", ""))
-                expression = str(getattr(driver, "expression", "") or "")
-                if compat_core.is_python_driver(driver_type, expression):
-                    removed.append(
-                        {
-                            "id": label,
-                            "id_type": kind,
-                            "data_path": str(getattr(fcurve, "data_path", "")),
-                            "expression": expression,
-                        }
-                    )
-                    try:
-                        anim.drivers.remove(fcurve)
-                    except Exception:  # noqa: BLE001
-                        pass
-    if removed:
-        details = "; ".join(
-            f"{item['id']}:{item['data_path']} ({item['expression']})" for item in removed
-        )
-        print(
-            "Plinth warning: Python drivers are not allowed in a Plinth project; "
-            f"removed before saving: {details}",
-            flush=True,
-        )
-    return removed
+def report_python_drivers() -> list[dict[str, str]]:
+    """Flag Python drivers without changing any data, print and record the warning."""
+    try:
+        offenders = python_driver_report()
+    except Exception:  # noqa: BLE001
+        offenders = []
+    if offenders:
+        message = compat_core.python_driver_warning(offenders)
+        print(message, flush=True)
+        add_warning(message)
+    return offenders
 
 
 def ensure_layout_workspace() -> bool:
@@ -212,11 +197,12 @@ def _brep_cache_paths() -> list[str]:
             pass
     for owner in owners:
         try:
-            group = getattr(owner, "plinth", None)
-            if group is not None:
-                value = str(getattr(group, "brep_cache", "") or "")
-                if value:
-                    paths.append(value)
+            if plinth_props.stored_plinth_group(owner) is not None:
+                group = getattr(owner, "plinth", None)
+                if group is not None:
+                    value = str(getattr(group, "brep_cache", "") or "")
+                    if value:
+                        paths.append(value)
         except Exception:  # noqa: BLE001
             pass
         try:
@@ -267,7 +253,9 @@ def report_missing_externals() -> list[str]:
         paths = []
     _LAST_MISSING_EXTERNALS = list(paths)
     if paths:
-        print(compat_core.missing_external_message(paths), flush=True)
+        message = compat_core.missing_external_message(paths)
+        print(message, flush=True)
+        add_warning(message)
     return list(paths)
 
 
@@ -331,6 +319,8 @@ def relativize_external_paths(base_dir: str | None = None) -> list[str]:
             pass
     for obj in list(getattr(bpy.data, "objects", []) or []):
         try:
+            if plinth_props.stored_plinth_group(obj) is None:
+                continue
             group = obj.plinth
             path = str(getattr(group, "brep_cache", "") or "")
             if not path or compat_core.is_relative_blend_path(path):
@@ -357,12 +347,11 @@ def _handle_scene_schema(scene) -> str:
             filepath = bpy.data.filepath
         except Exception:  # noqa: BLE001
             filepath = ""
-        print(
-            compat_core.newer_schema_message(
-                version, migrations.CURRENT_SCHEMA_VERSION, path=filepath
-            ),
-            flush=True,
+        message = compat_core.newer_schema_message(
+            version, migrations.CURRENT_SCHEMA_VERSION, path=filepath
         )
+        print(message, flush=True)
+        add_warning(message)
     elif state == migrations.SCHEMA_OLDER:
         plinth_props.set_scene_read_only(scene, False)
         migrated = migrations.migrate_metadata({"schema_version": version})
@@ -381,15 +370,71 @@ def sync_saved_state(_scene) -> None:
     return None
 
 
+def _has_studio_workspace() -> bool:
+    try:
+        return bpy.data.workspaces.get(studio_core.STUDIO_NAME) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _draw_warning_popup(menu, _context) -> None:
+    """Draw every active file warning with full paths in a popup menu."""
+    layout = menu.layout
+    warnings = active_warnings()
+    if not warnings:
+        layout.label(text="No active file warnings")
+        return
+    column = layout.column(align=True)
+    for message in warnings:
+        column.label(text=message)
+
+
+def _stock_warning_popup_timer():
+    """Delayed timer callback for the stock-UI warning popup (handlers cannot draw)."""
+    global _POPUP_TIMER_PENDING
+    _POPUP_TIMER_PENDING = False
+    if bpy.app.background:
+        return None
+    shell = sys.modules.get(f"{__package__}.studio_shell")
+    try:
+        if shell is not None and shell.is_studio_mode():
+            return None
+    except Exception:  # noqa: BLE001
+        pass
+    if not active_warnings():
+        return None
+    try:
+        window_manager = bpy.context.window_manager
+        if window_manager is None:
+            return None
+        window_manager.popup_menu(
+            _draw_warning_popup, title="Plinth file warnings", icon="ERROR"
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _schedule_stock_warning_popup() -> None:
+    """Show the same active warning list once in stock Blender after a load."""
+    global _POPUP_TIMER_PENDING
+    if bpy.app.background or _POPUP_TIMER_PENDING:
+        return
+    try:
+        bpy.app.timers.register(_stock_warning_popup_timer, first_interval=0.5, persistent=True)
+        _POPUP_TIMER_PENDING = True
+    except Exception:  # noqa: BLE001
+        _POPUP_TIMER_PENDING = False
 
 
 @bpy.app.handlers.persistent
 def on_load_post(*_args) -> None:
-    """Adopt-on-open hook: migrate/guard metadata and warn about missing externals.
+    """Load hook: migrate/guard metadata, warn about missing externals and Python drivers.
 
-    Ordinary .blends with no ``plinth`` metadata are left untouched here: no scene, object,
+    Ordinary .blends with no Plinth metadata are left untouched here: no scene, object,
     material or metadata changes are made on open.
     """
+    clear_warnings()
     try:
         scenes = list(bpy.data.scenes)
     except Exception:  # noqa: BLE001
@@ -400,13 +445,25 @@ def on_load_post(*_args) -> None:
         except Exception:  # noqa: BLE001
             pass
     report_missing_externals()
+    report_python_drivers()
+    _schedule_stock_warning_popup()
 
 
 @bpy.app.handlers.persistent
 def on_save_pre(*_args) -> None:
-    """Save hook: Layout fallback, schema version, driver guard and relative externals."""
+    """Save hook: never rewrite ordinary files; add Layout fallback and Plinth metadata.
+
+    Ordinary files: do nothing except adding the Layout fallback when the Studio workspace is
+    present. Never write a schema version, rewrite paths or modify drivers in an ordinary file.
+    Plinth projects: update schema (unless read-only), sync saved state and relativize external
+    paths. Python drivers are always flagged, never removed.
+    """
+    report_python_drivers()
+    if not plinth_props.is_plinth_project():
+        if _has_studio_workspace():
+            ensure_layout_workspace()
+        return
     ensure_layout_workspace()
-    strip_python_drivers()
     for scene in list(bpy.data.scenes):
         try:
             sync_saved_state(scene)

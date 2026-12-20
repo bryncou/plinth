@@ -88,8 +88,38 @@ def unregister() -> None:
             bpy.utils.unregister_class(cls)
 
 
+def _stored_system_plinth(owner):
+    """Return the stored system ``plinth`` property group without creating it.
+
+    Accessing a registered pointer property (``scene.plinth``/``object.plinth``) makes Blender
+    allocate and save an empty ``plinth`` system property. Ordinary files must stay untouched,
+    so read-only checks inspect ``bl_system_properties_get()`` first and only touch the pointer
+    when stored Plinth data actually exists.
+    """
+    getter = getattr(owner, "bl_system_properties_get", None)
+    if getter is None:
+        return None
+    try:
+        system_props = getter()
+    except Exception:  # noqa: BLE001
+        return None
+    if system_props is None:
+        return None
+    try:
+        return system_props.get("plinth")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def stored_plinth_group(owner):
+    """Return the stored ``plinth`` property group without instantiating it."""
+    return _stored_system_plinth(owner)
+
+
 def scene_schema_version(scene) -> int:
     """Return ``scene.plinth.schema_version`` or 0 when the scene is not a Plinth scene."""
+    if _stored_system_plinth(scene) is None:
+        return migrations.SCHEMA_VERSION_UNSET
     try:
         return migrations.normalize_version(scene.plinth.schema_version)
     except Exception:  # noqa: BLE001
@@ -103,6 +133,8 @@ def set_scene_schema_version(scene, version: int) -> None:
 
 def scene_is_read_only(scene) -> bool:
     """Whether Plinth metadata for this scene is read-only (newer schema)."""
+    if _stored_system_plinth(scene) is None:
+        return False
     try:
         return bool(scene.plinth.read_only)
     except Exception:  # noqa: BLE001
@@ -119,6 +151,8 @@ def set_scene_read_only(scene, value: bool) -> None:
 
 def object_metadata(obj) -> dict[str, str]:
     """Return the non-empty ``object.plinth`` placeholder fields for an object."""
+    if _stored_system_plinth(obj) is None:
+        return {}
     try:
         group = obj.plinth
     except Exception:  # noqa: BLE001
@@ -129,6 +163,15 @@ def object_metadata(obj) -> dict[str, str]:
         "brep_cache": str(getattr(group, "brep_cache", "") or ""),
     }
     return {key: value for key, value in values.items() if value}
+
+
+def _object_has_metadata(obj) -> bool:
+    if object_metadata(obj):
+        return True
+    try:
+        return any(str(key).startswith("plinth") for key in obj.keys())
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def scene_has_metadata(scene) -> bool:
@@ -145,13 +188,39 @@ def scene_has_metadata(scene) -> bool:
     except Exception:  # noqa: BLE001
         objects = []
     for obj in objects:
-        if object_metadata(obj):
+        if _object_has_metadata(obj):
             return True
+    return False
+
+
+def is_plinth_project() -> bool:
+    """Whether the open file is a Plinth project, without instantiating ``scene.plinth``.
+
+    True when any scene has a schema version above 0 or any Plinth metadata
+    (``scene_has_metadata``), including metadata on objects not linked to a scene.
+    """
+    try:
+        scenes = list(bpy.data.scenes)
+    except Exception:  # noqa: BLE001
+        scenes = []
+    for scene in scenes:
         try:
-            if any(str(key).startswith("plinth") for key in obj.keys()):
+            if scene_schema_version(scene) > migrations.SCHEMA_VERSION_UNSET:
+                return True
+            if scene_has_metadata(scene):
                 return True
         except Exception:  # noqa: BLE001
-            pass
+            continue
+    try:
+        objects = list(bpy.data.objects)
+    except Exception:  # noqa: BLE001
+        objects = []
+    for obj in objects:
+        try:
+            if _object_has_metadata(obj):
+                return True
+        except Exception:  # noqa: BLE001
+            continue
     return False
 
 

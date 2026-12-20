@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -100,13 +101,20 @@ def _same_file(a: str, b: Path) -> bool:
 
 
 def _is_template_startup_file() -> bool:
-    """Whether the loaded file is the generated Studio template startup file."""
+    """Whether the loaded file is the generated Studio template startup file.
+
+    A normal launch loads the template startup as a new untitled file: ``bpy.data.filepath``
+    is empty while the Studio workspace exists, which counts as the template startup.
+    """
     try:
         current = str(bpy.data.filepath or "")
     except Exception:  # noqa: BLE001
         return False
     if not current:
-        return False
+        try:
+            return bpy.data.workspaces.get(studio_core.STUDIO_NAME) is not None
+        except Exception:  # noqa: BLE001
+            return False
     if _same_file(current, _TEMPLATE_STARTUP):
         return True
     try:
@@ -280,6 +288,19 @@ class PLINTH_HT_topbar(bpy.types.Header):
                     text=compat_core.SWITCH_TO_CYCLES_LABEL,
                     icon="ERROR",
                 )
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            shell_module = sys.modules.get(f"{__package__}.file_compat")
+            if shell_module is not None:
+                warning_count = len(shell_module.active_warnings())
+                if warning_count:
+                    row.separator(type="LINE")
+                    row.operator(
+                        "plinth.show_warnings",
+                        text=compat_core.warning_button_label(warning_count),
+                        icon="ERROR",
+                    )
         except Exception:  # noqa: BLE001
             pass
 
@@ -804,6 +825,36 @@ def _ensure_load_handler() -> None:
         _LOAD_HANDLER = None
 
 
+def apply_loaded_file_device() -> None:
+    """Apply the one allowed load-time render change: CPU → GPU when a GPU exists."""
+    if not _STUDIO_MODE:
+        return
+    scenes: list[Any] = []
+    try:
+        windows = list(bpy.context.window_manager.windows)
+    except Exception:  # noqa: BLE001
+        windows = []
+    for window in windows:
+        try:
+            scene = window.scene
+        except Exception:  # noqa: BLE001
+            scene = None
+        if scene is not None and scene not in scenes:
+            scenes.append(scene)
+    if not scenes:
+        try:
+            scene = bpy.context.scene
+        except Exception:  # noqa: BLE001
+            scene = None
+        if scene is not None:
+            scenes.append(scene)
+    for scene in scenes:
+        try:
+            defaults.apply_loaded_file_device(scene, context=bpy.context)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _activate_active_window() -> None:
     """Apply template defaults or adopt a file and apply Studio viewport chrome."""
     if not _STUDIO_MODE:
@@ -816,6 +867,7 @@ def _activate_active_window() -> None:
         apply_active_scene_defaults()
     else:
         _ensure_studio_workspace()
+        apply_loaded_file_device()
     apply_studio_viewports()
     try:
         for screen in _all_screens():

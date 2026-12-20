@@ -139,20 +139,35 @@ describes the system boundaries that every later stage builds on and the planned
   centre/left/right/bottom from their rectangles.
 - **Stage 01c file compatibility.** `scene.plinth` (`PLINTH_PG_scene`, schema version) and
   `object.plinth` (`PLINTH_PG_object`, lazy part key/fingerprint/B-rep cache placeholder) live in
-  `ui/plinth_props.py`; pure schema migration/classification is in `core/migrations.py` and pure
-  compatibility helpers in `core/compat.py`. `ui/file_compat.py` owns the persistent `save_pre`
-  and `load_post` hooks: on save it ensures the factory `Layout` workspace (from
-  `assets/factory_layout.blend`), writes `schema_version`, rejects Python (`SCRIPTED`) drivers
-  and relativizes existing external paths; on load it migrates older schemas, warns and marks
-  newer schemas read-only, reports missing externals and changes nothing for ordinary `.blend`
-  files. `ui/file_ops.py` adds **Open .blend…**, **Append from .blend…** (native `wm.append`) and
-  **Save as package** to the File and Studio Project menus. Opening an ordinary file in Studio
-  appends only the bundled `Studio` workspace/screen; the stock `Layout` workspace is never
-  repainted. `tools/make_startup.py` appends the same factory Layout and packs the bundled CC0
-  studio HDRI so the generated file renders in stock Blender on every OS. `tests/compat/` is the
-  reusable round-trip harness (`run_stock`, `run_plinth`, `render_compare`,
-  `metadata_survives`) with the stock-generated `fixtures/stock_scene.blend`; the compatibility
-  tests run in `tests/blender/test_06_file_compat.py` on all three CI operating systems.
+  `ui/plinth_props.py`; pure schema migration/classification is in `core/migrations.py`, pure
+  compatibility helpers in `core/compat.py` and pure GPU backend selection in `core/devices.py`.
+  `ui/file_compat.py` owns the persistent `save_pre` and `load_post` hooks. Ordinary files are
+  never rewritten on save: no schema version, no path rewrites and no driver changes; the only
+  add is the `Layout` fallback when the Studio workspace is present. Plinth projects write
+  `schema_version` (unless read-only), relativize existing external paths and call the
+  future-stage `sync_saved_state`. **Plinth never deletes or rewrites your data on save. Python
+  drivers are flagged, not removed.** Active file warnings (missing externals, newer schema /
+  read-only, Python drivers) are kept in `file_compat.ACTIVE_WARNINGS`, shown by a Studio top-bar
+  warning button/popup and by a timer-scheduled popup in stock Blender. On load the hooks migrate
+  older schemas, warn and mark newer schemas read-only, report missing externals/Python drivers
+  and change nothing for ordinary `.blend` files; metadata reads use
+  `bl_system_properties_get()` so ordinary files never get an empty `scene.plinth` system
+  property. `ui/defaults.py` probes GPU backends in METAL, OPTIX, CUDA, HIP, ONEAPI order,
+  enables the chosen backend's devices, and when Studio opens an existing file changes only
+  `scene.cycles.device` from CPU to GPU if a GPU is available. `plinth.open_studio` loads the
+  template startup with `wm.read_homefile(filepath=…, load_ui=True)` so it is untitled and
+  cannot overwrite the installed `startup.blend`, then activates the template UI;
+  `_is_template_startup_file()` treats an empty filepath with the Studio workspace as the
+  template startup so a normal launch gets the defaults. `ui/file_ops.py` adds **Open .blend…**,
+  **Append from .blend…** (native `wm.append`) and **Save as package** to the File and Studio
+  Project menus. Opening an ordinary file in Studio appends only the bundled `Studio`
+  workspace/screen; the stock `Layout` workspace is never repainted.
+  `tools/make_startup.py` appends the same factory Layout and packs the bundled CC0 studio HDRI
+  so the generated file renders in stock Blender on every OS. `tests/compat/` is the reusable
+  round-trip harness (`run_stock`, `run_plinth`, `render_compare` with `plinth_studio`/`studio`
+  Studio load path, `metadata_survives`, warning/ordinary/custom-world probes) with the
+  stock-generated `fixtures/stock_scene.blend`; the compatibility tests run in
+  `tests/blender/test_06_file_compat.py` on all three CI operating systems.
 
 ## Repository layout and responsibilities
 
