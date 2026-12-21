@@ -18,6 +18,7 @@ touching the asset params when ``bpy.app.background`` is set).
 
 from __future__ import annotations
 
+import math
 from contextlib import contextmanager
 
 import bpy
@@ -97,16 +98,34 @@ _CAMERA_FIT: dict[tuple, bool] = {}
 _FRAME_WATCH = False
 # Camera-frame margin: after fitting with view_center_camera the camera view is zoomed back
 # so the frame leaves about 5 % of the viewport on each side (KeyShot-style surround)
-# instead of touching the viewport edges. Blender's view_camera_zoom is a percentage of the
-# fitted frame scale (scale = 1 + zoom / 100): -10 gives a 90 % frame, 5 % margin per side.
+# instead of touching the viewport edges. Blender's own mapping from view_camera_zoom
+# (RegionView3D.camzoom) to frame scale is BKE_screen_view3d_zoom_to_fac:
+# zoom_to_fac(z) = (sqrt(2) + z / 50)^2 / 4, inverted by zoom_from_fac.
 CAMERA_FRAME_MARGIN = 0.05
-CAMERA_FRAME_ZOOM = -100.0 * (2.0 * CAMERA_FRAME_MARGIN)
 
 
-def camera_frame_margin(zoom: float) -> float:
-    """Viewport margin (fraction of each side) left by a camera ``view_camera_zoom``."""
-    scale = 1.0 + float(zoom) / 100.0
-    return max(0.0, (1.0 - scale) / 2.0)
+def _camera_zoom_scale(zoom: float) -> float:
+    """Blender's camera-frame zoom factor for a ``view_camera_zoom`` value."""
+    return ((math.sqrt(2.0) + float(zoom) / 50.0) ** 2) / 4.0
+
+
+def _camera_zoom_from_scale(scale: float) -> float:
+    """Inverse of :func:`_camera_zoom_scale` (``BKE_screen_view3d_zoom_from_fac``)."""
+    return (math.sqrt(4.0 * max(1.0e-6, float(scale))) - math.sqrt(2.0)) * 50.0
+
+
+def camera_frame_zoom(fitted_zoom: float = 0.0) -> float:
+    """``view_camera_zoom`` leaving :data:`CAMERA_FRAME_MARGIN` each side of a fitted frame."""
+    fitted = _camera_zoom_scale(fitted_zoom)
+    target = fitted * (1.0 - 2.0 * CAMERA_FRAME_MARGIN)
+    return _camera_zoom_from_scale(target)
+
+
+def camera_frame_margin(zoom: float, fitted_zoom: float = 0.0) -> float:
+    """Viewport margin (fraction of each side) left by ``zoom`` relative to the fitted view."""
+    fitted = _camera_zoom_scale(fitted_zoom)
+    scale = _camera_zoom_scale(zoom)
+    return max(0.0, (1.0 - scale / fitted) / 2.0)
 
 ROLE_TOPBAR = "topbar"
 ROLE_LIBRARY = "library"
@@ -498,12 +517,14 @@ def _fit_camera_frame(screen, area) -> bool:
         return False
     if result != {"FINISHED"}:
         return False
-    # Leave a small margin all round so the frame does not touch the viewport edges.
+    # Leave a small margin all round so the frame does not touch the viewport edges:
+    # view_center_camera fits the frame and returns its own fitted zoom; shrink from that.
     space = getattr(area.spaces, "active", None)
     region_3d = getattr(space, "region_3d", None) if space is not None else None
     if region_3d is not None:
         try:
-            region_3d.view_camera_zoom = CAMERA_FRAME_ZOOM
+            fitted_zoom = float(region_3d.view_camera_zoom)
+            region_3d.view_camera_zoom = camera_frame_zoom(fitted_zoom)
         except Exception:  # noqa: BLE001
             pass
     return True

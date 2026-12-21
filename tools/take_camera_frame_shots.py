@@ -73,6 +73,7 @@ def log_state(label: str) -> None:
     log(
         label,
         "workspace", bpy.context.window.workspace.name,
+        "area", (centre.x, centre.y, centre.width, centre.height) if centre is not None else None,
         "perspective", getattr(getattr(space, "region_3d", None), "view_perspective", None),
         "camera_zoom", getattr(getattr(space, "region_3d", None), "view_camera_zoom", None),
         "show_passepartout", getattr(getattr(camera, "data", None), "show_passepartout", None),

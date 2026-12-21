@@ -168,11 +168,19 @@ def _check_camera_view(screen, scene, contract) -> None:
     # Frame margin: after view_center_camera the fit zooms the camera view back so the frame
     # leaves a visible margin on every side instead of touching the viewport edges.
     assert contract.CAMERA_FRAME_MARGIN > 0.0, contract.CAMERA_FRAME_MARGIN
-    assert contract.CAMERA_FRAME_ZOOM < 0.0, contract.CAMERA_FRAME_ZOOM
-    margin = contract.camera_frame_margin(contract.CAMERA_FRAME_ZOOM)
+    fit_zoom = 0.0
+    zoom = contract.camera_frame_zoom(fit_zoom)
+    assert zoom < fit_zoom, (zoom, fit_zoom)
+    margin = contract.camera_frame_margin(zoom, fit_zoom)
     assert margin > 0.0, margin
     assert abs(margin - contract.CAMERA_FRAME_MARGIN) < 1e-6, (margin, contract.CAMERA_FRAME_MARGIN)
-    assert contract.camera_frame_margin(0.0) == 0.0
+    # A real fitted zoom (view_center_camera returned ~28.9 on the 5.2.2 Mac window) gives
+    # the same margin relative to the fitted frame.
+    fitted = 28.945838928222656
+    real_zoom = contract.camera_frame_zoom(fitted)
+    assert contract.camera_frame_margin(real_zoom, fitted) > 0.0
+    assert abs(contract.camera_frame_margin(real_zoom, fitted) - 0.05) < 1e-6
+    assert contract.camera_frame_margin(fitted, fitted) == 0.0
 
 
 def main() -> None:
