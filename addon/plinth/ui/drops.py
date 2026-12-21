@@ -1,18 +1,22 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Drag-and-drop finish operators, Shift-click eyedropper and viewport hit testing.
+"""Finish drop application, Shift-click eyedropper and viewport hit testing.
 
-Dropping a finish from the Library (or from the Asset Shelf via ``plinth.asset_drag``) runs the
-same :func:`perform_drop` code path the automated tests call through ``plinth.drop_finish``:
+Stage 01b Step B moves the drop entry points to Blender's own Asset Browser: a native material
+asset drop lands on the slot under the cursor and :mod:`plinth.ui.drop_adapter` finishes the
+job with the Library header's **Drop applies to** setting (``wm.plinth_ui.drop_mode``).
+:func:`perform_drop` is the Stage 04 drop logic that both paths share -- ``plinth.drop_finish``,
+``plinth.asset_drag`` and the eyedropper go through
+:func:`plinth.ui.drop_adapter.drop_material_source` with the same mode:
 
-* drop: replace the finish on the part, or on the slot under the cursor for multi-slot parts;
-* Shift-drop: replace that finish on every part using it (linked);
-* Alt-drop: make a unique copy of the material for that part only.
+* ``replace``: the finish on the part, or on the slot under the cursor for multi-slot parts;
+* ``linked``: replace that finish on every part using it;
+* ``unique``: make a unique copy of the material for that part only.
 
 Materials are reused (``plinth_finish_id`` for Plinth finishes, asset library + asset name for
 other material assets), so dropping the same finish again never adds ``.001`` copies. Manual
 drops set ``plinth_finish_locked = True`` on the parts they touch so Finish Rules leave them
-alone. Everything happens inside one operator with ``UNDO`` so a drop is a single undo step.
+alone. Everything happens inside one scripted drop so a drop is a single undo step.
 """
 
 from __future__ import annotations
@@ -28,19 +32,12 @@ from . import finish_rules, library
 
 CLIPBOARD_KEY = "plinth_finish_clipboard"
 
-MODE_ITEMS = (
-    (drops_core.MODE_REPLACE, "Replace", "Replace the finish on this part (or slot) only"),
-    (
-        drops_core.MODE_LINKED,
-        "Linked (Shift)",
-        "Replace that finish on every part using it",
-    ),
-    (
-        drops_core.MODE_UNIQUE,
-        "Unique (Alt)",
-        "Make a unique copy of the material for this part",
-    ),
-)
+
+def _adapter():
+    """Return the native drop adapter (imported lazily: it imports this module)."""
+    from . import drop_adapter
+
+    return drop_adapter
 
 
 def _tag_redraw(context) -> None:
@@ -267,8 +264,14 @@ def perform_drop(
     hit_location=(0.0, 0.0, 0.0),
     slot: int = -1,
     action: str = "Dropped",
+    replaced_key: str | None = None,
 ) -> dict[str, Any]:
-    """Plan and apply one finish drop; returns a summary dict (also shown as HUD toast)."""
+    """Plan and apply one finish drop; returns a summary dict (also shown as HUD toast).
+
+    ``replaced_key`` is the finish identity the target slot had before the drop when the
+    caller already assigned the dropped material (the native drop adapter): ``linked`` then
+    replaces every slot that used that finish instead of the one that was just dropped on.
+    """
     scene = getattr(context, "scene", None) or bpy.context.scene
     obj, resolved_slot, point = resolve_drop_target(
         context,
@@ -285,6 +288,21 @@ def perform_drop(
         obj.data.materials.append(None)
         slot = 0
     parts = scene_part_states(scene)
+    if replaced_key is not None:
+        # The adapter already put the dropped material on the slot: plan against the finish
+        # the slot had before the native drop.
+        parts = [
+            drops_core.part_state(
+                part.name,
+                [
+                    str(replaced_key)
+                    if part.name == str(obj.name) and state.index == int(slot)
+                    else state.material_key
+                    for state in part.slots
+                ],
+            )
+            for part in parts
+        ]
     plan = drops_core.plan_drop(
         parts, target_part=str(obj.name), target_slot=int(slot), source=source, mode=mode
     )
@@ -292,39 +310,46 @@ def perform_drop(
     label = source.label or library.material_finish_name(material)
     changed: list[dict[str, Any]] = []
     locked: list[str] = []
-    for change in plan.changes:
-        part = bpy.data.objects.get(change.part)
-        if part is None or getattr(part, "type", "") != "MESH" or part.data is None:
-            continue
-        if change.slot < 0 or change.slot >= len(part.data.materials):
-            continue
-        assigned = _unique_copy(material) if change.unique else material
-        part.data.materials[change.slot] = assigned
-        finish_rules.set_part_locked(part, True)
-        # Tag the mesh, the object and the material so the evaluated depsgraph (and with it
-        # the Cycles rendered viewport) picks up the new finish immediately.
-        try:
-            part.data.update_tag()
-            part.update_tag()
-            assigned.update_tag()
-        except Exception:  # noqa: BLE001 - tagging is best-effort and never fails a drop
-            pass
-        changed.append(
-            {
-                "part": str(part.name),
-                "slot": int(change.slot),
-                "material": str(assigned.name),
-                "unique": bool(change.unique),
-            }
-        )
-        if str(part.name) not in locked:
-            locked.append(str(part.name))
+    # The native-drop handler must not treat this scripted drop's material change as a fresh
+    # native drop (it would apply the drop twice and push a second undo step).
+    adapter = _adapter()
+    previous_guard = adapter.begin_internal_drop()
     try:
-        view_layer = getattr(context, "view_layer", None)
-        if view_layer is not None:
-            view_layer.update()
-    except Exception:  # noqa: BLE001 - headless or mid-load contexts may not have one
-        pass
+        for change in plan.changes:
+            part = bpy.data.objects.get(change.part)
+            if part is None or getattr(part, "type", "") != "MESH" or part.data is None:
+                continue
+            if change.slot < 0 or change.slot >= len(part.data.materials):
+                continue
+            assigned = _unique_copy(material) if change.unique else material
+            part.data.materials[change.slot] = assigned
+            finish_rules.set_part_locked(part, True)
+            # Tag the mesh, the object and the material so the evaluated depsgraph (and with
+            # it the Cycles rendered viewport) picks up the new finish immediately.
+            try:
+                part.data.update_tag()
+                part.update_tag()
+                assigned.update_tag()
+            except Exception:  # noqa: BLE001 - tagging is best-effort and never fails a drop
+                pass
+            changed.append(
+                {
+                    "part": str(part.name),
+                    "slot": int(change.slot),
+                    "material": str(assigned.name),
+                    "unique": bool(change.unique),
+                }
+            )
+            if str(part.name) not in locked:
+                locked.append(str(part.name))
+        try:
+            view_layer = getattr(context, "view_layer", None)
+            if view_layer is not None:
+                view_layer.update()
+        except Exception:  # noqa: BLE001 - headless or mid-load contexts may not have one
+            pass
+    finally:
+        adapter.end_internal_drop(context, previous_guard)
     _tag_redraw(context)
     if mode == drops_core.MODE_LINKED:
         count = len(changed)
@@ -504,8 +529,8 @@ class PLINTH_OT_drop_finish(bpy.types.Operator):
     bl_idname = "plinth.drop_finish"
     bl_label = "Drop Finish"
     bl_description = (
-        "Apply a finish to the part under the cursor; Shift replaces every part using the "
-        "same finish, Alt makes a unique copy for that part"
+        "Apply a finish to the part under the cursor with the Library's Drop applies to "
+        "setting (This part, All parts with the same finish, A new copy)"
     )
     # No UNDO flag: perform_drop pushes exactly one undo step (also for Python-invoked drops).
     bl_options = {"REGISTER"}
@@ -519,15 +544,6 @@ class PLINTH_OT_drop_finish(bpy.types.Operator):
         name="Asset Reference",
         description="finish id, asset:<library>/<material name> or material:<name>",
         default="",
-    )
-    mode: bpy.props.EnumProperty(  # type: ignore[valid-type]
-        name="Mode",
-        description=(
-            "replace: this part/slot only; linked: every part using the same finish; "
-            "unique: private copy"
-        ),
-        items=MODE_ITEMS,
-        default=drops_core.MODE_REPLACE,
     )
     object_name: bpy.props.StringProperty(  # type: ignore[valid-type]
         name="Part",
@@ -575,10 +591,9 @@ class PLINTH_OT_drop_finish(bpy.types.Operator):
     def execute(self, context):
         source = self._source()
         try:
-            summary = perform_drop(
+            summary = _adapter().drop_material_source(
                 context,
                 source,
-                str(self.mode),
                 object_name=str(self.object_name or ""),
                 face_index=int(self.face_index),
                 use_hit_location=bool(self.use_hit_location),
@@ -656,7 +671,7 @@ class PLINTH_OT_pick_finish(bpy.types.Operator):
             self.report({"INFO"}, toast)
             return {"FINISHED"}
         try:
-            summary = perform_drop(
+            summary = _adapter().drop_material_source(
                 context,
                 clipboard.source(),
                 drops_core.MODE_REPLACE,
@@ -676,7 +691,7 @@ class PLINTH_OT_pick_finish(bpy.types.Operator):
 
 
 class PLINTH_OT_asset_drag(bpy.types.Operator):
-    """Asset Shelf drag operator: drag a shelf asset into the viewport with Plinth semantics."""
+    """Scripted finish drop by asset reference (the Stage 04 test and capture path)."""
 
     bl_idname = "plinth.asset_drag"
     bl_label = "Drag Finish from Shelf"
@@ -696,15 +711,6 @@ class PLINTH_OT_asset_drag(bpy.types.Operator):
     asset_library_identifier: bpy.props.StringProperty(name="Library", default="")  # type: ignore[valid-type]
     relative_asset_identifier: bpy.props.StringProperty(name="Asset", default="")  # type: ignore[valid-type]
     asset: bpy.props.StringProperty(name="Asset Reference", default="")  # type: ignore[valid-type]
-    mode: bpy.props.EnumProperty(  # type: ignore[valid-type]
-        name="Mode",
-        description=(
-            "replace: this part/slot only; linked: every part using the same finish; "
-            "unique: private copy"
-        ),
-        items=MODE_ITEMS,
-        default=drops_core.MODE_REPLACE,
-    )
     object_name: bpy.props.StringProperty(  # type: ignore[valid-type]
         name="Part",
         description=(
@@ -757,10 +763,9 @@ class PLINTH_OT_asset_drag(bpy.types.Operator):
             self.report({"WARNING"}, "Drop a finish onto a mesh part")
             return {"CANCELLED"}
         try:
-            summary = perform_drop(
+            summary = _adapter().drop_material_source(
                 context,
                 source,
-                str(self.mode),
                 object_name=object_name,
                 face_index=int(self.face_index),
                 use_hit_location=use_hit_location,
@@ -791,15 +796,15 @@ class PLINTH_OT_asset_drag(bpy.types.Operator):
         if hit is None or getattr(hit["object"], "type", "") != "MESH":
             self.report({"WARNING"}, "Drop a finish onto a mesh part")
             return {"CANCELLED"}
-        mode = drops_core.modifier_mode(shift=bool(event.shift), alt=bool(event.alt))
+        # Stage 01b Step B: the mode comes from the Library header's Drop applies to setting
+        # (Blender's native asset drop does not pass modifier keys to Python).
         source = self._source_value
         if source is None:
             return {"CANCELLED"}
         try:
-            summary = perform_drop(
+            summary = _adapter().drop_material_source(
                 context,
                 source,
-                mode,
                 object_name=str(hit["object"].name),
                 face_index=int(hit["face_index"]),
                 use_hit_location=True,

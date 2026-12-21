@@ -124,6 +124,7 @@ def test_metal_presets_write_colour_gloss_and_edge_tint() -> None:
     assert finishes.matching_preset("metal", values) == finishes.CUSTOM_PRESET_KEY
     assert finishes.matching_preset("plastic", values) == ""
 
+
 def test_starter_library_has_sixty_or_more_curated_finishes() -> None:
     library = finishes.FINISH_LIBRARY
     assert len(library) >= 60, len(library)
@@ -153,9 +154,7 @@ def test_starter_library_has_sixty_or_more_curated_finishes() -> None:
                 assert value in finishes.METAL_PRESET_BY_KEY, (spec.id, key)
         defaults = spec.socket_defaults()
         assert defaults, spec.id
-        allowed = {
-            control.socket for control in (*finish.basic_sockets, *finish.advanced_sockets)
-        }
+        allowed = {control.socket for control in (*finish.basic_sockets, *finish.advanced_sockets)}
         for socket, value in defaults.items():
             assert socket in allowed, (spec.id, socket)
             assert value is not None
@@ -206,6 +205,39 @@ def test_catalog_file_defines_one_catalog_per_category() -> None:
         assert re.match(
             r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", spec.uuid
         )
+
+
+def test_asset_browser_lists_66_finishes_once_never_132() -> None:
+    """Stage 01b Step B: every catalog path and every finish asset is unique.
+
+    The Asset Browser shows one tile per (library, asset name): 66 finishes, never 132
+    (e.g. a finish listed once under the root catalog and once under its family).
+    """
+    from plinth.core import catalog, library
+
+    specs = catalog.catalog_specs()
+    assert len({spec.uuid for spec in specs}) == len(specs)
+    assert len({spec.path for spec in specs}) == len(specs), [spec.path for spec in specs]
+    # No catalog path is a stray duplicate of another (e.g. "Materials" vs "Materials/").
+    stripped = [spec.path.replace("\\", "/").strip("/") for spec in specs]
+    assert len(set(stripped)) == len(stripped), stripped
+    library_finishes = finishes.FINISH_LIBRARY
+    assert len(library_finishes) == 66
+    assert len({spec.id for spec in library_finishes}) == 66
+    assert len({spec.name for spec in library_finishes}) == 66
+    assert len({spec.category for spec in library_finishes}) == len(finishes.CATEGORIES)
+    # Each finish maps to exactly one "Plinth Finishes" asset key under Materials/<family>.
+    keys = [f"Plinth Finishes/{spec.name}" for spec in library_finishes]
+    assert len(set(keys)) == 66, keys
+    assert library.PREFERRED_LIBRARY_ORDER[0] == "Plinth Finishes"
+    paths = [f"{finishes.catalog_path(spec.category)}/{spec.name}" for spec in library_finishes]
+    assert len(set(paths)) == 66, paths
+    catalog_ids = {
+        finishes.catalog_uuid(spec.category)
+        for spec in library_finishes
+        if spec.category in finishes.CATEGORIES
+    }
+    assert catalog_ids <= {spec.uuid for spec in specs}, catalog_ids
 
 
 def test_finish_type_lookup_helpers() -> None:

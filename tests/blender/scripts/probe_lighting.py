@@ -205,7 +205,15 @@ def check_assets(module_name: str, core, builder) -> None:
         width, height = _png_size(thumb)
         assert width >= 128 and height >= 128, (preset.id, width, height)
     libraries = [lib.name for lib in bpy.context.preferences.filepaths.asset_libraries]
-    assert builder.ASSET_LIBRARY_NAME in libraries, libraries
+    library_dirs = {
+        Path(bpy.path.abspath(lib.path)).resolve()
+        for lib in bpy.context.preferences.filepaths.asset_libraries
+    }
+    # Stage 01b Step B: one Plinth asset library (the bundled assets/ folder, shown as
+    # "Plinth Finishes") holds the finishes and the Lighting presets. A separate
+    # "Plinth Lighting" entry would list the same folder twice in the Asset Browser.
+    assert library.parent.resolve() in library_dirs, (libraries, sorted(map(str, library_dirs)))
+    assert builder.ASSET_LIBRARY_NAME not in libraries, libraries
     METRICS["assets"] = {
         "presets": len(core.PRESETS),
         "collection_assets": len(core.PRESETS),

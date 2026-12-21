@@ -14,6 +14,7 @@ import bpy
 
 from . import (
     asset_browser,
+    drop_adapter,
     drops,
     file_compat,
     file_ops,
@@ -73,6 +74,7 @@ def register() -> None:
     library.register_asset_libraries()
     library.invalidate_index()
     drops.register_keymaps()
+    drop_adapter.register()
     lighting_ops.register()
     lighting_inspector.register()
     screen_contract.register()
@@ -83,6 +85,7 @@ def unregister() -> None:
     import sys
 
     screen_contract.unregister()
+    drop_adapter.unregister()
     drops.unregister_keymaps()
     library.unregister_asset_libraries()
     library.invalidate_index()

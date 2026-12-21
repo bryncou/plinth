@@ -7,8 +7,9 @@ by hand, e.g. on macOS with a display). It enables the extension, opens Plinth S
 tests/data/assembly_colours.step with Finish Rules, frames the product, then drives the GPU
 Library panel and the drop/eyedropper operators with synthetic events (the same handlers the
 modal input operator calls), asserts the resulting material/visibility state and the rendered
-viewport pixels, exercises undo/redo (including undoing an Alt-drop), and saves a screenshot
-after each visual step.
+viewport pixels, exercises undo/redo (including undoing a unique-copy drop), and saves a
+screenshot after each visual step. The drop mode comes from the Library header's
+``wm.plinth_ui.drop_mode`` setting (Stage 01b Step B replaced Shift/Alt drops).
 
 The splash screen is turned off before the window opens (``show_splash = False`` at the top of
 this script, and the temp user prefs should also store it), so every screenshot shows the
@@ -360,8 +361,27 @@ def find_drop_point(win, object_name):
     return None
 
 
-def drag_finish(win, asset_name, object_name, shift=False, alt=False):
+def set_drop_mode(mode):
+    """Choose the Library header's Drop applies to setting (Stage 01b Step B).
+
+    Stage 04's Shift-drop (linked) and Alt-drop (unique) are gone: a drop takes its mode from
+    ``wm.plinth_ui.drop_mode`` (replace / linked / unique).
+    """
+    wm = bpy.context.window_manager
+    wm.plinth_ui.drop_mode = mode
+    assert wm.plinth_ui.drop_mode == mode, (wm.plinth_ui.drop_mode, mode)
+
+
+def drag_finish(win, asset_name, object_name, mode="replace"):
     """Drag a thumbnail from the Library panel onto a part: press, move, release."""
+    set_drop_mode(mode)
+    try:
+        return _drag_finish(win, asset_name, object_name)
+    finally:
+        set_drop_mode("replace")
+
+
+def _drag_finish(win, asset_name, object_name):
     left, region, layout = layout_of(win)
     def matches(asset):
         return asset.name == asset_name or asset.finish_id == asset_name
@@ -372,15 +392,15 @@ def drag_finish(win, asset_name, object_name, shift=False, alt=False):
         raise AssertionError(f"{asset_name} not in grid: {names}")
     tx, ty = center(thumb["rect"])
     wx0, wy0 = to_window(left, region, tx, ty)
-    handle(Ev("LEFTMOUSE", "PRESS", wx0, wy0, shift=shift, alt=alt), area=left)
+    handle(Ev("LEFTMOUSE", "PRESS", wx0, wy0), area=left)
     point = find_drop_point(win, object_name)
     if point is None:
         raise AssertionError(f"no screen point hits {object_name}")
     wx1, wy1, hit = point
     area = main_area(win)
-    handle(Ev("MOUSEMOVE", "NOTHING", wx0 + 16.0, wy0 + 6.0, shift=shift, alt=alt), area=left)
-    handle(Ev("MOUSEMOVE", "NOTHING", wx1, wy1, shift=shift, alt=alt), area=area)
-    handle(Ev("LEFTMOUSE", "RELEASE", wx1, wy1, shift=shift, alt=alt), area=area)
+    handle(Ev("MOUSEMOVE", "NOTHING", wx0 + 16.0, wy0 + 6.0), area=left)
+    handle(Ev("MOUSEMOVE", "NOTHING", wx1, wy1), area=area)
+    handle(Ev("LEFTMOUSE", "RELEASE", wx1, wy1), area=area)
     return hit
 
 
@@ -779,7 +799,7 @@ def s_shift_drop():
     log("SHIFT_GRID", [(t["asset"].name, t["asset"].finish_id) for t in layout["thumbs"]])
     shot_rendered("drop_shift_before.png", settle=0.8)
     target = drop_point_name(win, ["Insert", "Bracket"])
-    hit = drag_finish(win, "plastic_white_gloss", target, shift=True)
+    hit = drag_finish(win, "plastic_white_gloss", target, mode="linked")
     info = parts()
     log("SHIFT_DROP", target, "face", hit["face_index"])
     for name in ("Bracket", "Insert"):
@@ -808,7 +828,7 @@ def s_alt_drop():
     log("ALT_GRID", [(t["asset"].name, t["asset"].finish_id) for t in layout["thumbs"]])
     shot_rendered("drop_alt_before.png", settle=0.8)
     target = drop_point_name(win, ["Housing Base", "Gear", "Knob", "Shaft", "Clamp 1"])
-    hit = drag_finish(win, "plastic_yellow_gloss", target, alt=True)
+    hit = drag_finish(win, "plastic_yellow_gloss", target, mode="unique")
     info = parts()
     slot = info[target][0]
     log("ALT_DROP", target, "face", hit["face_index"], json.dumps(slot))
@@ -1011,11 +1031,11 @@ def s_undo_redo():
     log("REDO_RESULT", redo, json.dumps(redone))
     assert redone[0]["finish_id"] == "plastic_blue_satin", redone
     log("REDO_OK")
-    # Criterion 2/4: an Alt-drop makes a unique copy; one undo restores the previous finish
-    # on the part (the orphaned unique copy may stay in the file until reload).
+    # Criterion 2/4: Drop applies to: New copy (unique) makes a private copy; one undo restores
+    # the previous finish on the part (the orphaned copy may stay until reload).
     search_for(win, "plastic_yellow_gloss")
     before_alt = parts()["Housing Cover"]
-    drag_finish(win, "plastic_yellow_gloss", "Housing Cover", alt=True)
+    drag_finish(win, "plastic_yellow_gloss", "Housing Cover", mode="unique")
     after_alt = parts()["Housing Cover"]
     log("ALT_UNDO_DROP", json.dumps(before_alt), "->", json.dumps(after_alt))
     assert after_alt[0]["finish_id"] == "plastic_yellow_gloss", after_alt

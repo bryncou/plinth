@@ -23,7 +23,7 @@ the replacement still uses only Blender's own widgets and Blender's own dropdown
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypedDict
 
 import bpy
 
@@ -45,9 +45,20 @@ NARROW_CATEGORY_SCALE = 0.7
 NARROW_SEARCH_UNITS = 2.8
 WIDE_SEARCH_UNITS = 4.0
 
+
+class CategoryButton(TypedDict):
+    """One button of the Library header's category row."""
+
+    id: str
+    category: str
+    label: str
+    icon: str
+    filters: tuple[str, ...]
+
+
 # The category row, in display order (spec §2.1). ``filters`` names the ID-type flags of
 # FileAssetSelectParams.filter_asset_id (a struct of booleans, not an enum) each button sets.
-CATEGORY_BUTTONS: tuple[dict[str, str], ...] = (
+CATEGORY_BUTTONS: tuple[CategoryButton, ...] = (
     {
         "id": "MATERIALS",
         "category": catalog_core.CATEGORY_MATERIALS,
@@ -159,7 +170,7 @@ def drop_mode_icon(mode: str) -> str:
     return DROP_MODE_ICONS.get(str(mode), "OBJECT_DATA")
 
 
-def button_for(key: str) -> dict[str, Any] | None:
+def button_for(key: str) -> CategoryButton | None:
     """Return the category button definition for an enum key, or ``None`` for All."""
     text = str(key or "").upper()
     for button in CATEGORY_BUTTONS:
