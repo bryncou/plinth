@@ -859,9 +859,7 @@ def _handle_event(context, event) -> bool:
         grid = layout.get("grid")
         if grid is not None and _hit(grid, x, y):
             step = 48.0 * scale
-            direction = -1.0 if event.type == "WHEELUPDOWNMOUSE" else 1.0
-            if event.type == "WHEELUPMOUSE":
-                direction = -1.0
+            direction = -1.0 if event.type == "WHEELUPMOUSE" else 1.0
             state.grid_scroll = max(
                 0.0, min(float(layout["scroll_max"]), state.grid_scroll + direction * step)
             )

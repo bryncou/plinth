@@ -369,6 +369,30 @@ def s_shot_library():
 
 
 @step
+def s_grid_scroll():
+    """Wheel over the thumbnail grid: 66 assets scroll past the 4 visible tiles."""
+    win = window()
+    left, region, layout = layout_of(win)
+    wx, wy = to_window(left, region, *center(layout["grid"]))
+    before = [thumb["asset"].name for thumb in layout["thumbs"]]
+    for _ in range(6):
+        handle(Ev("WHEELDOWNMOUSE", "PRESS", wx, wy), area=left)
+    layout = layout_of(win)[2]
+    after = [thumb["asset"].name for thumb in layout["thumbs"]]
+    scrolled = panel_state().grid_scroll
+    log(
+        "GRID_SCROLL", round(scrolled, 1), "max", round(layout["scroll_max"], 1),
+        before, "->", after,
+    )
+    assert scrolled > 0.0, scrolled
+    assert after != before, (before, after)
+    for _ in range(12):
+        handle(Ev("WHEELUPMOUSE", "PRESS", wx, wy), area=left)
+    assert panel_state().grid_scroll == 0.0, panel_state().grid_scroll
+    log("GRID_SCROLL_RESET", [thumb["asset"].name for thumb in layout_of(win)[2]["thumbs"]])
+
+
+@step
 def s_search():
     win = window()
     search_for(win, "red gloss")
