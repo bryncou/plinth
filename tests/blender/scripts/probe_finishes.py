@@ -371,16 +371,28 @@ def _check_inspector_operators(finish_builder, finish_inspector, core, part) -> 
     assert unique.users == 1
 
     studio_shell = finish_inspector_studio_shell()
+    contract = importlib.import_module(f"{_module_arg()}.ui.screen_contract")
     screen = bpy.context.window_manager.windows[0].screen
     for attempt in range(2):
         assert studio_shell.is_studio_mode() is True
-        assert sorted(area.type for area in screen.areas) == ["VIEW_3D"] * 4
+        _assert_studio_layout(contract, screen)
         result = bpy.ops.plinth.open_graph(material=material.name)
         assert result == {"FINISHED"}, result
         assert studio_shell.is_studio_mode() is False
-        types = sorted(area.type for area in screen.areas)
-        assert types.count("NODE_EDITOR") == 1 and types.count("VIEW_3D") == 3, types
-        editor = next(area for area in screen.areas if area.type == "NODE_EDITOR")
+        areas = list(screen.areas)
+        assert [area.type for area in areas] == [
+            "VIEW_3D",
+            "NODE_EDITOR",
+            "PROPERTIES",
+            "OUTLINER",
+        ], [area.type for area in areas]
+        editor = areas[1]
+        assert contract.area_role(screen, editor) == contract.ROLE_LIBRARY
+        assert sum(1 for area in areas if area.type == "VIEW_3D") == 1
+        assert sum(1 for area in areas if area.type == "NODE_EDITOR") == 1
+        assert contract.area_role(screen, areas[0]) == contract.ROLE_CENTRE
+        assert contract.area_role(screen, areas[2]) == contract.ROLE_PROJECT
+        assert contract.area_role(screen, areas[3]) == contract.ROLE_SCENE
         space = editor.spaces.active
         assert space.tree_type == "ShaderNodeTree"
         assert space.shader_type == "OBJECT"
@@ -394,18 +406,67 @@ def _check_inspector_operators(finish_builder, finish_inspector, core, part) -> 
         part.material_slots[0].material = unique
         assert bpy.ops.plinth.back_to_studio() == {"FINISHED"}
         assert studio_shell.is_studio_mode() is True
-        assert sorted(area.type for area in screen.areas) == ["VIEW_3D"] * 4
-        rendered = [
-            area.spaces.active.shading.type
-            for area in screen.areas
-            if hasattr(area.spaces.active, "shading")
-        ]
-        assert sorted(rendered) == ["RENDERED", "SOLID", "SOLID", "SOLID"], rendered
-        for area in screen.areas:
-            space = area.spaces.active
-            assert space.show_region_header is False
-            assert space.show_region_ui is False
+        _assert_studio_layout(contract, screen)
         print(f"FINISH_OPEN_GRAPH attempt={attempt + 1} OK", flush=True)
+
+
+def _assert_studio_layout(contract, screen) -> None:
+    """The Stage 01b Studio screen: Library ASSETS, one centre VIEW_3D, Outliner, Properties."""
+    areas = list(screen.areas)
+    assert len(areas) == 4, [area.type for area in areas]
+    centre, library, project, scene = areas
+    assert [contract.area_role(screen, area) for area in areas] == [
+        contract.ROLE_CENTRE,
+        contract.ROLE_LIBRARY,
+        contract.ROLE_PROJECT,
+        contract.ROLE_SCENE,
+    ]
+    assert [area.ui_type for area in areas] == [
+        "VIEW_3D",
+        "ASSETS",
+        "PROPERTIES",
+        "OUTLINER",
+    ], [area.ui_type for area in areas]
+    assert [area.type for area in areas] == [
+        "VIEW_3D",
+        "FILE_BROWSER",
+        "PROPERTIES",
+        "OUTLINER",
+    ], [area.type for area in areas]
+    assert sum(1 for area in areas if area.type == "VIEW_3D") == 1
+    assert library.spaces.active.browse_mode == "ASSETS"
+    # Left to right: Library, centre image, Project column; Scene is the top-right area.
+    assert library.x < centre.x < project.x
+    assert scene.x == project.x and scene.y > project.y
+    space = centre.spaces.active
+    assert space.shading.type == "RENDERED"
+    assert space.region_3d.view_perspective == "CAMERA"
+    # Overlays: Blender's own engine-info text only, no grid, floor, cursor or selection outline.
+    assert space.overlay.show_overlays is True
+    assert space.overlay.show_text is True
+    assert space.overlay.show_ortho_grid is False
+    assert space.overlay.show_floor is False
+    assert space.overlay.show_cursor is False
+    assert space.overlay.show_outline_selected is False
+    assert space.show_gizmo is True
+    # Region visibility in the Studio VIEW_3D: header + HUD only.
+    assert space.show_region_header is True
+    assert space.show_region_hud is True
+    assert space.show_region_tool_header is False
+    assert space.show_region_toolbar is False
+    assert space.show_region_ui is False
+    assert space.show_region_asset_shelf is False
+    for area in areas:
+        role = contract.area_role(screen, area)
+        expected = contract.AREA_TABLE[role]["regions"]
+        for region_type, visible in contract.region_visibility(area).items():
+            if region_type in expected:
+                assert bool(visible) is bool(expected[region_type]), (
+                    role,
+                    region_type,
+                    visible,
+                    expected[region_type],
+                )
 
 
 def finish_inspector_studio_shell():

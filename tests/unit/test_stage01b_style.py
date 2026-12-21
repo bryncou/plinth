@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
-from pathlib import Path
+import types
 
 from helpers import EXTENSION_DIR, REPO_ROOT
 
@@ -18,7 +18,7 @@ GIZMO_ALLOWLIST = {"lighting_gizmo.py", "highlight_gizmo.py"}
 GPU_BLF = re.compile(
     r"(?:\bblf\.|\bgpu\.|batch_for_shader|\b(?:import|from)\s+(?:blf|gpu)\b)"
 )
-# Hex colour literals such as "#1A1A1A" (not the "# noqa" comment marker or "#f1" text).
+# Hex colour literals such as "#1A1A1A" (not the "noqa" comment marker or "#f1" text).
 HEX_COLOUR = re.compile(r"""["']#[0-9a-fA-F]{3,8}["']""")
 # RGBA float tuple literals such as (0.1, 0.2, 0.3, 0.9).
 RGBA_TUPLE = re.compile(
@@ -67,6 +67,34 @@ def test_no_colour_literals_in_ui_except_gizmo_modules() -> None:
     assert not offenders, "\n".join(offenders)
 
 
+def test_no_colour_literals_outside_material_and_lighting_data_modules() -> None:
+    """Criterion 2: RGB(A) colour literals only remain as material/lighting/render data.
+
+    UI modules are covered by the stricter test above; this catches stray colour literals in
+    the rest of the add-on. The allowed modules define shader/light colours and the neutral
+    sRGB fallback for unparseable CAD colours, never UI styling.
+    """
+    allowed = {
+        "core/colour.py",
+        "core/colour_books.py",
+        "core/finishes.py",
+        "core/lighting.py",
+        "core/rules.py",
+        "ui/finish_rules.py",
+        "ui/highlight_gizmo.py",
+        "ui/lighting_gizmo.py",
+    }
+    offenders: list[str] = []
+    for path in sorted(EXTENSION_DIR.rglob("*.py")):
+        relative = path.relative_to(EXTENSION_DIR).as_posix()
+        if relative in allowed:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if _colour_literal(line):
+                offenders.append(f"{relative}:{number}: {line.strip()}")
+    assert not offenders, "\n".join(offenders)
+
+
 def test_no_hex_colour_literals_outside_material_data_modules() -> None:
     """Criterion 2: hex colour literals only remain as CAD/material data, never UI styling."""
     allowed = {
@@ -106,6 +134,54 @@ def test_no_theme_xml_or_fonts_ship_in_the_addon() -> None:
         if path.is_file() and path.suffix.lower() in forbidden
     ]
     assert not found, found
+
+
+def test_draw_hooks_attach_once_and_remove_cleanly() -> None:
+    """Criterion 5 / Step A7: a header or menu hook draws once and is removed on teardown."""
+    spec = importlib.util.spec_from_file_location(
+        "plinth_draw_hooks_under_test", UI_DIR / "draw_hooks.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def fake_owner() -> types.SimpleNamespace:
+        funcs: list = []
+
+        def draw(self):  # pragma: no cover - never called
+            return None
+
+        draw._draw_funcs = funcs  # type: ignore[attr-defined]
+
+        def append(func):
+            funcs.append(func)
+
+        def prepend(func):
+            funcs.insert(0, func)
+
+        def remove(func):
+            funcs.remove(func)
+
+        return types.SimpleNamespace(draw=draw, append=append, prepend=prepend, remove=remove)
+
+    owner = fake_owner()
+
+    def first(_self):
+        return None
+
+    def second(_self):
+        return None
+
+    assert module.append_draw(owner, first) is True
+    assert module.append_draw(owner, first) is False
+    assert module.prepend_draw(owner, second) is True
+    assert module.prepend_draw(owner, second) is False
+    assert owner.draw._draw_funcs == [second, first]
+    assert module.is_attached(owner, first) is True
+    assert module.detach_all() is None
+    assert owner.draw._draw_funcs == []
+    assert module.is_attached(owner, first) is False
+    assert module.remove_draw(owner, first) is False
 
 
 def test_no_theme_or_font_preference_writes_in_addon() -> None:

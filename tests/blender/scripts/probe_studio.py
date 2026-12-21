@@ -318,6 +318,8 @@ def _check_mode_cycles(module_name: str, shell) -> None:
         assert shell._DRAW_HANDLE is None
         assert shell.PLINTH_GGT_navigation not in shell._REGISTERED_STUDIO_CLASSES
         assert bpy.types.TOPBAR_HT_upper_bar.draw is not shell.PLINTH_HT_topbar.draw
+        assert bpy.types.VIEW3D_HT_header.draw is not shell.PLINTH_HT_view3d_header.draw
+        assert bpy.types.STATUSBAR_HT_header.draw is not shell.PLINTH_HT_view3d_header.draw
         assert bpy.context.preferences.view.show_view_name is True
         assert bpy.context.preferences.view.show_object_info is True
         assert screen.show_statusbar is True
@@ -328,6 +330,8 @@ def _check_mode_cycles(module_name: str, shell) -> None:
         assert shell._DRAW_HANDLE is None
         assert shell.PLINTH_GGT_navigation in shell._REGISTERED_STUDIO_CLASSES
         assert bpy.types.TOPBAR_HT_upper_bar.draw is shell.PLINTH_HT_topbar.draw
+        assert bpy.types.VIEW3D_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
+        assert bpy.types.STATUSBAR_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
         assert bpy.context.preferences.view.show_view_name is False
         assert bpy.context.preferences.view.show_object_info is False
         assert screen.show_statusbar is False

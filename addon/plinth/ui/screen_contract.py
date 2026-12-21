@@ -487,7 +487,12 @@ def _params_need_update(space, params) -> bool:
         return True
     if str(getattr(params, "asset_catalog_visibility", "")) != settings["asset_catalog_visibility"]:
         return True
-    for flag in ("show_region_ui", "show_region_tool_props", "show_region_toolbar", "show_region_header"):
+    for flag in (
+        "show_region_ui",
+        "show_region_tool_props",
+        "show_region_toolbar",
+        "show_region_header",
+    ):
         expected = bool(contract["space_flags"][flag])
         if bool(getattr(space, flag, False)) != expected:
             return True

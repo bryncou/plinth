@@ -44,6 +44,7 @@ path = [
     "handback/img/STAGE-02/*.png",
     "handback/img/STAGE-03/*.png",
     "handback/img/STAGE-04/*.png",
+    "handback/img/STAGE-01b/*.png",
     "handback/img/STAGE-05/*.png",
     "handback/img/STAGE-05/*.json",
 ]

@@ -359,7 +359,12 @@ def test_eevee_file_is_respected_and_has_switch_banner_operator() -> None:
         probe = compat.parse_json(result)
         assert probe["engine_after_open"] == "BLENDER_EEVEE"
         assert probe["switch_label"] == "Switch to Cycles"
-        assert probe["banner_callable"] is True
+        # Stage 01b Step A removed the painted engine banner: the file's engine is respected,
+        # the switch is a native top-bar button, and studio_draw no longer paints anything.
+        assert probe["painted_banner"] is False
+        assert probe["studio_draw_clean"] is True
+        assert probe["topbar_is_plinth"] is True
+        assert probe["show_warnings_available"] is True
         assert probe["switch_available"] is True
         assert probe["switch_result"] == ["FINISHED"]
         assert probe["engine_after_switch"] == "CYCLES"

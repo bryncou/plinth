@@ -20,7 +20,9 @@ def is_attached(owner, func) -> bool:
         funcs = getattr(owner.draw, "_draw_funcs", None)
     except Exception:  # noqa: BLE001
         return False
-    return bool(funcs) and func in funcs
+    if not funcs:
+        return False
+    return any(item is func for item in funcs)
 
 
 def attach_draw(owner, func, *, prepend: bool = False) -> bool:
