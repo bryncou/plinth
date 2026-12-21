@@ -39,7 +39,7 @@ MAX_BASIC_CONTROLS = 6
 FINISH_TYPE_VERSION = 1
 GROUP_PREFIX = "PL_Type_"
 CATALOG_FILE = "blender_assets.cats.txt"
-CATALOG_ROOT = "Finishes"
+CATALOG_ROOT = "Materials"
 
 # Control kinds.
 KIND_COLOUR = "colour"
@@ -650,13 +650,11 @@ def catalog_file_text() -> str:
         "VERSION 1",
         "",
     ]
-    for category in CATEGORIES:
-        lines.append(f"{catalog_uuid(category)}:{catalog_path(category)}:{category}")
-    # The Lighting library lives in the same asset directory and shares this
-    # catalog definition file (Stage 05).
-    from . import lighting as lighting_core
+    # Every catalog of the Plinth asset library: Materials/<family> (this module),
+    # Environments, Lighting (Stage 05), Backplates and Models (Stage 01b, spec §2.1).
+    from . import catalog as catalog_core
 
-    lines.extend(lighting_core.catalog_lines())
+    lines.extend(catalog_core.catalog_lines())
     lines.append("")
     return "\n".join(lines)
 

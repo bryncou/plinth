@@ -161,7 +161,10 @@ def test_catalog_lines_lighting_definition() -> None:
     assert "VERSION 1" in text
     for line in lines:
         assert line in text
-    assert "Finishes/Plastics" in text
+    assert "Materials/Plastics" in text
+    from plinth.core import catalog
+
+    assert f"{catalog.root_uuid('Lighting')}:Lighting:Lighting" in text
 
 
 def test_highlight_reflection_law_and_position() -> None:

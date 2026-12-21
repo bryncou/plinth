@@ -194,7 +194,18 @@ def test_catalog_file_defines_one_catalog_per_category() -> None:
     assert len(set(uuids)) == len(uuids)
     for uuid in uuids:
         assert re.match(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", uuid)
-    assert finishes.catalog_path("Metals") == "Finishes/Metals"
+    assert finishes.catalog_path("Metals") == "Materials/Metals"
+    # Stage 01b Step B2: the root catalog line for the Materials category exists too.
+    from plinth.core import catalog
+
+    assert f"{catalog.root_uuid('Materials')}:Materials:Materials" in text
+    for spec in catalog.catalog_specs():
+        assert spec.line() in text, spec.line()
+    assert len({spec.uuid for spec in catalog.catalog_specs()}) == len(catalog.catalog_specs())
+    for spec in catalog.catalog_specs():
+        assert re.match(
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", spec.uuid
+        )
 
 
 def test_finish_type_lookup_helpers() -> None:
