@@ -7,6 +7,14 @@ else
 PYTHON ?= python3
 endif
 
+# Unit tests import OCP in the worker test module, so run pytest with the
+# locked worker venv interpreter when CI or a developer exports one.
+ifneq ($(strip $(PLINTH_WORKER_PYTHON)),)
+UNIT_PYTHON ?= $(PLINTH_WORKER_PYTHON)
+else
+UNIT_PYTHON ?= $(PYTHON)
+endif
+
 # Resolved lazily: only targets that need Blender download it (and cache it).
 BLENDER ?= $(shell $(PYTHON) tools/fetch_blender.py 2>/dev/null | tail -n 1)
 
@@ -31,7 +39,7 @@ setup:
 test: test-unit test-blender
 
 test-unit:
-	$(PYTHON) -m pytest tests/unit
+	"$(UNIT_PYTHON)" -m pytest tests/unit
 
 test-blender:
 	@test -n "$(BLENDER)" || { echo "Could not locate Blender. Run: $(PYTHON) tools/fetch_blender.py" >&2; exit 1; }

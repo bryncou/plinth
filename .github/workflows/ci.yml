@@ -58,16 +58,16 @@ jobs:
         run: |
           python -m venv .worker-venv
           if [ "$RUNNER_OS" = "Windows" ]; then
-            VENV_BIN="$PWD/.worker-venv/Scripts"
-            PY="$VENV_BIN/python.exe"
+            PY="$PWD/.worker-venv/Scripts/python.exe"
           else
-            VENV_BIN="$PWD/.worker-venv/bin"
-            PY="$VENV_BIN/python"
+            PY="$PWD/.worker-venv/bin/python"
           fi
           "$PY" -m pip install --disable-pip-version-check --require-hashes -r importer_service/requirements.lock
           "$PY" -m pip install --disable-pip-version-check -r requirements-dev.txt
-          echo "$VENV_BIN" >> "$GITHUB_PATH"
-          echo "PLINTH_WORKER_PYTHON=$("$PY" -c "from pathlib import Path; print(Path('.worker-venv').resolve().joinpath('Scripts/python.exe' if __import__('os').name == 'nt' else 'bin/python').as_posix())")" >> "$GITHUB_ENV"
+          # Export a native, forward-slash path from the venv itself: on Windows
+          # the bash $PWD form (/d/a/...) is not a valid GITHUB_PATH/GITHUB_ENV path.
+          WORKER_PY="$("$PY" -c "import sys; from pathlib import Path; print(Path(sys.executable).as_posix())")"
+          echo "PLINTH_WORKER_PYTHON=$WORKER_PY" >> "$GITHUB_ENV"
           echo "PLINTH_REQUIRE_OCP=1" >> "$GITHUB_ENV"
           "$PY" -c "import OCP, numpy; print('worker OCP ready', numpy.__version__)"
 

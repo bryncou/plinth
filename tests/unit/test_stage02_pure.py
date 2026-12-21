@@ -254,6 +254,51 @@ def test_bundled_worker_package_matches_importer_service() -> None:
         ).read_text(encoding="utf-8"), name
 
 
+def test_client_memory_failure_classification() -> None:
+    from plinth.importers import client
+
+    assert (
+        client.response_error_code(
+            {
+                "ok": False,
+                "error": {
+                    "code": "import_failed",
+                    "message": "libOCP.so: failed to map segment from shared object",
+                },
+            }
+        )
+        == "out_of_memory"
+    )
+    assert (
+        client.response_error_code(
+            {
+                "ok": False,
+                "error": {
+                    "code": "import_failed",
+                    "type": "Standard_OutOfMemory",
+                    "message": "allocation failed",
+                },
+            }
+        )
+        == "out_of_memory"
+    )
+    assert (
+        client.response_error_code(
+            {"ok": False, "error": {"code": "import_failed", "message": "bad step"}}
+        )
+        == "import_failed"
+    )
+    assert (
+        client.response_error_code(
+            {"ok": False, "error": {"code": "not_found", "message": "missing"}}
+        )
+        == "not_found"
+    )
+    assert client._looks_like_memory_failure("std::bad_alloc") is True
+    assert client._looks_like_memory_failure("RLIMIT_AS: cannot allocate memory") is True
+    assert client._looks_like_memory_failure("plain error") is False
+
+
 def test_memory_limit_helpers() -> None:
     from plinth.importers import process_limit
 

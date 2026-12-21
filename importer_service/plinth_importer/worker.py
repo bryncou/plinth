@@ -10,6 +10,7 @@ only valid JSON lines.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sys
@@ -97,11 +98,25 @@ def handle_request(
         message = str(exc) or exc.__class__.__name__
         code = "import_failed"
         lowered = message.lower()
+        exc_type = exc.__class__.__name__.lower()
+        memory_markers = (
+            "bad_alloc",
+            "cannot allocate",
+            "memoryerror",
+            "out of memory",
+            "outofmemory",
+            "failed to map segment",
+            "cannot map",
+            "map zero-fill",
+            "not enough memory",
+            "memory limit",
+            "allocation failed",
+            "enomem",
+        )
         memory_failure = (
             isinstance(exc, MemoryError)
-            or "bad_alloc" in lowered
-            or "cannot allocate" in lowered
-            or "memoryerror" in lowered
+            or getattr(exc, "errno", None) == errno.ENOMEM
+            or any(marker in lowered or marker in exc_type for marker in memory_markers)
         )
         if memory_failure:
             code = "out_of_memory"

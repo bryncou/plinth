@@ -134,10 +134,58 @@ def _memory_limit(limit_mb: int | None) -> int:
     return int(limit_mb) if limit_mb is not None else process_limit.memory_limit_mb()
 
 
+_MEMORY_FAILURE_MARKERS = (
+    "memoryerror",
+    "bad_alloc",
+    "cannot allocate",
+    "out of memory",
+    "outofmemory",
+    "out_of_memory",
+    "std::bad_alloc",
+    "failed to map segment",
+    "cannot map",
+    "map zero-fill",
+    "not enough memory",
+    "memory limit",
+    "allocation failed",
+    "enomem",
+)
+
+
+def _is_memory_failure_text(text: str) -> bool:
+    lowered = (text or "").lower()
+    return any(marker in lowered for marker in _MEMORY_FAILURE_MARKERS)
+
+
 def _looks_like_memory_failure(stderr: str) -> bool:
-    text = (stderr or "").lower()
-    markers = ("memoryerror", "bad_alloc", "cannot allocate", "out of memory", "std::bad_alloc")
-    return any(marker in text for marker in markers)
+    return _is_memory_failure_text(stderr)
+
+
+def _response_is_memory_failure(response: dict[str, Any]) -> bool:
+    """Return whether a worker error response describes an allocation failure."""
+    chunks = [str(response.get("message") or "")]
+    error = response.get("error")
+    if isinstance(error, dict):
+        for key in ("code", "type", "message", "traceback"):
+            chunks.append(str(error.get(key) or ""))
+    return _is_memory_failure_text(" ".join(chunks))
+
+
+def response_error_code(response: dict[str, Any], default: str = "import_failed") -> str:
+    """Return the error code for a failed worker response, mapping OOM kills.
+
+    A worker that aborts or raises inside OCCT under a memory cap can report a
+    generic import failure (for example an OCCT ``Standard_OutOfMemory`` or a
+    loader error after RLIMIT_AS is hit). Anything that names an allocation
+    failure is reported as ``out_of_memory`` so the UI can explain it.
+    """
+    error = response.get("error")
+    code = str(error.get("code") or "") if isinstance(error, dict) else ""
+    if not code:
+        code = default
+    if code != "out_of_memory" and _response_is_memory_failure(response):
+        return "out_of_memory"
+    return code
 
 
 def run_request(
@@ -189,10 +237,11 @@ def run_request(
         ) from exc
     finally:
         watchdog.stop()
-    if watchdog.exceeded or (
-        memory_limit_mb is not None
-        and process.returncode != 0
-        and (not stdout.strip() or _looks_like_memory_failure(stderr or ""))
+    explicit_cap = memory_limit_mb is not None
+    if (
+        watchdog.exceeded
+        or (explicit_cap and process.returncode != 0)
+        or _looks_like_memory_failure(stderr or "")
     ):
         raise WorkerError(
             f"Importer worker exceeded the {limit_mb} MB memory limit and was stopped",
@@ -209,11 +258,22 @@ def run_request(
             stderr_tail=tail,
         )
     try:
-        return _decode_response(stdout)
+        response = _decode_response(stdout)
     except WorkerError as exc:
         exc.command = command
         exc.stderr_tail = (stderr or "")[-800:]
         raise
+    if not response.get("ok"):
+        code = response_error_code(response)
+        if explicit_cap and code == "import_failed":
+            raise WorkerError(
+                f"Importer worker exceeded the {limit_mb} MB memory limit and was stopped",
+                code="out_of_memory",
+                response=response,
+                command=command,
+                stderr_tail=(stderr or "")[-800:],
+            )
+    return response
 
 
 def import_file(
@@ -248,7 +308,7 @@ def import_file(
         error = response.get("error") or {}
         raise WorkerError(
             str(error.get("message") or response.get("message") or "Import failed"),
-            code=str(error.get("code") or "import_failed"),
+            code=response_error_code(response),
             response=response,
             command=worker_command(python),
         )
@@ -374,11 +434,14 @@ class ImportProcess:
 
     def classify_eof(self) -> WorkerError:
         tail = self.stderr_tail()
-        if self.watchdog.exceeded or (
-            self.explicit_limit
-            and self.process.returncode not in (0, None)
-            and not self.final
-            and _looks_like_memory_failure(tail)
+        if (
+            self.watchdog.exceeded
+            or _looks_like_memory_failure(tail)
+            or (
+                self.explicit_limit
+                and self.process.returncode not in (0, None)
+                and not self.final
+            )
         ):
             return WorkerError(
                 f"Importer worker exceeded the {self.limit_mb} MB memory limit and was stopped",
@@ -453,7 +516,7 @@ class ImportProcess:
                     error_info = event.get("error") or {}
                     error = WorkerError(
                         str(error_info.get("message") or event.get("message") or "Import failed"),
-                        code=str(error_info.get("code") or "import_failed"),
+                        code=response_error_code(event),
                         response=event,
                         command=self.command,
                         stderr_tail=self.stderr_tail(),
@@ -565,7 +628,9 @@ class WorkerClient:
                 line = self._lines.get(timeout=min(remaining, 0.5))
             except queue.Empty:
                 if self._process is not None and self._process.poll() is not None:
-                    if self._watchdog is not None and self._watchdog.exceeded:
+                    if (self._watchdog is not None and self._watchdog.exceeded) or (
+                        self.memory_limit_mb is not None
+                    ) or _looks_like_memory_failure(self._stderr_tail()):
                         raise WorkerError(
                             "Importer worker exceeded the memory limit and was stopped",
                             code="out_of_memory",
@@ -578,7 +643,9 @@ class WorkerClient:
                     ) from None
                 continue
             if line is None:
-                if self._watchdog is not None and self._watchdog.exceeded:
+                if (self._watchdog is not None and self._watchdog.exceeded) or (
+                    self.memory_limit_mb is not None
+                ) or _looks_like_memory_failure(self._stderr_tail()):
                     raise WorkerError(
                         "Importer worker exceeded the memory limit and was stopped",
                         code="out_of_memory",
@@ -626,7 +693,7 @@ class WorkerClient:
             error = response.get("error") or {}
             raise WorkerError(
                 str(error.get("message") or response.get("message") or "Import failed"),
-                code=str(error.get("code") or "import_failed"),
+                code=response_error_code(response),
                 response=response,
                 stderr_tail=self._stderr_tail(),
             )

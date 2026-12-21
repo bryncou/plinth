@@ -918,7 +918,7 @@ class ModalImportSession:
                     error_info = event.get("error") or {}
                     error = import_client.WorkerError(
                         str(error_info.get("message") or event.get("message") or "Import failed"),
-                        code=str(error_info.get("code") or "import_failed"),
+                        code=import_client.response_error_code(event),
                         response=event,
                         command=process.command,
                         stderr_tail=process.stderr_tail(),

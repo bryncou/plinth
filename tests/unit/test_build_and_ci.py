@@ -46,8 +46,15 @@ def test_ci_workflow_matrix_cache_and_commands() -> None:
         "reuse lint",
         "CPU rendering only",
         "tools/BLENDER_VERSION",
+        "importer_service/requirements.lock",
+        "--require-hashes",
+        "PLINTH_WORKER_PYTHON",
+        "PLINTH_REQUIRE_OCP",
     ):
         assert needle in workflow, f"ci.yml missing {needle!r}"
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert "PLINTH_WORKER_PYTHON" in makefile
+    assert '"$(UNIT_PYTHON)" -m pytest tests/unit' in makefile
 
 
 def test_importer_service_skeleton() -> None:
