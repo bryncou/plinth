@@ -412,6 +412,12 @@ def _patch_stock_headers() -> None:
             continue
         _PATCHED_HEADERS.append((cls, cls.draw))
         cls.draw = asset_browser.make_filebrowser_header_draw(cls.draw)
+    # The Asset Browser's Display popover holds the "Drop applies to" setting in Studio
+    # (the stock panel draws everywhere else, and in plain Blender).
+    display_panel = getattr(bpy.types, "FILEBROWSER_PT_display", None)
+    if display_panel is not None:
+        _PATCHED_HEADERS.append((display_panel, display_panel.draw))
+        display_panel.draw = asset_browser.make_filebrowser_display_draw(display_panel.draw)
 
 
 def _restore_stock_headers() -> None:

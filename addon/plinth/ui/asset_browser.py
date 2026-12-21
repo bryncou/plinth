@@ -6,19 +6,23 @@ The Library area is a real Asset Browser (``browse_mode='ASSETS'``) browsing the
 Plinth asset library. Plinth adds one header row (layout-spec §2.1):
 
 * Blender's own **library dropdown** (Plinth Finishes / All / My Finishes / user libraries);
-* the **category row** — Materials, Environments, Lighting, Backplates, Models (an expanded
-  enum drawn with ``prop_enum``, Blender's toggle-row widget) and the ★ Favourites toggle.
-  Each button sets ``params.catalog_id`` to that category's root catalog and
+* the **category row** — Materials, Environments, Lighting, Backplates, Models and the
+  ★ Favourites toggle, one aligned row of buttons (labelled, or icon-only in a narrow
+  Library). Each button sets ``params.catalog_id`` to that category's root catalog and
   ``params.filter_asset_id`` to its ID type;
-* the **Drop applies to** dropdown (This part / All parts with the same finish / A new copy);
 * Blender's own **search** field and **Display** popover, and the catalog-tree toggle;
+* the **Drop applies to** setting (This part / All parts with the same finish / A new
+  copy), drawn inside the Display popover so the header row has room for every icon-only
+  button at full size;
 * the **Import** button (``plinth.import_cad``).
 
 The row never wraps. When the Library area is narrow every button is icon-only
 (``text=""`` / ``icon_only=True``) with its name in the tooltip: the category buttons are
 one aligned row of icon-only operators (``prop_enum`` has no ``icon_only`` and draws the
-enum label even when ``text=""``; ``prop_menu_enum`` has no ``icon_only`` either, so the
-Drop applies to setting is drawn with ``row.prop(..., icon_only=True)``). The stock Asset
+enum label even when ``text=""``), and each is at least one full icon wide (the row is not
+scaled down, so the icon never overlaps its neighbour). "Drop applies to" lives in
+Blender's Display popover (the stock ``FILEBROWSER_PT_display`` panel is wrapped to append
+it in Studio) so the header row has room for the full-size category icons. The stock Asset
 Browser header is replaced (Stage 01 mechanism, the same way the Studio top bar and
 viewport header are) because an *appended* row would be clipped off the right edge of a
 300 px Library; the replacement still uses only Blender's own widgets and Blender's own
@@ -43,11 +47,11 @@ FAVOURITE_TAG = "Favourite"
 # the labelled row needs ~1290 px (measured on 5.2.2).
 NARROW_WIDTH = 1300
 
-# ``scale_x`` of the category icon row in narrow mode. Each icon-only button is 38 px wide
-# and the 28 px icon needs its padding: at 0.85 a button is 32 px (icon intact, no overlap).
-# At 0.7 (17 px buttons) the icons overlapped, and at 1.0 the row pushed the catalog toggle
-# and Import off the right edge of the 593 px Library header (measured on 5.2.2).
-NARROW_CATEGORY_SCALE = 0.85
+# ``scale_x`` of the category icon row in narrow mode. Every icon-only button must be at
+# least one full icon wide (the icon is not scaled with the row): shrinking the row to 0.85
+# (26 px buttons) or 0.7 (17 px) drew the icons on top of their neighbours. With the Drop
+# applies to setting moved into the Display popover the row fits at 1.0 (38 px buttons).
+NARROW_CATEGORY_SCALE = 1.0
 
 # Blender's own search field width in the header, in UI units (20 pt = 40 px each at 2x).
 # 3.1 units (124 px) fits the magnifier icon and the full "Search" placeholder; 2.8 clipped
@@ -352,10 +356,12 @@ def draw_asset_header(layout, context) -> None:
     """Draw the one-row Plinth Library header (spec §2.1) with Blender's own widgets.
 
     Left to right: the library dropdown, the category toggle row (Materials ... Favourites),
-    the "Drop applies to" dropdown, Blender's search field, its Display popover and catalog
-    tree toggle, and the Import button. In a narrow Library (the default 300 px area) the
-    word labels drop away and every button is an icon with a tooltip; each item is given a
-    fixed ``ui_units_x`` so nothing expands and pushes the Import button off the right edge.
+    Blender's search field, its Display popover (which also holds "Drop applies to") and
+    catalog tree toggle, and the Import button. In a narrow Library (the default 300 px area)
+    the word labels drop away and every button is an icon with a tooltip; each icon-only
+    button is at least one full icon wide (``NARROW_CATEGORY_SCALE = 1.0``) and the search
+    field has a fixed ``ui_units_x`` so nothing expands and pushes the Import button off the
+    right edge.
     """
     params = getattr(getattr(context, "space_data", None), "params", None)
     if params is None:
@@ -373,7 +379,9 @@ def draw_asset_header(layout, context) -> None:
     else:
         row.prop(params, "asset_library_reference", text="")
     # The category row. Narrow: one aligned row of icon-only buttons (operators, names in
-    # the tooltips); wide: labelled buttons. Blender's own toggle-row look either way.
+    # the tooltips); wide: labelled buttons. Blender's own toggle-row look either way. Each
+    # icon-only button is at least one full icon wide (scale_x 1.0: never narrower than the
+    # icon it draws).
     categories = row.row(align=True)
     if narrow:
         categories.scale_x = NARROW_CATEGORY_SCALE
@@ -384,16 +392,9 @@ def draw_asset_header(layout, context) -> None:
             icon=button["icon"],
             depress=current == button["id"],
         )
-    # The "Drop applies to" dropdown. Narrow: an icon-only prop dropdown (prop_menu_enum
-    # has no icon_only); wide: a native enum menu showing the current mode.
-    if ui is not None and hasattr(ui, "drop_mode"):
-        mode = str(ui.drop_mode)
-        if narrow:
-            row.prop(ui, "drop_mode", text="", icon=drop_mode_icon(mode), icon_only=True)
-        else:
-            row.prop_menu_enum(
-                ui, "drop_mode", text=drop_mode_text(mode, narrow), icon=drop_mode_icon(mode)
-            )
+    # "Drop applies to" is not in the header row: it lives in the Display popover
+    # (``draw_display_popover_extra``) so the category icon-only buttons have room for a
+    # full icon each.
     # Blender's own search field (fixed width), Display popover and catalog-tree toggle.
     search = row.row(align=True)
     search.ui_units_x = NARROW_SEARCH_UNITS if narrow else WIDE_SEARCH_UNITS
@@ -403,6 +404,33 @@ def draw_asset_header(layout, context) -> None:
     toggle.region_type = "TOOLS"
     # Import (Stage 02 CAD import) lives in the Library header.
     row.operator("plinth.import_cad", text="" if narrow else "Import", icon="IMPORT")
+
+
+def draw_display_popover_extra(layout, context) -> None:
+    """Draw the "Drop applies to" setting inside Blender's Display popover (Plinth only)."""
+    if not is_plinth_asset_browser(context):
+        return
+    wm = getattr(context, "window_manager", None)
+    ui = getattr(wm, "plinth_ui", None) if wm is not None else None
+    if ui is None or not hasattr(ui, "drop_mode"):
+        return
+    layout.separator()
+    layout.label(text="Drop applies to")
+    layout.prop(ui, "drop_mode", expand=True)
+
+
+def make_filebrowser_display_draw(original):
+    """Wrap a stock ``FILEBROWSER_PT_display.draw``: add Plinth's setting in Studio."""
+
+    def draw(self, context):
+        original(self, context)
+        try:
+            draw_display_popover_extra(self.layout, context)
+        except Exception:  # noqa: BLE001 - never break Blender's Display popover
+            pass
+
+    draw.__name__ = "plinth_filebrowser_display_draw"
+    return draw
 
 
 def make_filebrowser_header_draw(original):
