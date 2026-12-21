@@ -21,6 +21,14 @@
 - **Plinth metadata is optional.** Part keys, Shots, Variants and other Plinth data live under
   the `plinth` namespace. Stock Blender keeps that metadata when it re-saves the file, and Plinth
   reads it again when you come back.
+- **Finishes are ordinary materials.** Every Plinth Finish is a normal `bpy.types.Material`:
+  Material Output ← a group node using the built-in node group `PL_Type_<Name>` (which travels
+  inside the `.blend` with its Basic/Advanced interface panels) plus any texture nodes. Only
+  built-in shader nodes are used — no custom node classes, OSL script nodes or Python drivers — and
+  textures are packed. A `.blend` saved by Plinth opens and renders the same in stock Blender 5.2,
+  and any Blender material (including ones from the Asset Browser) works as a Finish in the
+  Inspector without being converted or rewritten. `plinth_finish_id`, `plinth_category` and
+  `plinth_codes` are optional metadata; removing them only makes the material a "Custom finish".
 - **Saving an untouched Blender file adds almost nothing.** Plinth never deletes or rewrites your data on save. Python drivers are flagged, not removed. An ordinary file gets no Plinth schema
   version, no path rewrites and no driver changes; the only UI addition is the **Studio** workspace
   if you save while it is shown, and Plinth's on-save hook adds the standard **Layout** workspace

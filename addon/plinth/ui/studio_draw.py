@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""GPU/blf drawing for the Stage 01 Studio placeholder panels and HUD."""
+"""GPU/blf drawing for the Studio panels, the Finish Inspector and the HUD."""
 
 from __future__ import annotations
 
@@ -9,9 +9,11 @@ import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 
+from ..core import colour as colour_core
 from ..core import compat as compat_core
+from ..core import inspector as inspector_core
 from ..core import studio as studio_core
-from . import defaults, plinth_props, theme
+from . import defaults, finish_inspector, theme
 
 _FONT_ID = 0
 
@@ -41,7 +43,7 @@ def area_role(screen, area) -> str | None:
     return roles[areas.index(area)]
 
 
-def _scale(context) -> float:
+def ui_scale(context) -> float:
     """Approximate UI scale (2 on Retina macOS, 1 on most Windows/Linux displays)."""
     try:
         screen = context.screen
@@ -169,44 +171,130 @@ def _draw_left_panel(context, width: float, height: float, scale: float) -> None
         y -= row_h
 
 
+def _fit_text(text: str, size: float, max_width: float) -> str:
+    """Trim text with an ellipsis so it fits ``max_width`` pixels."""
+    if max_width <= 0.0 or _text_width(text, size) <= max_width:
+        return text
+    trimmed = text
+    while len(trimmed) > 1 and _text_width(trimmed + "\u2026", size) > max_width:
+        trimmed = trimmed[:-1]
+    return trimmed + "\u2026"
+
+
+def _draw_inspector_item(item, height: float, scale: float) -> None:
+    """Draw one laid-out Inspector row (rects are top-left pixels of the panel)."""
+    x, y_top, w, h = item.rect
+    y_bottom = height - y_top - h
+    text_size = 11.0 * scale
+    baseline = y_bottom + (h - text_size * 0.72) * 0.5
+    pad = 6.0 * scale
+    if item.kind == inspector_core.ITEM_NOTE:
+        _text(_fit_text(item.text, text_size, w), x, baseline, text_size, theme.PANEL_MUTED)
+        return
+    if item.kind == inspector_core.ITEM_LABEL:
+        _text(_fit_text(item.text, 12.0 * scale, w), x, baseline, 12.0 * scale, theme.PANEL_HEADING)
+        return
+    if item.kind == inspector_core.ITEM_DISCLOSURE:
+        _text(item.text, x, baseline, text_size, theme.PANEL_HEADING)
+        return
+    if item.kind == inspector_core.ITEM_BUTTON:
+        _rect(x, y_bottom, w, h, theme.INSPECTOR_BUTTON)
+        _rect(x, y_bottom, w, 1.0, theme.INSPECTOR_BUTTON_BORDER)
+        _rect(x, y_bottom + h - 1.0, w, 1.0, theme.INSPECTOR_BUTTON_BORDER)
+        _rect(x, y_bottom, 1.0, h, theme.INSPECTOR_BUTTON_BORDER)
+        _rect(x + w - 1.0, y_bottom, 1.0, h, theme.INSPECTOR_BUTTON_BORDER)
+        text_w = _text_width(item.text, text_size)
+        _text(item.text, x + max(pad, (w - text_w) * 0.5), baseline, text_size, theme.PANEL_HEADING)
+        return
+    if item.kind == inspector_core.ITEM_TYPE:
+        _rect(x, y_bottom, w, h, theme.INSPECTOR_ROW_BACKGROUND)
+        _text("Type", x + pad, baseline, text_size, theme.PANEL_MUTED)
+        value = _fit_text(item.text + " \u25be", text_size, w * 0.6)
+        _text(
+            value,
+            x + w - _text_width(value, text_size) - pad,
+            baseline,
+            text_size,
+            theme.PANEL_HEADING,
+        )
+        return
+    if item.kind != inspector_core.ITEM_CONTROL or item.control is None:
+        return
+    control = item.control
+    label = _fit_text(control.label, text_size, w * 0.5)
+    _text(label, x + pad, baseline, text_size, theme.PANEL_TEXT)
+    value_color = theme.PANEL_MUTED if control.read_only else theme.PANEL_HEADING
+    if control.kind == inspector_core.CONTROL_SLIDER:
+        if not control.read_only:
+            _rect(x, y_bottom, w, h, theme.INSPECTOR_ROW_BACKGROUND)
+            fraction = inspector_core.slider_fraction(control)
+            if fraction > 0.0:
+                _rect(x, y_bottom, max(1.0, w * fraction), h, theme.INSPECTOR_SLIDER_FILL)
+        value = _fit_text(control.text, text_size, w * 0.45)
+        _text(value, x + w - _text_width(value, text_size) - pad, baseline, text_size, value_color)
+        return
+    if control.kind == inspector_core.CONTROL_COLOUR:
+        swatch_w = 36.0 * scale
+        swatch_h = max(8.0 * scale, h - 8.0 * scale)
+        sx = x + w - swatch_w
+        sy = y_bottom + (h - swatch_h) * 0.5
+        red, green, blue = (float(component) for component in control.value[:3])
+        display = (
+            colour_core.linear_to_srgb(red),
+            colour_core.linear_to_srgb(green),
+            colour_core.linear_to_srgb(blue),
+            1.0,
+        )
+        _rect(sx, sy, swatch_w, swatch_h, display)
+        _rect(sx, sy, swatch_w, 1.0, theme.INSPECTOR_SWATCH_BORDER)
+        _rect(sx, sy + swatch_h - 1.0, swatch_w, 1.0, theme.INSPECTOR_SWATCH_BORDER)
+        _rect(sx, sy, 1.0, swatch_h, theme.INSPECTOR_SWATCH_BORDER)
+        _rect(sx + swatch_w - 1.0, sy, 1.0, swatch_h, theme.INSPECTOR_SWATCH_BORDER)
+        if not control.read_only:
+            value = _fit_text(control.text, text_size, w - swatch_w - 3.0 * pad)
+            _text(
+                value,
+                sx - _text_width(value, text_size) - pad,
+                baseline,
+                text_size,
+                value_color,
+            )
+        return
+    if control.kind == inspector_core.CONTROL_TOGGLE:
+        box = 14.0 * scale
+        bx = x + w - box
+        by = y_bottom + (h - box) * 0.5
+        fill = theme.INSPECTOR_SLIDER_FILL if control.value else theme.INSPECTOR_ROW_BACKGROUND
+        _rect(bx, by, box, box, fill)
+        _rect(bx, by, box, 1.0, theme.INSPECTOR_BUTTON_BORDER)
+        _rect(bx, by + box - 1.0, box, 1.0, theme.INSPECTOR_BUTTON_BORDER)
+        _rect(bx, by, 1.0, box, theme.INSPECTOR_BUTTON_BORDER)
+        _rect(bx + box - 1.0, by, 1.0, box, theme.INSPECTOR_BUTTON_BORDER)
+        value = _fit_text(control.text, text_size, w * 0.3)
+        _text(value, bx - _text_width(value, text_size) - pad, baseline, text_size, value_color)
+        return
+    _rect(x, y_bottom, w, h, theme.INSPECTOR_ROW_BACKGROUND)
+    value = _fit_text(control.text + " \u25be", text_size, w * 0.55)
+    _text(value, x + w - _text_width(value, text_size) - pad, baseline, text_size, value_color)
+
+
 def _draw_right_panel(context, width: float, height: float, scale: float) -> None:
     _draw_panel_frame(width, height)
     pad = 16.0 * scale
     _text("Inspector", pad, height - pad - 12.0 * scale, 15.0 * scale, theme.PANEL_HEADING)
 
-    active = None
-    try:
-        active = context.view_layer.objects.active
-    except Exception:  # noqa: BLE001
-        active = None
-    object_name = active.name if active is not None else None
-    object_type = active.type if active is not None else None
-    heading = studio_core.inspector_heading(object_name, object_type)
-
+    model = finish_inspector.build_model(context)
     heading_y = height - pad - 52.0 * scale
-    _text(heading, pad, heading_y, 15.0 * scale, theme.PANEL_HEADING)
-    if object_type == "MESH":
-        section = "Finish"
-    elif object_type == "LIGHT":
-        section = "Light"
-    else:
-        section = "Scene / Output"
-    _text(section, pad, heading_y - 28.0 * scale, 12.0 * scale, theme.PANEL_TEXT)
+    _text(model.object_heading, pad, heading_y, 15.0 * scale, theme.PANEL_HEADING)
+    _text(model.section, pad, heading_y - 28.0 * scale, 12.0 * scale, theme.PANEL_TEXT)
     _rect(pad, heading_y - 42.0 * scale, width - 2.0 * pad, 1.0, theme.PANEL_BORDER)
-    detail_y = heading_y - 68.0 * scale
-    if object_type == "MESH" and active is not None:
-        material = None
-        try:
-            slots = active.material_slots
-            if slots and slots[0].material is not None:
-                material = slots[0].material
-        except Exception:  # noqa: BLE001
-            material = None
-        if material is not None:
-            label = plinth_props.material_finish_label(material)
-            _text(label, pad, detail_y, 12.0 * scale, theme.PANEL_TEXT)
-            detail_y -= 28.0 * scale
-    _draw_empty_state(studio_core.EMPTY_STATE_TEXT, pad, detail_y, scale)
+
+    items = inspector_core.layout(model, width, height, scale)
+    if not items:
+        _draw_empty_state(studio_core.EMPTY_STATE_TEXT, pad, heading_y - 68.0 * scale, scale)
+        return
+    for item in items:
+        _draw_inspector_item(item, height, scale)
 
 
 def _draw_bottom_bar(context, width: float, height: float, scale: float) -> None:
@@ -306,7 +394,7 @@ def draw_studio_overlay() -> None:
     height = float(region.height)
     if width <= 1.0 or height <= 1.0:
         return
-    scale = _scale(context)
+    scale = ui_scale(context)
     if role == studio_core.ROLE_CENTER:
         _draw_engine_banner(context, width, height, scale)
         _draw_hud(context, width, height, scale)

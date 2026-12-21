@@ -108,7 +108,7 @@ def test_metal_presets_write_colour_gloss_and_edge_tint() -> None:
     assert chrome["Gloss"] == 98.0
     assert chrome["Colour"][:3] == (0.549, 0.556, 0.554)
     brushed = finishes.preset_socket_defaults("brushed_metal", "gold")
-    assert set(brushed) == {"Colour", "Gloss", "Edge tint"}
+    assert set(brushed) == {"Colour", "Gloss"}
     assert finishes.preset_socket_defaults("metal", "not-a-preset") == {}
     # Round trip: a preset's values are recognised as that preset, others are custom.
     metal = finishes.finish_type("metal")
@@ -116,6 +116,9 @@ def test_metal_presets_write_colour_gloss_and_edge_tint() -> None:
         control.socket: control.default
         for control in (*metal.basic_sockets, *metal.advanced_sockets)
     }
+    assert finishes.matching_preset("metal", values) == "aluminium"
+    # Gloss is a separate Basic control: tuning it keeps the metal's name.
+    values["Gloss"] = 55.0
     assert finishes.matching_preset("metal", values) == "aluminium"
     values["Colour"] = (0.1, 0.1, 0.1, 1.0)
     assert finishes.matching_preset("metal", values) == finishes.CUSTOM_PRESET_KEY

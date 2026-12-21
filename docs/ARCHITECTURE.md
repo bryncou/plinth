@@ -168,6 +168,27 @@ describes the system boundaries that every later stage builds on and the planned
   Studio load path, `metadata_survives`, warning/ordinary/custom-world probes) with the
   stock-generated `fixtures/stock_scene.blend`; the compatibility tests run in
   `tests/blender/test_06_file_compat.py` on all three CI operating systems.
+- **Stage 03 Finishes.** Twelve finish types are `ShaderNodeTree` node groups named
+  `PL_Type_<Name>` in `assets/finish_types.blend` (tagged `plinth_type` / `plinth_type_version = 1`,
+  with a `Basic` panel of at most 6 sockets and a collapsed `Advanced` panel), authored by
+  `tools/build_finish_types.py` from the pure specs in `core/finishes.py`; the groups carry a fake
+  user so the library file saves them. `ui/finish_builder.py` builds the node graphs with
+  `PrincipledBSDFWrapper` and `node_utils.connect_sockets`, appends the type groups into the project
+  (no library link is kept) and builds each Finish as an ordinary material: Material Output ← a
+  group node using the type plus optional packed texture nodes. The 66 starter Finishes are a
+  standard Blender material asset library in `assets/finishes.blend` (`blender_assets.cats.txt`
+  catalogs, asset previews rendered by `tools/render_thumbnails.py` on Plinth's own shader-ball
+  scene and stored with `material.preview_ensure()`; contact sheets composed by
+  `tools/make_finish_sheets.py`). Basic controls only write group socket default values, so the
+  node and link counts never change (no Cycles recompile); only a type switch rebuilds the
+  material. `ui/finish_inspector.py` builds the Inspector model from a Plinth Finish or from a plain
+  Principled material (`PrincipledBSDFWrapper`; linked sockets show "from texture" read-only;
+  materials without a Principled show "Blender material – Open graph") and never rewrites a user
+  material. `core/inspector.py` is the pure layout/hit-test/slider model; `ui/studio_draw.py` paints
+  the panel. **Open graph** turns the left Studio dock into a pinned `NODE_EDITOR` on the material's
+  node tree and lifts the Studio override; `plinth.back_to_studio` restores the four viewports.
+  Colour input uses Blender's own colour picker (Hex, RGB, HSV and eyedropper);
+  `core/colour_books.py` is the hook for licensed Pantone/RAL data.
 
 ## Repository layout and responsibilities
 
@@ -175,10 +196,10 @@ describes the system boundaries that every later stage builds on and the planned
 addon/plinth/                 Blender extension (manifest id "plinth")
   blender_manifest.toml       id, version, blender_version_min 5.2.0, SPDX licence, permissions
   __init__.py                 register()/unregister(), lazy imports so plinth.core works without bpy
-  core/                       pure Python: units, compatibility/migrations, models, rules (no bpy)
-  ui/                         Blender operators, panels, menus, gizmos, save/load hooks (PLINTH_*)
+  core/                       pure Python: units, compatibility/migrations, models, rules, finishes, colour, inspector (no bpy)
+  ui/                         Blender operators, panels, menus, gizmos, save/load hooks, finish_builder, finish_inspector (PLINTH_*)
   importers/                  CAD import client: worker protocol, glTF user extension (Stage 02)
-  assets/                     bundled data; LICENSES.md; third_party/<project>/VENDOR.toml
+  assets/                     bundled data: finish_types.blend, finishes.blend, thumbnails/, textures; LICENSES.md; third_party/<project>/VENDOR.toml
   _vendor/                    vendored source; <project>/VENDOR.toml + patches/*.diff
   app_template/plinth_studio/ canonical app template shipped inside the add-on (Stage 01 installs)
 app_template/plinth_studio/   development mirror (source + generated startup.blend), kept in sync
@@ -187,7 +208,7 @@ tests/unit/                   pytest, no Blender
 tests/blender/                headless Blender harness: run.py, suite.py, test_*.py, scripts/
 tests/compat/                 reusable stock/plinth round-trip harness, scripts and stock fixture
 tests/data/                   generated test data (Stage 02)
-tools/                        fetch_blender.py, make_startup.py, make_layout.py, package_extension.py, gen_notices.py
+tools/                        fetch_blender.py, make_startup.py, make_layout.py, build_finish_types.py, build_finishes.py, render_thumbnails.py, make_finish_sheets.py, package_extension.py, gen_notices.py
 docs/                         BRIEF.md, CONVENTIONS.md, FILE_COMPATIBILITY.md, ARCHITECTURE.md, REUSE.md, HANDBACK_TEMPLATE.md
 handback/                     STAGE-XX.md handbacks, img/STAGE-XX/ screenshots
 LICENSES/                     GPL-3.0-or-later.txt, CC0-1.0.txt (REUSE)

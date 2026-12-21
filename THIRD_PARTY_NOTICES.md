@@ -9,7 +9,36 @@ Plinth is licensed under GPL-3.0-or-later (see `LICENSE`). This file is generate
 `addon/plinth/assets/third_party/` (vendored assets). Blender itself is downloaded at
 build/test time and is not bundled with the extension.
 
-No third-party code or assets are currently vendored in this build.
+## Vendored assets
+
+### polyhaven-textures
+
+- **Directory:** `addon/plinth/assets/third_party/polyhaven`
+- **Upstream:** <https://polyhaven.com/a/denim_fabric>
+- **Commit:** `polyhaven-api-2026-12-21` (2026-12-21)
+- **SPDX licence:** `CC0-1.0`
+- **Copyright:** CC0-1.0 (public domain dedication) — Poly Haven contributors
+- **Files taken:** `concrete_floor_01_diff_1k.jpg`, `denim_fabric_diff_1k.jpg`, `fabric_pattern_05_col_01_1k.jpg`, `rosewood_veneer_02_diff_1k.jpg`, `rubber_tiles_diff_1k.jpg`, `wood_table_001_diff_1k.jpg`
+- **Local patches:** none
+- **VENDOR.toml:** `addon/plinth/assets/third_party/polyhaven/VENDOR.toml`
+- **Binaries (SHA-256):**
+  - `concrete_floor_01_diff_1k.jpg` — `db7c800f1464359b5f359fc743e82ac51b34e014fdfd53844f4af34bb1949229`
+  - `denim_fabric_diff_1k.jpg` — `d6d0254e2c90768482b0be8cfdc16e18117acc92bad00d406fd4b9be24facdec`
+  - `fabric_pattern_05_col_01_1k.jpg` — `b9ece89a45044945ce4d1402672cfd605f1f074b313cb3cc12b7b2ea66fad7fe`
+  - `rosewood_veneer_02_diff_1k.jpg` — `f4085bf7554ff14ed8b8a39154dbeef12c12b66f7ceec763963d7be0c7fd6a40`
+  - `rubber_tiles_diff_1k.jpg` — `07c66caf17f14b1eae8a60bfd11a3b00a88af0101d51aab370609a2f13bb8c04`
+  - `wood_table_001_diff_1k.jpg` — `460dd08d240f4a1f02982415048c3c5c200f385db212da18dc7e2df68bf4d0be`
+- **Notes:** Six 1K colour maps downloaded unmodified from the Poly Haven CDN (dl.polyhaven.org)
+through the public API for the Stage 03 Textured finishes. Poly Haven publishes all
+assets under CC0-1.0 (https://polyhaven.com/license); each asset's source page is
+https://polyhaven.com/a/<asset id>:
+- concrete_floor_01 (Rob Tuytel)       https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_01/concrete_floor_01_diff_1k.jpg
+- denim_fabric (Rob Tuytel)            https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/denim_fabric/denim_fabric_diff_1k.jpg
+- fabric_pattern_05 (Rob Tuytel)       https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/fabric_pattern_05/fabric_pattern_05_col_01_1k.jpg
+- rosewood_veneer_02 (Jenelle van Heerden) https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rosewood_veneer_02/rosewood_veneer_02_diff_1k.jpg
+- rubber_tiles (Amal Kumar)            https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rubber_tiles/rubber_tiles_diff_1k.jpg
+- wood_table_001 (Dimitrios Savva, Rico Cilliers) https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_table_001/wood_table_001_diff_1k.jpg
+
 
 ## External runtime dependencies (not vendored)
 

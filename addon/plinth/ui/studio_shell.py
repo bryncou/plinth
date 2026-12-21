@@ -13,7 +13,7 @@ import bpy
 
 from ..core import compat as compat_core
 from ..core import studio as studio_core
-from . import defaults, studio_draw, theme
+from . import defaults, finish_inspector, studio_draw, theme
 
 _OVERRIDE = None
 _TEMPLATE_ACTIVE = False
@@ -868,6 +868,8 @@ def _activate_active_window() -> None:
     else:
         _ensure_studio_workspace()
         apply_loaded_file_device()
+    # A Shader Editor dock opened by Open graph turns back into its Studio viewport.
+    finish_inspector.restore_studio_areas()
     apply_studio_viewports()
     try:
         for screen in _all_screens():
@@ -875,6 +877,7 @@ def _activate_active_window() -> None:
                 area.tag_redraw()
     except Exception:  # noqa: BLE001
         pass
+    finish_inspector.register_studio_input()
 
 
 def activate_active_window() -> None:

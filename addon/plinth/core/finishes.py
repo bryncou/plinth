@@ -215,6 +215,19 @@ def _colour(
     )
 
 
+def _angle(key: str, label: str, default: float, description: str = "") -> Control:
+    return _control(
+        key,
+        label,
+        KIND_FLOAT,
+        default,
+        minimum=0.0,
+        maximum=360.0,
+        subtype="ANGLE",
+        description=description,
+    )
+
+
 def _toggle(key: str, label: str, default: bool, description: str = "") -> Control:
     return _control(
         key,
@@ -339,8 +352,8 @@ def _build_types() -> tuple[FinishType, ...]:
         ),
         advanced=(
             _colour("edge_tint", "Edge tint", _ALUMINIUM.edge_tint, "F82 grazing-angle tint"),
-            _control("ior", "IOR", KIND_FLOAT, 1.5, minimum=0.1, maximum=8.0),
-            _control("extinction", "Extinction", KIND_FLOAT, 0.0, maximum=8.0),
+            _angle("rotation", "Rotation", 0.0),
+            _percent("anisotropy", "Anisotropy", 0.0, "Anisotropy of the highlights"),
         ),
     )
     brushed_metal = FinishType(
@@ -361,17 +374,9 @@ def _build_types() -> tuple[FinishType, ...]:
             _percent("gloss", "Gloss", 75.0, "0 = matte, 100 = mirror"),
         ),
         advanced=(
-            _control(
-                "rotation",
-                "Rotation",
-                KIND_FLOAT,
-                0.0,
-                minimum=0.0,
-                maximum=360.0,
-                subtype="ANGLE",
-            ),
-            _colour("edge_tint", "Edge tint", _ALUMINIUM.edge_tint, "F82 grazing-angle tint"),
-            _percent("anisotropy", "Anisotropy", 55.0),
+            _angle("rotation", "Rotation", 0.0),
+            _percent("specular", "Specular", 50.0, "Specular IOR level"),
+            _percent("coat", "Coat", 0.0, "Clear coat weight"),
         ),
     )
     anodised = FinishType(
@@ -560,7 +565,12 @@ def preset_socket_defaults(type_name: str, preset_key: str) -> dict[str, Any]:
 
 
 def matching_preset(type_name: str, socket_values: dict[str, Any]) -> str:
-    """Return the preset key whose defaults match ``socket_values``, else ``custom``."""
+    """Return the preset key whose metal matches ``socket_values``, else ``custom``.
+
+    Only the conductor colour and grazing tint identify the metal: Gloss is its own Basic
+    control, so a designer tuning the gloss of Aluminium still reads "Aluminium" (the starter
+    library's brushed and bead-blasted aluminium finishes rely on this).
+    """
     finish = finish_type(type_name)
     if not any(control.kind == KIND_PRESET for control in finish.basic):
         return ""
@@ -572,23 +582,20 @@ def matching_preset(type_name: str, socket_values: dict[str, Any]) -> str:
             continue
         matches = True
         for socket, expected in wanted.items():
+            if socket == gloss_socket:
+                continue
             actual = socket_values.get(socket)
             if actual is None:
                 matches = False
                 break
-            if socket == gloss_socket:
-                if abs(float(actual) - float(expected)) > 0.51:
-                    matches = False
-                    break
-            else:
-                actual_rgb = list(actual)[:3]
-                expected_rgb = list(expected)[:3]
-                if any(
-                    abs(float(a) - float(b)) > 0.004
-                    for a, b in zip(actual_rgb, expected_rgb, strict=False)
-                ):
-                    matches = False
-                    break
+            actual_rgb = list(actual)[:3]
+            expected_rgb = list(expected)[:3]
+            if any(
+                abs(float(a) - float(b)) > 0.004
+                for a, b in zip(actual_rgb, expected_rgb, strict=False)
+            ):
+                matches = False
+                break
         if matches:
             return preset.key
     return CUSTOM_PRESET_KEY

@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 
 CUSTOM_FINISH_LABEL = "Custom finish → Open graph"
+BLENDER_MATERIAL_LABEL = "Blender material – Open graph"
 BLENDER_OBJECT_LABEL = "Blender object"
 SWITCH_TO_CYCLES_LABEL = "Switch to Cycles"
 OPEN_BLEND_LABEL = "Open .blend…"
