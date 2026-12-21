@@ -512,6 +512,51 @@ def _studio_screens() -> list:
     return []
 
 
+# Layout-spec §2.4 / §3 rule 5: other add-ons stay out of Plinth workspaces.
+PLINTH_WORKSPACE_NAMES: tuple[str, ...] = (studio_core.STUDIO_NAME,)
+# Real owner ids in Blender 5.2.2: the extension module id (bl_ext.user_default.plinth)
+# and the bundled Cycles add-on ('cycles').
+CYCLES_OWNER_ID = "cycles"
+
+
+def plinth_owner_id() -> str:
+    """Plinth's own add-on module id as used by workspace owner filtering in Blender 5.2."""
+    try:
+        for name in bpy.context.preferences.addons.keys():
+            if name == "plinth" or name.endswith(".plinth"):
+                return str(name)
+    except Exception:  # noqa: BLE001
+        pass
+    package = str(__package__ or "plinth.ui")
+    return package.rsplit(".", 1)[0] if "." in package else "plinth"
+
+
+def workspace_owner_ids() -> tuple[str, ...]:
+    """Owner ids a Plinth workspace allows: Plinth itself and Cycles."""
+    return (plinth_owner_id(), CYCLES_OWNER_ID)
+
+
+def apply_workspace_owner_filter(workspace=None) -> None:
+    """Set ``use_filter_by_owner`` and the Plinth/Cycles owner ids (idempotent)."""
+    if workspace is not None:
+        workspaces = [workspace]
+    else:
+        workspaces = [
+            item
+            for name in PLINTH_WORKSPACE_NAMES
+            if (item := bpy.data.workspaces.get(name)) is not None
+        ]
+    for item in workspaces:
+        try:
+            existing = {str(owner.name) for owner in item.owner_ids}
+            for owner_id in workspace_owner_ids():
+                if owner_id not in existing:
+                    item.owner_ids.new(owner_id)
+            item.use_filter_by_owner = True
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _window_screens() -> list[tuple[Any, Any]]:
     pairs: list[tuple[Any, Any]] = []
     try:
@@ -869,6 +914,7 @@ def _activate_active_window() -> None:
         return
     _ensure_load_handler()
     _register_keymaps()
+    apply_workspace_owner_filter()
     if _is_template_startup_file():
         # Only the generated Studio startup gets the Stage 01 live-render defaults applied at
         # load time. Opened stock and Plinth projects keep their own render/world settings.
@@ -926,6 +972,7 @@ def register_template_ui() -> None:
     _setup_studio_ui()
     _append_stock_menu()
     _ensure_load_handler()
+    apply_workspace_owner_filter()
     _schedule_activation()
 
 
@@ -964,6 +1011,7 @@ def set_studio_mode(active: bool, context=None) -> None:
         _STUDIO_MODE = True
         _setup_studio_ui()
         _append_stock_menu()
+        apply_workspace_owner_filter()
         _activate_active_window()
     else:
         if not _TEMPLATE_ACTIVE or not _STUDIO_MODE:
