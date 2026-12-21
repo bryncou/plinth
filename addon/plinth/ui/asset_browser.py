@@ -14,11 +14,15 @@ Plinth asset library. Plinth adds one header row (layout-spec §2.1):
 * Blender's own **search** field and **Display** popover, and the catalog-tree toggle;
 * the **Import** button (``plinth.import_cad``).
 
-The row never wraps. When the Library area is narrow the labels drop away
-(``icon_only``-style buttons, the names stay in the tooltips). The stock Asset Browser
-header is replaced (Stage 01 mechanism, the same way the Studio top bar and viewport header
-are) because an *appended* row would be clipped off the right edge of a 300 px Library;
-the replacement still uses only Blender's own widgets and Blender's own dropdowns.
+The row never wraps. When the Library area is narrow every button is icon-only
+(``text=""`` / ``icon_only=True``) with its name in the tooltip: the category buttons are
+one aligned row of icon-only operators (``prop_enum`` has no ``icon_only`` and draws the
+enum label even when ``text=""``; ``prop_menu_enum`` has no ``icon_only`` either, so the
+Drop applies to setting is drawn with ``row.prop(..., icon_only=True)``). The stock Asset
+Browser header is replaced (Stage 01 mechanism, the same way the Studio top bar and
+viewport header are) because an *appended* row would be clipped off the right edge of a
+300 px Library; the replacement still uses only Blender's own widgets and Blender's own
+dropdowns.
 """
 
 from __future__ import annotations
@@ -33,16 +37,22 @@ from ..core import drops as drops_core
 # The asset tag used for favourites (Blender has no native favourites; spec §2.1).
 FAVOURITE_TAG = "Favourite"
 
-# Width (in backing pixels, i.e. 2x points on a Retina display) below which the header row
-# drops the word labels and uses icon-only buttons. The default 300 px Library is 593 px
-# wide here; the icon row is ~570 px, the labelled row needs ~1290 px (measured on 5.2.2).
+# Width (in pixels of the rendered header, i.e. 2x points on a Retina display) below which
+# the header row drops the word labels and uses icon-only buttons. The default 300 px
+# Library area is 593 px wide here and a 400 px Library is ~793 px; the icon row is ~560 px,
+# the labelled row needs ~1290 px (measured on 5.2.2).
 NARROW_WIDTH = 1300
 
-# ``scale_x`` of the category toggle-row in narrow mode: six icons fit in ~140 px.
-NARROW_CATEGORY_SCALE = 0.7
+# ``scale_x`` of the category icon row in narrow mode. Each icon-only button is 38 px wide
+# and the 28 px icon needs its padding: at 0.85 a button is 32 px (icon intact, no overlap).
+# At 0.7 (17 px buttons) the icons overlapped, and at 1.0 the row pushed the catalog toggle
+# and Import off the right edge of the 593 px Library header (measured on 5.2.2).
+NARROW_CATEGORY_SCALE = 0.85
 
-# Blender's own search field width in the header, in UI units (40 backing px each).
-NARROW_SEARCH_UNITS = 2.8
+# Blender's own search field width in the header, in UI units (20 pt = 40 px each at 2x).
+# 3.1 units (124 px) fits the magnifier icon and the full "Search" placeholder; 2.8 clipped
+# it to "Searc".
+NARROW_SEARCH_UNITS = 3.1
 WIDE_SEARCH_UNITS = 4.0
 
 
@@ -355,31 +365,35 @@ def draw_asset_header(layout, context) -> None:
     narrow = 0 < width < NARROW_WIDTH
     wm = getattr(context, "window_manager", None)
     ui = getattr(wm, "plinth_ui", None) if wm is not None else None
+    current = str(getattr(ui, "library_category", "ALL")) if ui is not None else "ALL"
     row = layout.row(align=True)
     # Blender's own library dropdown: Plinth Finishes, All, My Finishes and user libraries.
     if narrow:
         row.prop(params, "asset_library_reference", text="", icon="ASSET_MANAGER", icon_only=True)
     else:
         row.prop(params, "asset_library_reference", text="")
-    # The category row: Blender's expanded-enum toggle-row widget (prop_enum buttons).
+    # The category row. Narrow: one aligned row of icon-only buttons (operators, names in
+    # the tooltips); wide: labelled buttons. Blender's own toggle-row look either way.
     categories = row.row(align=True)
     if narrow:
         categories.scale_x = NARROW_CATEGORY_SCALE
-    for button in CATEGORY_BUTTONS:
-        label = "" if narrow else button["label"]
-        if ui is not None and hasattr(ui, "library_category"):
-            categories.prop_enum(
-                ui, "library_category", button["id"], text=label, icon=button["icon"]
-            )
-        else:
-            op = categories.operator("plinth.library_category", text=label, icon=button["icon"])
-            op.category = button["id"]
-    # The "Drop applies to" dropdown: a native enum menu showing the current mode.
+    for button, operator_class in zip(CATEGORY_BUTTONS, CATEGORY_OPERATOR_CLASSES, strict=True):
+        categories.operator(
+            operator_class.bl_idname,
+            text="" if narrow else button["label"],
+            icon=button["icon"],
+            depress=current == button["id"],
+        )
+    # The "Drop applies to" dropdown. Narrow: an icon-only prop dropdown (prop_menu_enum
+    # has no icon_only); wide: a native enum menu showing the current mode.
     if ui is not None and hasattr(ui, "drop_mode"):
         mode = str(ui.drop_mode)
-        row.prop_menu_enum(
-            ui, "drop_mode", text=drop_mode_text(mode, narrow), icon=drop_mode_icon(mode)
-        )
+        if narrow:
+            row.prop(ui, "drop_mode", text="", icon=drop_mode_icon(mode), icon_only=True)
+        else:
+            row.prop_menu_enum(
+                ui, "drop_mode", text=drop_mode_text(mode, narrow), icon=drop_mode_icon(mode)
+            )
     # Blender's own search field (fixed width), Display popover and catalog-tree toggle.
     search = row.row(align=True)
     search.ui_units_x = NARROW_SEARCH_UNITS if narrow else WIDE_SEARCH_UNITS
@@ -429,4 +443,37 @@ class PLINTH_OT_library_category(bpy.types.Operator):
         return {"FINISHED"}
 
 
-asset_browser_operator_classes: tuple[type[Any], ...] = (PLINTH_OT_library_category,)
+def category_operator_id(button: CategoryButton) -> str:
+    """Return the operator id of one category button (icon-only button, named tooltip)."""
+    return f"plinth.library_category_{button['id'].lower()}"
+
+
+def _make_category_operator(button: CategoryButton) -> type[Any]:
+    """Return a per-category operator so its icon-only button's tooltip names the category."""
+    key = button["id"]
+    label = button["label"]
+
+    class _CategoryOperator(PLINTH_OT_library_category):
+        bl_idname = category_operator_id(button)
+        bl_label = label
+        bl_description = f"Show {label} in the Plinth Library"
+
+        def execute(self, context):
+            self.category = key
+            return PLINTH_OT_library_category.execute(self, context)
+
+    name = f"PLINTH_OT_library_category_{key.lower()}"
+    _CategoryOperator.__name__ = name
+    _CategoryOperator.__qualname__ = name
+    return _CategoryOperator
+
+
+# One operator per category button (Materials ... Favourites), in display order.
+CATEGORY_OPERATOR_CLASSES: tuple[type[Any], ...] = tuple(
+    _make_category_operator(button) for button in CATEGORY_BUTTONS
+)
+
+asset_browser_operator_classes: tuple[type[Any], ...] = (
+    PLINTH_OT_library_category,
+    *CATEGORY_OPERATOR_CLASSES,
+)
