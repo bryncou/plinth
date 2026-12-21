@@ -548,16 +548,26 @@ def workspace_owner_ids() -> tuple[str, ...]:
     return (plinth_owner_id(), CYCLES_OWNER_ID)
 
 
+def _plinth_workspaces() -> list:
+    """Existing Plinth workspaces; empty during template activation's restricted context."""
+    try:
+        data = bpy.data.workspaces
+    except Exception:  # noqa: BLE001
+        return []
+    workspaces: list = []
+    for name in PLINTH_WORKSPACE_NAMES:
+        try:
+            item = data.get(name)
+        except Exception:  # noqa: BLE001
+            item = None
+        if item is not None:
+            workspaces.append(item)
+    return workspaces
+
+
 def apply_workspace_owner_filter(workspace=None) -> None:
     """Set ``use_filter_by_owner`` and the Plinth/Cycles owner ids (idempotent)."""
-    if workspace is not None:
-        workspaces = [workspace]
-    else:
-        workspaces = [
-            item
-            for name in PLINTH_WORKSPACE_NAMES
-            if (item := bpy.data.workspaces.get(name)) is not None
-        ]
+    workspaces = [workspace] if workspace is not None else _plinth_workspaces()
     for item in workspaces:
         try:
             existing = {str(owner.name) for owner in item.owner_ids}
