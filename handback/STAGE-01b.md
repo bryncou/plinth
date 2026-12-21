@@ -503,6 +503,8 @@ restored.
   tests and `probe_lighting`'s STEP highlight fixture fail with "Plinth's CAD worker is not
   installed" — the same environment requirement as earlier passes, hence the worker python
   in the run above.
+- Pinned Blender 5.2.6 local run, `PLINTH_WORKER_PYTHON=/tmp/plinth-worker-venv/bin/python make test-blender`:
+  `[plinth-suite] 55 passed, 0 failed`, `[plinth-harness] OK`, exit 0.
 - 5.2.2 vs 5.2.6: no new differences. The camera zoom mapping
   `BKE_screen_view3d_zoom_to_fac = (sqrt(2) + z/50)^2 / 4` was confirmed against measured
   frame widths in 5.2.2 (zoom 23.83 → 1434 px of 1593 px).
