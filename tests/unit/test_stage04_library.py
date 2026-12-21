@@ -145,11 +145,27 @@ def test_search_matches_all_terms_best_first_and_is_fast_for_60_assets() -> None
 def test_tabs_and_placeholders() -> None:
     assert studio.LIBRARY_TABS == ("Finishes", "Lighting", "Backdrops", "Textures")
     assets = _sixty_assets()[:3]
-    assert library.tab_assets("Finishes", assets) == assets
-    for tab in ("Lighting", "Backdrops", "Textures"):
-        assert library.tab_assets(tab, assets) == []
-        assert library.tab_placeholder(tab)
+    preset = library.LibraryAsset(
+        library="Plinth Lighting",
+        name="Clean white",
+        kind=library.KIND_PRESET,
+        preset_id="clean_white",
+        catalog="Lighting/Bright",
+        description="Bright white seamless studio",
+    )
+    mixed = [*assets, preset]
+    assert library.tab_assets("Finishes", mixed) == assets
+    assert library.tab_assets("Lighting", mixed) == [preset]
+    assert preset.is_lighting_preset and not preset.is_plinth_finish
+    assert not assets[0].is_lighting_preset
     assert library.tab_placeholder("Finishes") == ""
+    assert library.tab_placeholder("Lighting") == ""
+    for tab in ("Backdrops", "Textures"):
+        assert library.tab_assets(tab, mixed) == []
+        assert library.tab_placeholder(tab)
+    # preset_id survives the clipboard/drop serialisation round trip.
+    assert library.LibraryAsset.from_dict(preset.to_dict()) == preset
+    assert preset.to_dict()["plinth_preset_id"] == "clean_white"
 
 
 def test_favourites_json_round_trip_and_toggle(tmp_path: Path) -> None:

@@ -119,24 +119,32 @@ def compute_layout(context, width: float, height: float, scale: float) -> dict[s
         x += tab_w + 2.0 * scale
     layout["tabs_y"] = y
     y += 30.0 * scale
-    if state.tab != library.library_core.TAB_FINISHES:
-        layout["placeholder"] = library.library_core.tab_placeholder(state.tab)
+    tabs = library.library_core
+    if state.tab not in (tabs.TAB_FINISHES, tabs.TAB_LIGHTING):
+        layout["placeholder"] = tabs.tab_placeholder(state.tab)
         layout["placeholder_y"] = y + 8.0 * scale
     else:
+        is_finishes = state.tab == tabs.TAB_FINISHES
+        layout["search_placeholder"] = (
+            "Search finishes\u2026" if is_finishes else "Search presets\u2026"
+        )
         star_w = 24.0 * scale
-        layout["search"] = (pad, y, inner - star_w - gap, 24.0 * scale)
-        layout["buttons"]["favourites"] = (width - pad - star_w, y, star_w, 24.0 * scale)
+        if is_finishes:
+            layout["search"] = (pad, y, inner - star_w - gap, 24.0 * scale)
+            layout["buttons"]["favourites"] = (width - pad - star_w, y, star_w, 24.0 * scale)
+        else:
+            layout["search"] = (pad, y, inner, 24.0 * scale)
         layout["search_text_y"] = y + 6.0 * scale
         y += 30.0 * scale
-        if not state.flat:
+        if is_finishes and not state.flat:
             folders = library.folders_for_tab()
             rows = [
-                library.library_core.CatalogFolder(
+                tabs.CatalogFolder(
                     path="",
                     library="",
                     label="All assets",
                     depth=0,
-                    count=len(library.get_index().assets),
+                    count=len(tabs.tab_assets(state.tab, library.get_index().assets)),
                     catalog="",
                 )
             ] + list(folders)
@@ -152,13 +160,14 @@ def compute_layout(context, width: float, height: float, scale: float) -> dict[s
                 )
             shown = min(len(rows), max_rows)
             y += shown * row_h + gap
-        layout["buttons"]["flat"] = (pad, y, 84.0 * scale, 20.0 * scale)
+        if is_finishes:
+            layout["buttons"]["flat"] = (pad, y, 84.0 * scale, 20.0 * scale)
         # Size label sits between the Flat list / Folders button and the slider so the long
         # label and the button never overlap ("FoldersSize 104px").
         size_text = f"Size {library.thumbnail_px()}px"
         blf.size(_FONT_ID, 10.5 * scale)
         size_label_w = float(blf.dimensions(_FONT_ID, size_text)[0])
-        label_x = pad + 84.0 * scale + 8.0 * scale
+        label_x = pad + (84.0 * scale + 8.0 * scale if is_finishes else 0.0)
         layout["size_label"] = (label_x, y, size_label_w, 20.0 * scale)
         slider_x = label_x + size_label_w + 8.0 * scale
         layout["slider"] = (
@@ -168,9 +177,10 @@ def compute_layout(context, width: float, height: float, scale: float) -> dict[s
             14.0 * scale,
         )
         y += 26.0 * scale
-        layout["buttons"]["save"] = (pad, y, inner, 22.0 * scale)
-        layout["save_y"] = y
-        y += 28.0 * scale
+        if is_finishes:
+            layout["buttons"]["save"] = (pad, y, inner, 22.0 * scale)
+            layout["save_y"] = y
+            y += 28.0 * scale
     # Split the remaining height: about two thumbnail rows for the grid (at least 260 px),
     # and at least five Scene tree rows below it.
     thumb = float(library.thumbnail_px()) * scale
@@ -178,7 +188,7 @@ def compute_layout(context, width: float, height: float, scale: float) -> dict[s
     tree_top = max(y + 2.0 * tile_h + gap, y + 260.0 * scale + gap, height * 0.5)
     tree_top = min(tree_top, height - 140.0 * scale)
     tree_top = max(tree_top, y + 20.0 * scale)
-    if state.tab == library.library_core.TAB_FINISHES:
+    if state.tab in (tabs.TAB_FINISHES, tabs.TAB_LIGHTING):
         layout["grid"] = (pad, y, inner, max(20.0 * scale, tree_top - gap - y))
     tree_top = max(tree_top, y + 20.0 * scale)
     layout["tree_top"] = tree_top
@@ -522,7 +532,7 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
         theme.INSPECTOR_BUTTON_BORDER if state.search_focus else theme.PANEL_BORDER,
     )
     studio_draw._rect(sx, bottom + sh - 1.0, sw, 1.0, theme.PANEL_BORDER)
-    text = state.search.strip() or "Search finishes\u2026"
+    text = state.search.strip() or layout.get("search_placeholder", "Search finishes\u2026")
     colour = theme.PANEL_HEADING if state.search.strip() else theme.PANEL_MUTED
     if state.search_focus:
         text += "|"
@@ -533,22 +543,23 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
         11.0 * scale,
         colour,
     )
-    fx, fy, fw, fh = layout["buttons"]["favourites"]
-    fbottom = height - fy - fh
-    studio_draw._rect(
-        fx,
-        fbottom,
-        fw,
-        fh,
-        theme.INSPECTOR_BUTTON if state.favourites_only else theme.INSPECTOR_ROW_BACKGROUND,
-    )
-    studio_draw._text(
-        "\u2605",
-        fx + 6.0 * scale,
-        fbottom + 5.0 * scale,
-        13.0 * scale,
-        (1.0, 0.82, 0.25, 1.0) if state.favourites_only else theme.PANEL_MUTED,
-    )
+    if "favourites" in layout["buttons"]:
+        fx, fy, fw, fh = layout["buttons"]["favourites"]
+        fbottom = height - fy - fh
+        studio_draw._rect(
+            fx,
+            fbottom,
+            fw,
+            fh,
+            theme.INSPECTOR_BUTTON if state.favourites_only else theme.INSPECTOR_ROW_BACKGROUND,
+        )
+        studio_draw._text(
+            "\u2605",
+            fx + 6.0 * scale,
+            fbottom + 5.0 * scale,
+            13.0 * scale,
+            (1.0, 0.82, 0.25, 1.0) if state.favourites_only else theme.PANEL_MUTED,
+        )
     for entry in layout["folders"]:
         folder = entry["folder"]
         rx, ry, rw, rh = entry["rect"]
@@ -570,22 +581,23 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
             10.5 * scale,
             theme.PANEL_HEADING if selected else theme.PANEL_TEXT,
         )
-    bx, by, bw, bh = layout["buttons"]["flat"]
-    bbottom = height - by - bh
-    studio_draw._rect(
-        bx,
-        bbottom,
-        bw,
-        bh,
-        theme.INSPECTOR_BUTTON if state.flat else theme.INSPECTOR_ROW_BACKGROUND,
-    )
-    studio_draw._text(
-        "Flat list" if state.flat else "Folders",
-        bx + 6.0 * scale,
-        bbottom + 5.0 * scale,
-        10.5 * scale,
-        theme.PANEL_TEXT,
-    )
+    if "flat" in layout["buttons"]:
+        bx, by, bw, bh = layout["buttons"]["flat"]
+        bbottom = height - by - bh
+        studio_draw._rect(
+            bx,
+            bbottom,
+            bw,
+            bh,
+            theme.INSPECTOR_BUTTON if state.flat else theme.INSPECTOR_ROW_BACKGROUND,
+        )
+        studio_draw._text(
+            "Flat list" if state.flat else "Folders",
+            bx + 6.0 * scale,
+            bbottom + 5.0 * scale,
+            10.5 * scale,
+            theme.PANEL_TEXT,
+        )
     slx, sly, slw, slh = layout["slider"]
     slbottom = height - sly - slh
     studio_draw._rect(slx, slbottom, slw, slh, theme.INSPECTOR_ROW_BACKGROUND)
@@ -599,18 +611,19 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
         10.5 * scale,
         theme.PANEL_TEXT,
     )
-    svx, svy, svw, svh = layout["buttons"]["save"]
-    svbottom = height - svy - svh
-    studio_draw._rect(svx, svbottom, svw, svh, theme.INSPECTOR_BUTTON)
-    studio_draw._rect(svx, svbottom, svw, 1.0, theme.INSPECTOR_BUTTON_BORDER)
-    studio_draw._rect(svx, svbottom + svh - 1.0, svw, 1.0, theme.INSPECTOR_BUTTON_BORDER)
-    studio_draw._text(
-        "Save to My Finishes",
-        svx + 8.0 * scale,
-        svbottom + 6.0 * scale,
-        11.0 * scale,
-        theme.PANEL_HEADING,
-    )
+    if "save" in layout["buttons"]:
+        svx, svy, svw, svh = layout["buttons"]["save"]
+        svbottom = height - svy - svh
+        studio_draw._rect(svx, svbottom, svw, svh, theme.INSPECTOR_BUTTON)
+        studio_draw._rect(svx, svbottom, svw, 1.0, theme.INSPECTOR_BUTTON_BORDER)
+        studio_draw._rect(svx, svbottom + svh - 1.0, svw, 1.0, theme.INSPECTOR_BUTTON_BORDER)
+        studio_draw._text(
+            "Save to My Finishes",
+            svx + 8.0 * scale,
+            svbottom + 6.0 * scale,
+            11.0 * scale,
+            theme.PANEL_HEADING,
+        )
     grid = layout["grid"]
     if grid is not None:
         gx, gy, gw, gh = grid
@@ -620,11 +633,12 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
     info = layout["grid_info"]
     if info["assets"] == 0 and grid is not None:
         gx, gy, gw, gh = grid
-        message = (
-            "No assets match"
-            if (state.search.strip() or state.catalog or state.favourites_only)
-            else "No material assets found"
-        )
+        lighting_tab = state.tab == library.library_core.TAB_LIGHTING
+        filtered = bool(state.search.strip() or state.catalog or state.favourites_only)
+        if lighting_tab:
+            message = "No presets match" if filtered else "No studio presets found"
+        else:
+            message = "No assets match" if filtered else "No material assets found"
         studio_draw._text(
             message, gx + 4.0 * scale, height - gy - 20.0 * scale, 11.0 * scale, theme.PANEL_MUTED
         )
@@ -748,7 +762,11 @@ def _draw_drag_label(context, width: float, height: float, scale: float) -> None
         _ = window
     except Exception:  # noqa: BLE001
         mx, my = 16.0 * scale, 24.0 * scale
-    text = f"Drag {asset.name} onto a part"
+    text = (
+        f"Drop {asset.name} to apply the studio preset"
+        if asset.kind == library.library_core.KIND_PRESET
+        else f"Drag {asset.name} onto a part"
+    )
     text_size = 11.0 * scale
     box_w = studio_draw._text_width(text, text_size) + 16.0 * scale
     studio_draw._rect(mx, my, box_w, 24.0 * scale, theme.HUD_BACKGROUND)
@@ -803,6 +821,11 @@ def _drop_from_panel(context, event, key: str) -> None:
 
     asset = library.asset_by_key(key)
     if asset is None:
+        return
+    if asset.kind == library.library_core.KIND_PRESET:
+        if asset.preset_id:
+            _op("apply_studio_preset", preset_id=asset.preset_id)
+            library.show_toast(f"Applied {asset.name} studio preset", seconds=2.0)
         return
     hit = drops._hit_under_mouse(context, event)
     if hit is None or getattr(hit["object"], "type", "") != "MESH":
@@ -911,8 +934,18 @@ def _handle_event(context, event) -> bool:
         state.drag_key = ""
         return False
     if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+        drag = _DRAG
         _DRAG = None
         state.drag_key = ""
+        if drag is not None and not drag.get("moved"):
+            asset = library.asset_by_key(str(drag.get("key", "")))
+            if (
+                asset is not None
+                and asset.kind == library.library_core.KIND_PRESET
+                and asset.preset_id
+            ):
+                _op("apply_studio_preset", preset_id=asset.preset_id)
+                library.show_toast(f"Applied {asset.name} studio preset", seconds=2.0)
         return True
     if event.type != "LEFTMOUSE" or event.value != "PRESS":
         return False
@@ -925,6 +958,7 @@ def _handle_event(context, event) -> bool:
             state.grid_scroll = 0.0
             state.catalog = ""
             state.search_focus = False
+            state.selected_key = ""
             return True
     if layout["placeholder"]:
         state.search_focus = False
@@ -932,7 +966,7 @@ def _handle_event(context, event) -> bool:
     if layout.get("search") is not None and _hit(layout["search"], x, y):
         state.search_focus = True
         return True
-    if _hit(layout["buttons"]["favourites"], x, y):
+    if "favourites" in layout["buttons"] and _hit(layout["buttons"]["favourites"], x, y):
         state.favourites_only = not state.favourites_only
         state.grid_scroll = 0.0
         return True
@@ -942,7 +976,7 @@ def _handle_event(context, event) -> bool:
             state.catalog = "" if state.catalog == path else path
             state.grid_scroll = 0.0
             return True
-    if _hit(layout["buttons"]["flat"], x, y):
+    if "flat" in layout["buttons"] and _hit(layout["buttons"]["flat"], x, y):
         state.flat = not state.flat
         return True
     slider = layout.get("slider")
@@ -952,7 +986,7 @@ def _handle_event(context, event) -> bool:
         state.size_drag = True
         _set_size_from_x(layout, x)
         return True
-    if _hit(layout["buttons"]["save"], x, y):
+    if "save" in layout["buttons"] and _hit(layout["buttons"]["save"], x, y):
         _op("library_save_finish")
         return True
     for thumb in layout["thumbs"]:

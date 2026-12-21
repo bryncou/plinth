@@ -29,10 +29,14 @@ from ..core import colour as colour_core
 from ..core import drops as drops_core
 from ..core import finishes as finishes_core
 from ..core import library as library_core
+from ..core import lighting as lighting_core
 from ..core import rules as rules_core
 from . import finish_builder
 
 PLINTH_LIBRARY_NAME = "Plinth Finishes"
+LIGHTING_LIBRARY_NAME = "Plinth Lighting"
+LIGHTING_FILE = "lighting.blend"
+LIGHTING_THUMBNAILS = ("thumbnails", "lighting")
 MY_FINISHES_LIBRARY_NAME = "My Finishes"
 ESSENTIALS_LIBRARY_NAME = "Essentials"
 CATALOG_FILE = finishes_core.CATALOG_FILE
@@ -159,6 +163,15 @@ def favourites_path() -> Path:
 
 def finishes_library_file() -> Path:
     return finish_builder.finishes_library_path()
+
+
+def lighting_library_file() -> Path:
+    """Return the bundled Stage 05 lighting library (the six preset collection assets)."""
+    return finish_builder.assets_dir() / LIGHTING_FILE
+
+
+def lighting_thumbnail_path(preset_id: str) -> Path:
+    return finish_builder.assets_dir().joinpath(*LIGHTING_THUMBNAILS) / f"{preset_id}.png"
 
 
 def essentials_dir() -> Path:
@@ -555,6 +568,78 @@ def _scan_blend(
     return assets, previews
 
 
+def _image_preview(path: Path) -> PreviewData:
+    """Decode a PNG thumbnail into RGBA8 preview bytes (top row first)."""
+    if not path.is_file():
+        return PreviewData(0, 0, b"")
+    image = None
+    try:
+        import numpy as np
+
+        image = bpy.data.images.load(str(path), check_existing=False)
+        width, height = (int(value) for value in image.size)
+        if width <= 0 or height <= 0:
+            return PreviewData(0, 0, b"")
+        # Read the thumbnail's display-referred bytes, not a linearised copy.
+        try:
+            image.colorspace_settings.name = "Non-Color"
+        except Exception:  # noqa: BLE001
+            pass
+        flat = np.empty(width * height * 4, dtype=np.float32)
+        image.pixels.foreach_get(flat)
+        rows = flat.reshape(height, width, 4)[::-1]
+        rgba = np.clip(np.rint(rows * 255.0), 0, 255).astype(np.uint8).tobytes()
+        return PreviewData(width, height, rgba)
+    except Exception:  # noqa: BLE001 - a missing thumbnail falls back to the swatch
+        return PreviewData(0, 0, b"")
+    finally:
+        if image is not None:
+            try:
+                bpy.data.images.remove(image)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def lighting_preset_assets() -> list[library_core.LibraryAsset]:
+    """Return the six studio preset collection assets for the Library → Lighting tab."""
+    blend = lighting_library_file()
+    assets: list[library_core.LibraryAsset] = []
+    for preset in lighting_core.PRESETS:
+        try:
+            swatch = colour_core.linear_rgba_to_hex((*preset.camera_backdrop_colour, 1.0))
+        except Exception:  # noqa: BLE001
+            swatch = ""
+        assets.append(
+            library_core.LibraryAsset(
+                library=LIGHTING_LIBRARY_NAME,
+                name=preset.name,
+                kind=library_core.KIND_PRESET,
+                preset_id=preset.id,
+                catalog=lighting_core.catalog_path(preset.category),
+                catalog_id=lighting_core.catalog_uuid(preset.category),
+                path=str(blend),
+                description=preset.description,
+                category=preset.category,
+                swatch=swatch,
+            )
+        )
+    return assets
+
+
+def lighting_preset_previews(
+    assets: list[library_core.LibraryAsset] | None = None,
+) -> dict[str, PreviewData]:
+    """Load the preset thumbnails from ``assets/thumbnails/lighting/`` as previews."""
+    previews: dict[str, PreviewData] = {}
+    for asset in assets if assets is not None else lighting_preset_assets():
+        if not asset.preset_id:
+            continue
+        preview = _image_preview(lighting_thumbnail_path(asset.preset_id))
+        if preview.valid:
+            previews[asset.key] = preview
+    return previews
+
+
 def scan_sources(
     sources: list[library_core.LibrarySource] | None = None,
 ) -> LibraryIndex:
@@ -574,6 +659,18 @@ def scan_sources(
                 continue
             index.assets.extend(assets)
             index.previews.update(previews)
+    # Stage 05 Lighting tab: the six preset collection assets in lighting.blend, with
+    # their thumbnails from assets/thumbnails/lighting/.
+    try:
+        lighting_assets = lighting_preset_assets()
+        index.assets.extend(lighting_assets)
+        index.previews.update(lighting_preset_previews(lighting_assets))
+        if not lighting_library_file().is_file():
+            index.warnings.append(
+                f"Asset library {LIGHTING_LIBRARY_NAME}: {LIGHTING_FILE} is missing"
+            )
+    except Exception as exc:  # noqa: BLE001 - the Lighting tab must not break the panel
+        index.warnings.append(f"Asset library {LIGHTING_LIBRARY_NAME}: {exc}")
     index.elapsed_ms = (time.perf_counter() - started) * 1000.0
     return index
 

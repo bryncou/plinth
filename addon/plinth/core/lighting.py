@@ -989,3 +989,15 @@ def gizmo_scale(model_size: float, *, fraction: float = 0.35) -> float:
     30 mm earbud and a 2 m chair.
     """
     return max(float(model_size) * float(fraction) / GIZMO_SHAPE_LENGTH, 1.0e-4)
+
+
+# Viewport framing after a preset is applied: the product fills roughly 60 % of
+# the view height with the default 50 mm Studio perspective view (vertical FOV
+# ~39.6°, visible height at distance d is ~0.72 d; two product spans with margin).
+FRAME_DISTANCE_FACTOR = 2.2
+
+
+def frame_view_distance(dims: tuple[float, float, float]) -> float:
+    """Return the viewport camera distance that frames a model with extent ``dims``."""
+    largest = max(float(value) for value in dims) if dims else 0.0
+    return max(largest, 1.0e-4) * FRAME_DISTANCE_FACTOR

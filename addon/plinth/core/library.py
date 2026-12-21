@@ -22,14 +22,15 @@ from . import studio as studio_core
 
 TABS: tuple[str, ...] = studio_core.LIBRARY_TABS
 TAB_FINISHES = TABS[0]
+TAB_LIGHTING = TABS[1]
 TAB_PLACEHOLDERS: dict[str, str] = {
-    "Lighting": "Lighting library arrives in Stage 05",
     "Backdrops": "Backdrop library arrives in Stage 09",
     "Textures": "Textures are in the Finishes library under Textured",
 }
 
 KIND_PLINTH = "plinth"
 KIND_ASSET = "asset"
+KIND_PRESET = "preset"
 UNCATEGORISED = "Uncategorised"
 
 # Preferred display order of asset libraries, by name. Unknown libraries sort alphabetically
@@ -64,6 +65,7 @@ class LibraryAsset:
     name: str
     kind: str = KIND_ASSET
     finish_id: str = ""
+    preset_id: str = ""
     catalog: str = ""
     catalog_id: str = ""
     path: str = ""
@@ -81,6 +83,10 @@ class LibraryAsset:
         return self.kind == KIND_PLINTH or bool(self.finish_id)
 
     @property
+    def is_lighting_preset(self) -> bool:
+        return self.kind == KIND_PRESET or bool(self.preset_id)
+
+    @property
     def asset_reference(self) -> str:
         return f"asset:{self.library}/{self.name}"
 
@@ -94,6 +100,7 @@ class LibraryAsset:
             for part in (
                 self.name,
                 self.finish_id,
+                self.preset_id,
                 self.library,
                 self.catalog,
                 self.category,
@@ -108,6 +115,7 @@ class LibraryAsset:
             "plinth_name": self.name,
             "plinth_kind": self.kind,
             "plinth_finish_id": self.finish_id,
+            "plinth_preset_id": self.preset_id,
             "plinth_catalog": self.catalog,
             "plinth_catalog_id": self.catalog_id,
             "plinth_path": self.path,
@@ -123,6 +131,7 @@ class LibraryAsset:
             name=str(data.get("plinth_name", "")),
             kind=str(data.get("plinth_kind", KIND_ASSET)),
             finish_id=str(data.get("plinth_finish_id", "")),
+            preset_id=str(data.get("plinth_preset_id", "")),
             catalog=str(data.get("plinth_catalog", "")),
             catalog_id=str(data.get("plinth_catalog_id", "")),
             path=str(data.get("plinth_path", "")),
@@ -346,15 +355,17 @@ def timed_search(
 
 
 def tab_assets(tab: str, assets: Iterable[LibraryAsset]) -> list[LibraryAsset]:
-    """Return the assets shown on a Library tab (only Finishes has material assets)."""
+    """Return the assets shown on a Library tab (Finishes: materials, Lighting: presets)."""
     if tab == TAB_FINISHES:
-        return list(assets)
+        return [asset for asset in assets if not asset.is_lighting_preset]
+    if tab == TAB_LIGHTING:
+        return [asset for asset in assets if asset.is_lighting_preset]
     return []
 
 
 def tab_placeholder(tab: str) -> str:
-    """Return the placeholder text for a tab without a library yet (empty for Finishes)."""
-    if tab == TAB_FINISHES:
+    """Return the placeholder text for a tab without a library yet (empty with assets)."""
+    if tab in (TAB_FINISHES, TAB_LIGHTING):
         return ""
     return TAB_PLACEHOLDERS.get(tab, "Nothing here yet")
 

@@ -29,6 +29,7 @@ from mathutils import Vector
 
 from ..core import highlight as highlight_core
 from ..core import lighting as core
+from ..core import studio as studio_core
 from . import finish_builder, plinth_props
 
 LIGHTING_FILE = "lighting.blend"
@@ -150,6 +151,64 @@ def model_bounds(scene) -> dict[str, Any]:
         "size": max(max(dims), 1.0e-4) if points else core.DESIGN_SIZE,
         "object_count": len(model_mesh_objects(scene)),
     }
+
+
+def _frame_viewport_area(areas):
+    """Return the centre Studio viewport (or the largest VIEW_3D area)."""
+    if len(areas) == 4:
+        rects = [(area.x, area.y, area.width, area.height) for area in areas]
+        roles = studio_core.assign_viewport_roles(rects)
+        for index, role in enumerate(roles):
+            if role == studio_core.ROLE_CENTER:
+                return areas[index]
+    return max(areas, key=lambda area: area.width * area.height)
+
+
+def frame_model_in_viewports(context=None) -> dict[str, Any]:
+    """Frame the product in the Studio viewport so it fills a sensible part of the view.
+
+    Called after a studio preset is applied: the new rig (large cyclorama, softboxes) must
+    not shrink the product to a speck. Uses the model's own bounds, not every scene object,
+    and is a no-op headlessly (background Blender has no windows).
+    """
+    result: dict[str, Any] = {}
+    try:
+        windows = list(bpy.context.window_manager.windows)
+    except Exception:  # noqa: BLE001
+        return result
+    scene = getattr(context, "scene", None) if context is not None else None
+    for window in windows:
+        try:
+            screen = window.screen
+            if screen is None:
+                continue
+            areas = [area for area in screen.areas if area.type == "VIEW_3D"]
+            if not areas:
+                continue
+            area = _frame_viewport_area(areas)
+            space = area.spaces.active
+            rv3d = getattr(space, "region_3d", None) if space is not None else None
+            if rv3d is None:
+                continue
+            bounds = model_bounds(scene if scene is not None else window.scene)
+            if not bounds["points"]:
+                continue
+            distance = core.frame_view_distance(bounds["dims"])
+            rv3d.view_location = Vector(bounds["centre"])
+            rv3d.view_distance = distance
+            if rv3d.view_perspective != "CAMERA":
+                rv3d.view_perspective = "PERSP"
+            try:
+                area.tag_redraw()
+            except Exception:  # noqa: BLE001
+                pass
+            result = {
+                "view_location": tuple(float(value) for value in bounds["centre"]),
+                "view_distance": float(distance),
+            }
+        except Exception:  # noqa: BLE001 - framing must never fail a preset apply
+            continue
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1106,6 +1165,7 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
         plinth_props.ensure_scene_metadata(scene)
     except Exception:  # noqa: BLE001
         pass
+    frame = frame_model_in_viewports(context)
     return {
         "preset_id": preset.id,
         "preset_name": preset.name,
@@ -1116,6 +1176,7 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
         "groups": list(preset.groups),
         "backdrop": preset.backdrop,
         "exposure_ev": preset.exposure_ev,
+        "frame": frame,
     }
 
 

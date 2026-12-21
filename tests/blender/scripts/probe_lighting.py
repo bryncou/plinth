@@ -1148,6 +1148,52 @@ def check_place_highlight(module_name: str, repo_root: Path, core, highlight, bu
     print("LIGHTING_HIGHLIGHT_OK", flush=True)
 
 
+def check_library_lighting_tab(module_name: str, core, builder) -> None:
+    """Review item 7: Library -> Lighting lists the six presets, thumbnails and click/drop apply."""
+    library_core = importlib.import_module(f"{module_name}.core.library")
+    ui_library = importlib.import_module(f"{module_name}.ui.library")
+    panel = importlib.import_module(f"{module_name}.ui.library_panel")
+    scene = _reset()
+    _sphere(scene)
+    ui_library.invalidate_index()
+    index = ui_library.get_index(force=True)
+    presets = library_core.tab_assets(library_core.TAB_LIGHTING, index.assets)
+    assert [asset.preset_id for asset in presets] == list(core.preset_names()), presets
+    assert [asset.name for asset in presets] == [preset.name for preset in core.PRESETS]
+    assert all(asset.kind == library_core.KIND_PRESET for asset in presets), presets
+    assert all(asset.library == ui_library.LIGHTING_LIBRARY_NAME for asset in presets)
+    finishes = library_core.tab_assets(library_core.TAB_FINISHES, index.assets)
+    assert not any(asset.is_lighting_preset for asset in finishes), finishes
+    assert library_core.tab_placeholder(library_core.TAB_LIGHTING) == ""
+    for asset in presets:
+        assert asset.catalog.startswith("Lighting/"), (asset.name, asset.catalog)
+        preview = index.previews.get(asset.key)
+        assert preview is not None and preview.valid, (asset.name, "preview")
+        assert preview.width >= 128 and preview.height >= 128, (asset.name, preview.width)
+        # The preview is the thumbnail PNG's pixels, not a flat swatch or linearised copy.
+        assert len(set(preview.rgba)) > 16, (asset.name, "flat preview")
+        assert ui_library.lighting_thumbnail_path(asset.preset_id).is_file(), asset.preset_id
+    # Drag/drop of a preset onto the viewport runs plinth.apply_studio_preset and frames the
+    # model; headless there is no window, so framing is a safe no-op.
+    preset = next(asset for asset in presets if asset.preset_id == "clean_white")
+    panel._drop_from_panel(bpy.context, object(), preset.key)
+    assert len(builder.softbox_objects(scene)) == 3, builder.softbox_objects(scene)
+    assert scene.get(core.KEY_PRESET_ID) or scene.world is not None
+    frame = builder.frame_model_in_viewports(bpy.context)
+    assert isinstance(frame, dict), frame
+    if frame:
+        # Headless Blender may still expose a window: framing targets the model bounds.
+        bounds = builder.model_bounds(scene)
+        _close(frame["view_distance"], core.frame_view_distance(bounds["dims"]), rel=1e-4)
+    _close(core.frame_view_distance((0.30, 0.20, 0.10)), 0.66, rel=1e-6)
+    METRICS["library_lighting_tab"] = {
+        "presets": len(presets),
+        "previews": sum(1 for asset in presets if index.previews.get(asset.key)),
+        "drop_applied_preset": "clean_white",
+    }
+    print("LIGHTING_LIBRARY_TAB_OK", flush=True)
+
+
 def main() -> None:
     global MODULE
     values = _args()
@@ -1158,6 +1204,7 @@ def main() -> None:
     assert result == {"FINISHED"}, result
     core, highlight, builder, _ops, inspector = _modules(module_name)
     check_assets(module_name, core, builder)
+    check_library_lighting_tab(module_name, core, builder)
     check_apply_scale_undo(core, builder)
     check_ground_alpha(core, builder)
     check_lightmix(core, builder)

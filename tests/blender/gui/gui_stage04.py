@@ -678,7 +678,18 @@ def s_tabs():
     assert panel_state().tab == "Lighting", panel_state().tab
     layout = layout_of(win)[2]
     log("TAB_LIGHTING", "placeholder", repr(layout["placeholder"]), "thumbs", len(layout["thumbs"]))
-    assert layout["placeholder"] and not layout["thumbs"]
+    # Stage 05 wiring: the Lighting tab lists the six studio preset collection assets
+    # (the grid lays out only the tiles that fit its viewport; the rest scroll).
+    assert not layout["placeholder"] and layout["grid_info"]["assets"] == 6, (
+        layout["placeholder"],
+        layout["grid_info"],
+    )
+    assert layout["thumbs"], "no preset thumbnails visible"
+    assert all(t["asset"].kind == "preset" for t in layout["thumbs"])
+    assert all(
+        t["asset"].preset_id in {p.id for p in mod("core.lighting").PRESETS}
+        for t in layout["thumbs"]
+    )
 
 
 @step

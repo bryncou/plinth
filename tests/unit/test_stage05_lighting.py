@@ -298,3 +298,17 @@ def test_preset_contact_sheet_and_metrics_meet_acceptance() -> None:
         assert thumb.is_file(), thumb
         thumb_width, thumb_height = struct.unpack(">II", thumb.read_bytes()[16:24])
         assert thumb_width >= 128 and thumb_height >= 128, thumb
+
+
+def test_applying_a_preset_frames_the_product() -> None:
+    """The post-preset viewport framing distance scales with the model's bounds."""
+    assert lighting.FRAME_DISTANCE_FACTOR == pytest.approx(2.2)
+    assert lighting.frame_view_distance((0.30, 0.20, 0.10)) == pytest.approx(0.66)
+    assert lighting.frame_view_distance((2.0, 0.6, 0.9)) == pytest.approx(4.4)
+    assert lighting.frame_view_distance((0.0, 0.0, 0.0)) == pytest.approx(2.2e-4)
+    # Product fills a sensible part of a ~39.6 degree perspective view: ~63 % of view height.
+    import math
+
+    for dims in ((0.30, 0.20, 0.10), (2.0, 0.6, 0.9)):
+        visible = 2.0 * lighting.frame_view_distance(dims) * math.tan(math.radians(39.6 / 2.0))
+        assert 0.45 <= max(dims) / visible <= 0.75, (dims, visible)

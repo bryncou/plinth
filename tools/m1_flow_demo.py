@@ -9,13 +9,14 @@ whose saved ``userpref.blend`` has ``show_splash = False`` (do not pass
     BLENDER_USER_RESOURCES=<temp user dir> PLINTH_WORKER_PYTHON=<worker python> \\
         blender --python tools/m1_flow_demo.py
 
-The script enables Plinth, opens Studio, imports ``assembly_colours.step`` and gives every
-part a library Finish (the Stage 04 Finish Rules are not in this worktree), applies the
-Clean white studio preset, places the specular highlight twice on the product, lowers the
-Fill light by 0.6 EV in the Lights inspector, then renders. Each step saves a screenshot
-into ``handback/img/STAGE-05/m1_*.png`` and the final 1920x1080 render as ``m1_render.png``
-there (override the folder with ``PLINTH_M1_SHOTS``); progress goes to
-``/tmp/gui_stage05.log``.
+The script enables Plinth, opens Studio, imports ``assembly_colours.step`` with Finish Rules
+on (the imported parts' finishes are auto-assigned by the Stage 04 rules), switches the
+Library to its Lighting tab and drags the Clean white preset thumbnail onto the viewport
+(``plinth.apply_studio_preset``, which frames the product), places the specular highlight
+twice on the product, lowers the Fill light by 0.6 EV in the Lights inspector, then renders.
+Each step saves a screenshot into ``handback/img/STAGE-05/m1_*.png`` and the final 1920x1080
+render as ``m1_render.png`` there (override the folder with ``PLINTH_M1_SHOTS``); progress
+goes to ``/tmp/gui_stage05.log``.
 """
 
 from __future__ import annotations
@@ -62,6 +63,69 @@ def main_area(win):
 
 def region_of(area):
     return next(region for region in area.regions if region.type == "WINDOW")
+
+
+class Ev:
+    """Stand-in for a bpy event: only the attributes the panel handlers read."""
+
+    def __init__(self, kind, value="PRESS", x=0.0, y=0.0, shift=False, alt=False, text=""):
+        self.type = kind
+        self.value = value
+        self.mouse_x = float(x)
+        self.mouse_y = float(y)
+        self.mouse_region_x = float(x)
+        self.mouse_region_y = float(y)
+        self.shift = shift
+        self.ctrl = False
+        self.alt = alt
+        self.oskey = False
+        self.unicode = text
+
+
+def left_geometry(win):
+    studio_core = mod("core.studio")
+    areas = view3d_areas(win)
+    assert len(areas) == 4, [area.type for area in win.screen.areas]
+    rects = [(area.x, area.y, area.width, area.height) for area in areas]
+    roles = list(studio_core.assign_viewport_roles(rects))
+    left = areas[roles.index(studio_core.ROLE_LEFT)]
+    return left, region_of(left)
+
+
+def layout_of(win):
+    lp = mod("ui.library_panel")
+    left, region = left_geometry(win)
+    with Ctx(left) as ctx:
+        scale = lp._scale_for(ctx)
+        layout = lp.compute_layout(ctx, region.width, region.height, scale)
+    return left, region, layout
+
+
+def to_window(area, region, lx, ly_top):
+    return (
+        float(region.x + lx),
+        float(region.y + (region.height - ly_top)),
+    )
+
+
+def center(rect):
+    rx, ry, rw, rh = rect
+    return rx + rw * 0.5, ry + rh * 0.5
+
+
+def handle(event, area=None):
+    """Send one event through library_panel.handle_event (as plinth.inspector_input does)."""
+    lp = mod("ui.library_panel")
+    target = area if area is not None else main_area(window())
+    with Ctx(target) as ctx:
+        return lp.handle_event(ctx, event)
+
+
+def click_panel(win, lx, ly_top):
+    left, region, _layout = layout_of(win)
+    wx, wy = to_window(left, region, lx, ly_top)
+    handle(Ev("LEFTMOUSE", "PRESS", wx, wy), area=left)
+    handle(Ev("LEFTMOUSE", "RELEASE", wx, wy), area=left)
 
 
 class Ctx:
@@ -141,18 +205,17 @@ def select_only(obj) -> None:
 
 
 def frame_view() -> None:
-    """Point the main Studio viewport at the product (deterministic framing for shots)."""
-    from mathutils import Vector
-
+    """Frame the product in the main Studio viewport (model bounds, not the whole rig)."""
     builder = mod("ui.lighting_builder")
     win = window()
-    area = main_area(win)
-    rv3d = area.spaces.active.region_3d
-    bounds = builder.model_bounds(win.scene)
-    rv3d.view_location = Vector(bounds["centre"])
-    rv3d.view_distance = max(float(value) for value in bounds["dims"]) * 3.4
-    rv3d.view_perspective = "PERSP"
-    log("FRAME_VIEW", tuple(round(v, 3) for v in rv3d.view_location), round(rv3d.view_distance, 3))
+    info = builder.frame_model_in_viewports(bpy.context)
+    rv3d = main_area(win).spaces.active.region_3d
+    log(
+        "FRAME_VIEW",
+        tuple(round(v, 3) for v in rv3d.view_location),
+        round(rv3d.view_distance, 3),
+        info,
+    )
 
 
 @step
@@ -164,7 +227,11 @@ def s_import():
             bpy.data.objects.remove(obj, do_unlink=True)
     STATE["wait"] = 0
     with Ctx(main_area(win)):
-        result = bpy.ops.plinth.import_cad("EXEC_DEFAULT", filepath=str(STEP_FILE))
+        result = bpy.ops.plinth.import_cad(
+            "EXEC_DEFAULT",
+            filepath=str(STEP_FILE),
+            apply_finish_rules=True,
+        )
     log("IMPORT_CALL", result)
 
 
@@ -172,51 +239,91 @@ def s_import():
 def s_wait_import():
     scene = window().scene
     meshes = [obj for obj in scene.objects if obj.type == "MESH"]
+    report = scene.get("plinth_rules_report")
     STATE["wait"] += 1
-    if not meshes and STATE["wait"] < 80:
+    if not (meshes and report) and STATE["wait"] < 80:
         return "retry"
-    log("IMPORT_DONE", "parts", len(meshes), sorted(obj.name for obj in meshes))
+    log(
+        "IMPORT_DONE",
+        "waits",
+        STATE["wait"],
+        "parts",
+        len(meshes),
+        sorted(obj.name for obj in meshes),
+    )
+    finish_rules = mod("ui.finish_rules")
+    summary = finish_rules.last_report(scene)
+    assigned = {
+        str(item.get("part")): str(item.get("finish_id")) for item in summary.get("assignments", [])
+    }
+    log("RULES_REPORT", summary)
+    log("FINISHES_ASSIGNED", assigned)
+    assert meshes and assigned, (len(meshes), summary)
     frame_view()
     return None
 
 
-FINISH_PALETTE = (
-    "paint_gloss_red",
-    "aluminium_bead_blast",
-    "plastic_black_satin",
-    "paint_matte_white",
-    "anodised_blue",
-    "stainless_brushed",
-)
-
-
-@step
-def s_finishes():
-    """Give every imported part a library Finish (the Inspector's finish controls)."""
-    finishes_core = mod("core.finishes")
-    finish_builder = mod("ui.finish_builder")
-    scene = window().scene
-    meshes = sorted((obj for obj in scene.objects if obj.type == "MESH"), key=lambda obj: obj.name)
-    assigned = {}
-    for index, obj in enumerate(meshes):
-        finish_id = FINISH_PALETTE[index % len(FINISH_PALETTE)]
-        spec = finishes_core.library_spec(finish_id)
-        material = finish_builder.create_finish_material(spec)
-        obj.data.materials.clear()
-        obj.data.materials.append(material)
-        assigned[obj.name] = finish_id
-    log("FINISHES_ASSIGNED", assigned)
-    assert assigned
-
-
 @step
 def s_preset():
-    with Ctx(main_area(window())):
-        result = bpy.ops.plinth.apply_studio_preset("EXEC_DEFAULT", preset_id=PRESET_ID)
-    lights = mod("ui.lighting_builder").softbox_objects(window().scene)
-    log("APPLY_PRESET", result, "lights", len(lights))
-    assert result == {"FINISHED"}, result
-    frame_view()
+    """Drop the Clean white preset from the Library Lighting tab onto the viewport."""
+    win = window()
+    library = mod("ui.library")
+    builder = mod("ui.lighting_builder")
+    core = mod("core.lighting")
+    state = library.state()
+    left, region, layout = layout_of(win)
+    tab = next(item for item in layout["tabs"] if item["label"] == "Lighting")
+    tx, ty = center(tab["rect"])
+    click_panel(win, tx, ty)
+    assert state.tab == "Lighting", state.tab
+    left, region, layout = layout_of(win)
+    thumbs = [
+        thumb
+        for thumb in layout["thumbs"]
+        if thumb["asset"].kind == library.library_core.KIND_PRESET
+    ]
+    log(
+        "LIGHTING_TAB",
+        "placeholder",
+        repr(layout["placeholder"]),
+        "grid_assets",
+        layout["grid_info"]["assets"],
+        "visible_thumbs",
+        [(thumb["asset"].name, thumb["asset"].preset_id) for thumb in thumbs],
+    )
+    assert not layout["placeholder"], layout["placeholder"]
+    assert layout["grid_info"]["assets"] == 6, layout["grid_info"]
+    assert thumbs, "no preset thumbnails visible on the Lighting tab"
+    thumb = next(item for item in thumbs if item["asset"].preset_id == PRESET_ID)
+    assert library.preview_for(thumb["asset"].key).valid, thumb["asset"].key
+    tx, ty = center(thumb["rect"])
+    wx0, wy0 = to_window(left, region, tx, ty)
+    handle(Ev("LEFTMOUSE", "PRESS", wx0, wy0), area=left)
+    area = main_area(win)
+    main_region = region_of(area)
+    wx1 = float(main_region.x + main_region.width * 0.5)
+    wy1 = float(main_region.y + main_region.height * 0.5)
+    handle(Ev("MOUSEMOVE", "NOTHING", wx0 + 16.0, wy0 + 6.0), area=left)
+    handle(Ev("MOUSEMOVE", "NOTHING", wx1, wy1), area=area)
+    handle(Ev("LEFTMOUSE", "RELEASE", wx1, wy1), area=area)
+    lights = builder.softbox_objects(win.scene)
+    bounds = builder.model_bounds(win.scene)
+    rv3d = area.spaces.active.region_3d
+    expected = core.frame_view_distance(bounds["dims"])
+    log(
+        "DROP_PRESET",
+        PRESET_ID,
+        "lights",
+        len(lights),
+        "frame_location",
+        tuple(round(v, 3) for v in rv3d.view_location),
+        "frame_distance",
+        round(rv3d.view_distance, 3),
+        "expected_distance",
+        round(expected, 3),
+    )
+    assert len(lights) == 3, len(lights)
+    assert abs(rv3d.view_distance - expected) < 1.0e-3, (rv3d.view_distance, expected)
 
 
 def _part_bbox_centre(part):
@@ -347,7 +454,6 @@ def s_render():
 STEPS[:] = [
     s_import,
     s_wait_import,
-    s_finishes,
     settle_and_shot("m1_01_import_finishes.png", 8),
     s_preset,
     settle_and_shot("m1_02_preset_clean_white.png", 14),
