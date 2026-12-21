@@ -75,6 +75,25 @@ def _original_cad_colour(context: Any, obj: Any) -> str:
     return "\u2014"
 
 
+class PLINTH_OT_part_edit_finish(bpy.types.Operator):
+    """Edit Finish: open the Material tab to edit the active part's finish."""
+
+    bl_idname = "plinth.part_edit_finish"
+    bl_label = "Edit Finish"
+    bl_description = "Open the Material tab and edit the active part's finish"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _studio_poll() and finish_inspector.active_material(context) is not None
+
+    def execute(self, context: Any):
+        from . import project_tabs
+
+        project_tabs.set_tab(context, "MATERIAL")
+        return {"FINISHED"}
+
+
 class PLINTH_PT_scene_part(bpy.types.Panel):
     """Part: name, size, triangles, finish (Edit / Unlink) and original CAD colour."""
 
@@ -130,7 +149,7 @@ class PLINTH_PT_scene_part(bpy.types.Panel):
         row = layout.row(align=True)
         row.active = material is not None
         row.operator("plinth.part_edit_finish", text="Edit", icon=icons.EDIT)
-        row.operator("plinth.part_unlink_finish", text="Unlink", icon=icons.UNLINK)
+        row.operator("plinth.part_finish_unlink", text="Unlink", icon=icons.UNLINK)
 
         split = layout.split(factor=0.4)
         split.label(text="Original CAD colour")
@@ -183,7 +202,11 @@ class PLINTH_PT_scene_info(bpy.types.Panel):
             split.label(text=value)
 
 
-_CLASSES: tuple[type[Any], ...] = (PLINTH_PT_scene_part, PLINTH_PT_scene_info)
+_CLASSES: tuple[type[Any], ...] = (
+    PLINTH_OT_part_edit_finish,
+    PLINTH_PT_scene_part,
+    PLINTH_PT_scene_info,
+)
 
 
 def register() -> None:

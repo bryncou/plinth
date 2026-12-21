@@ -156,6 +156,89 @@ def main() -> None:
     assert space.pin_id is None, space.pin_id
     assert space.use_pin_id is False
 
+    # Scene tab: Part panel first, then Blender's own Transform shown as "Position".
+    scene_tab = importlib.import_module(f"{module_name}.ui.scene_tab")
+    camera_tab = importlib.import_module(f"{module_name}.ui.camera_tab")
+    transform = bpy.types.OBJECT_PT_transform
+    assert transform.bl_label == "Position", transform.bl_label
+    assert scene_tab.PLINTH_PT_scene_part.bl_order < transform.bl_order
+    assert transform.bl_order < bpy.types.OBJECT_PT_visibility.bl_order
+    # Camera tab: Cameras first, then Lens, DOF, Camera, Safe areas, then Position and
+    # orientation.
+    assert camera_tab.PLINTH_PT_cameras.bl_order < bpy.types.DATA_PT_lens.bl_order
+    assert bpy.types.DATA_PT_lens.bl_order < bpy.types.DATA_PT_camera_dof.bl_order
+    assert bpy.types.DATA_PT_camera_dof.bl_order < bpy.types.DATA_PT_camera.bl_order
+    assert bpy.types.DATA_PT_camera.bl_order < bpy.types.DATA_PT_camera_safe_areas.bl_order
+    assert (
+        bpy.types.DATA_PT_camera_safe_areas.bl_order
+        < camera_tab.PLINTH_PT_camera_position.bl_order
+    )
+    cycles_dof = getattr(bpy.types, "CYCLES_CAMERA_PT_dof", None)
+    if cycles_dof is not None:
+        assert cycles_dof.is_registered
+        assert cycles_dof.bl_order < bpy.types.DATA_PT_camera.bl_order
+
+    # Material tab: every Finish control row is a real proxy property with the finish's
+    # value (never a bare button); a custom finish with no Plinth group shows the note.
+    material_tab = importlib.import_module(f"{module_name}.ui.material_tab")
+    assert material_tab.PLINTH_PT_part.bl_order < material_tab.PLINTH_PT_finish.bl_order
+    assert (
+        material_tab.PLINTH_PT_finish.bl_order
+        < material_tab.PLINTH_PT_finish_settings.bl_order
+    )
+    assert (
+        material_tab.PLINTH_PT_finish_settings.bl_order
+        < material_tab.PLINTH_PT_finish_advanced.bl_order
+    )
+    assert (
+        material_tab.PLINTH_PT_finish_advanced.bl_order
+        < material_tab.PLINTH_PT_in_this_scene.bl_order
+    )
+    finish_inspector = importlib.import_module(f"{module_name}.ui.finish_inspector")
+    finishes = importlib.import_module(f"{module_name}.core.finishes")
+    finish_builder = importlib.import_module(f"{module_name}.ui.finish_builder")
+    compat = importlib.import_module(f"{module_name}.core.compat")
+    spec = finishes.library_spec("anodised_black")
+    assert spec is not None
+    finish_material = finish_builder.create_finish_material(spec)
+    proxy = wm.plinth_ui.finish_proxy
+    model = finish_inspector.build_model(bpy.context, finish_material)
+    assert model.has_finish is True
+    assert model.controls, "no finish controls"
+    material_tab._sync_proxy(proxy, finish_material, model)
+    for control in (*model.controls, *model.advanced):
+        if control.read_only or control.kind == "choice":
+            continue
+        attr = material_tab._control_attr(finish_material, control)
+        assert attr is not None, (control.key, control.kind)
+        assert attr in material_tab.PLINTH_PG_finish_proxy.bl_rna.properties, attr
+        value = getattr(proxy, attr)
+        if control.kind == "colour":
+            assert abs(float(value[0]) - float(control.value[0])) < 1e-3
+        elif control.kind == "toggle":
+            assert bool(value) == bool(control.value), (control.key, value, control.value)
+        else:
+            assert abs(float(value) - float(control.value)) < 1e-3, (control.key, value)
+    plain = bpy.data.materials.get("Speaker Shell")
+    if plain is not None and finish_inspector.finish_type_of(plain) is None:
+        plain_model = finish_inspector.build_model(bpy.context, plain)
+        assert plain_model.has_finish is False
+        assert plain_model.note == compat.CUSTOM_FINISH_LABEL
+
+    # The Scene Part panel's Edit / Unlink operators exist.
+    assert hasattr(bpy.types, "PLINTH_OT_part_edit_finish")
+    assert hasattr(bpy.types, "PLINTH_OT_part_finish_unlink")
+
+    # Open in Blender puts Blender's own label and orders back; Back to Studio retunes.
+    assert bpy.ops.plinth.open_in_blender() == {"FINISHED"}
+    assert transform.bl_label == "Transform", transform.bl_label
+    assert "bl_order" not in transform.__dict__
+    assert bpy.types.DATA_PT_lens.is_registered
+    assert bpy.types.OBJECT_PT_visibility.is_registered
+    assert bpy.ops.plinth.back_to_studio() == {"FINISHED"}
+    assert transform.bl_label == "Position", transform.bl_label
+    assert transform.bl_order > scene_tab.PLINTH_PT_scene_part.bl_order
+
     print("PROJECT_TABS_OK", flush=True)
 
 

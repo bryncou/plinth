@@ -219,7 +219,8 @@ def _control_attr(material: Any, control: Any) -> str | None:
         attr = f"p_{control.key}"
     # RNA-defined PropertyGroup properties are not class attributes (``hasattr`` is
     # always False on the class); they are listed in ``bl_rna.properties``.
-    return attr if attr in PLINTH_PG_finish_proxy.bl_rna.properties else None
+    rna = getattr(PLINTH_PG_finish_proxy, "bl_rna", None)
+    return attr if rna is not None and attr in rna.properties else None
 
 
 def _sync_proxy(proxy: Any, material: Any, model: Any) -> None:
@@ -568,6 +569,7 @@ class PLINTH_PT_part(bpy.types.Panel):
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "material"
+    bl_order = 0
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -603,6 +605,7 @@ class PLINTH_PT_finish(bpy.types.Panel):
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "material"
+    bl_order = 10
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -649,6 +652,7 @@ class PLINTH_PT_finish_settings(bpy.types.Panel):
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "material"
+    bl_order = 20
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -685,6 +689,7 @@ class PLINTH_PT_finish_advanced(bpy.types.Panel):
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "material"
+    bl_order = 30
     bl_options = {"DEFAULT_CLOSED"}
 
     @classmethod
@@ -714,6 +719,7 @@ class PLINTH_PT_in_this_scene(bpy.types.Panel):
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "material"
+    bl_order = 40
 
     @classmethod
     def poll(cls, context: Any) -> bool:

@@ -396,6 +396,8 @@ _STOCK_PANEL_TUNING: tuple[tuple[str, str | None, int], ...] = (
     ("DATA_PT_lens", None, 10),
     ("DATA_PT_camera_dof", None, 20),
     ("DATA_PT_camera_dof_aperture", None, 21),
+    ("CYCLES_CAMERA_PT_dof", None, 20),
+    ("CYCLES_CAMERA_PT_dof_aperture", None, 21),
     ("DATA_PT_camera", None, 30),
     ("DATA_PT_camera_safe_areas", None, 40),
     ("DATA_PT_camera_stereoscopy", None, 50),
