@@ -120,9 +120,13 @@ def _apply_pin(space: Any, pin: Any) -> None:
 
 
 def configure() -> None:
-    """Turn off the splash screen for the screenshot run."""
+    """Turn off the splash screen and hover tooltips for the screenshot run."""
     try:
         bpy.context.preferences.view.show_splash = False
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        bpy.context.preferences.view.show_tooltips = False
     except Exception:  # noqa: BLE001
         pass
 
