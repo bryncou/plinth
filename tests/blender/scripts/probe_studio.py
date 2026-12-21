@@ -89,7 +89,7 @@ def _check_studio_layout(core, shell) -> None:
     library_space = library.spaces.active
     assert library_space.browse_mode == "ASSETS"
     assert library_space.show_region_header is True
-    assert library_space.show_region_toolbar is True
+    assert library_space.show_region_toolbar is False
     assert library_space.show_region_ui is False
     assert library_space.show_region_tool_props is False
     for area in areas:

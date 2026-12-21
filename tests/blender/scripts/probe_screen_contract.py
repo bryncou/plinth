@@ -138,6 +138,17 @@ def _check_region_toggles(screen, contract) -> None:
     assert space.show_region_hud is True
     assert space.shading.type == "RENDERED"
     assert space.region_3d.view_perspective == "CAMERA"
+    # Library area: the catalog tree (TOOLS) is hidden by default; re-showing it is undone
+    # by the contract when it runs again.
+    library = contract.library_area(screen)
+    library_space = library.spaces.active
+    assert library_space.show_region_toolbar is False
+    library_space.show_region_toolbar = True
+    assert library_space.show_region_toolbar is True, "could not turn the catalog tree on"
+    contract.apply(screen)
+    library_space = contract.library_area(screen).spaces.active
+    assert library_space.show_region_toolbar is False
+    assert library_space.show_region_header is True
 
 
 def main() -> None:

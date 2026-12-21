@@ -57,16 +57,19 @@ AREA_TABLE: dict[str, dict] = {
     ROLE_LIBRARY: {
         "ui_type": "ASSETS",
         "space_type": "FILE_BROWSER",
+        # The left catalog tree (TOOLS) is hidden by default so the 300 px Library column
+        # shows the thumbnail grid with full names (PM review 01b v3 Step A, item 1);
+        # Blender's own Catalog toggle in the header can still open it.
         "regions": {
             "HEADER": True,
-            "TOOLS": True,
+            "TOOLS": False,
             "WINDOW": True,
             "UI": False,
             "TOOL_PROPS": False,
         },
         "space_flags": {
             "show_region_header": True,
-            "show_region_toolbar": True,
+            "show_region_toolbar": False,
             "show_region_ui": False,
             "show_region_tool_props": False,
         },
