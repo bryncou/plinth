@@ -136,19 +136,22 @@ def _build_studio_layout(bpy) -> tuple[object, object]:
 
 
 def _configure_viewport_space(space, *, rendered: bool) -> None:
-    """Configure a Studio 3D Viewport space: no stock header/toolbar/gizmos/overlays."""
+    """Configure a Studio 3D Viewport space per the area contract (layout-spec §1.1)."""
     space.shading.type = "RENDERED" if rendered else "SOLID"
-    for flag in (
-        "show_region_header",
-        "show_region_tool_header",
-        "show_region_toolbar",
-        "show_region_ui",
-        "show_region_asset_shelf",
-        "show_region_hud",
+    # Centre view: header (the Plinth toolbar strip) stays; tool header, tool shelf, N-panel
+    # sidebar and asset shelf are hidden. The HUD flag is set at the end of build_startup:
+    # in headless mode its RNA update callback crashes if set while the seed split is still
+    # unlaid-out (without an area window context).
+    for flag, value in (
+        ("show_region_header", True),
+        ("show_region_tool_header", False),
+        ("show_region_toolbar", False),
+        ("show_region_ui", False),
+        ("show_region_asset_shelf", False),
     ):
         if hasattr(space, flag):
             try:
-                setattr(space, flag, False)
+                setattr(space, flag, value)
             except (AttributeError, TypeError):
                 pass
     overlay = getattr(space, "overlay", None)
@@ -225,7 +228,7 @@ def _setup_camera_view(space) -> None:
     rv3d.view_rotation = direction.to_track_quat("-Z", "Y")
     rv3d.view_location = target
     rv3d.view_distance = direction.length
-    rv3d.view_perspective = "PERSP"
+    rv3d.view_perspective = "CAMERA"
 
 
 def _make_material(bpy, name: str, color: tuple[float, float, float, float], *, roughness: float):
@@ -377,6 +380,14 @@ def build_startup(output: Path) -> None:
     if [item.name for item in workspace.screens] != [TEMPLATE_NAME]:
         raise RuntimeError("seed workspace must reference only the Studio screen")
     center, left, properties, outliner = list(screen.areas)
+    # Contract: the centre view shows its HUD region (Blender's "adjust last operation").
+    # Its RNA update re-inits the area in headless mode, so set the viewport settings after.
+    try:
+        window = bpy.context.window
+        with bpy.context.temp_override(window=window, screen=screen, area=center):
+            center.spaces.active.show_region_hud = True
+    except Exception:  # noqa: BLE001
+        pass
     _configure_viewport_space(center.spaces.active, rendered=True)
     _configure_outliner_space(left.spaces.active)
     _configure_outliner_space(outliner.spaces.active)

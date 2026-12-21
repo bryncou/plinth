@@ -1,13 +1,19 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Studio screen contract: make the left Library area Blender's Asset Browser.
+"""The Studio screen contract: the real Blender editors and their regions (spec §1.1).
 
-In headless Blender (``-b``) setting an area's ``ui_type`` to ``ASSETS`` crashes or leaves
-``SpaceFileBrowser.params`` as ``None``. In the GUI, from a timer callback after the window
-exists, ``area.ui_type = "ASSETS"`` works and one timer tick later ``area.spaces.active.params``
-is a ``FileAssetSelectParams`` whose ``asset_library_reference`` and display settings can be
-set. The generated ``startup.blend`` therefore saves the Library area as an ``OUTLINER``
-placeholder and this module turns it into the Plinth Asset Browser in the GUI only.
+The contract is data (:data:`AREA_TABLE`) plus :func:`apply`, which sets every area's editor
+type and every region visibility flag from that table. It runs on template activation,
+``load_post``, workspace changes (msgbus on ``Window.workspace``), Back to Studio, and on
+msgbus changes to the centre view's region flags, so a stray shortcut is undone at once.
+
+In headless Blender (``-b``) setting an area's ``ui_type`` to ``ASSETS`` creates the
+File Browser space but leaves ``SpaceFileBrowser.params`` as ``None``; in the GUI, from a
+timer callback after the window exists, ``area.ui_type = "ASSETS"`` works and one timer tick
+later ``area.spaces.active.params`` is a ``FileAssetSelectParams`` whose library and display
+settings can be set. The generated ``startup.blend`` therefore saves the Library area as an
+``OUTLINER`` placeholder, and :func:`apply` turns it into the Plinth Asset Browser (without
+touching the asset params when ``bpy.app.background`` is set).
 """
 
 from __future__ import annotations
@@ -28,7 +34,131 @@ _PARAMS_STEP = "params"
 _LOAD_HANDLER = None
 _ACTIVE = False
 _PENDING: set[tuple[str, str]] = set()
+_MSGBUS_OWNER = object()
+_MSGBUS_SUBSCRIBED = False
+_NAV_BAR_HIDDEN: set[str] = set()
 
+ROLE_TOPBAR = "topbar"
+ROLE_LIBRARY = "library"
+ROLE_CENTRE = "centre"
+ROLE_SCENE = "scene"
+ROLE_PROJECT = "project"
+
+# Layout-spec §1.1 as data. ``ui_type`` is the expected ``area.ui_type``; ``regions`` is the
+# visibility of every region type the editor has; ``space_flags`` are the Blender
+# ``show_region_*`` properties that produce that visibility; ``settings`` are editor settings.
+AREA_TABLE: dict[str, dict] = {
+    ROLE_TOPBAR: {
+        "ui_type": "TOPBAR",
+        "regions": {"HEADER": True},
+        "space_flags": {},
+        "settings": {},
+    },
+    ROLE_LIBRARY: {
+        "ui_type": "ASSETS",
+        "space_type": "FILE_BROWSER",
+        "regions": {
+            "HEADER": True,
+            "TOOLS": True,
+            "WINDOW": True,
+            "UI": False,
+            "TOOL_PROPS": False,
+        },
+        "space_flags": {
+            "show_region_header": True,
+            "show_region_toolbar": True,
+            "show_region_ui": False,
+            "show_region_tool_props": False,
+        },
+        "settings": {
+            "browse_mode": "ASSETS",
+            "asset_library_reference": library.PLINTH_LIBRARY_NAME,
+            "display_type": "THUMBNAIL",
+            "asset_catalog_visibility": "ALL",
+        },
+    },
+    ROLE_CENTRE: {
+        "ui_type": "VIEW_3D",
+        "regions": {
+            "HEADER": True,
+            "WINDOW": True,
+            "HUD": True,
+            "TOOL_HEADER": False,
+            "TOOLS": False,
+            "UI": False,
+            "ASSET_SHELF": False,
+            "ASSET_SHELF_HEADER": False,
+        },
+        "space_flags": {
+            "show_region_header": True,
+            "show_region_tool_header": False,
+            "show_region_toolbar": False,
+            "show_region_ui": False,
+            "show_region_asset_shelf": False,
+            "show_region_hud": True,
+        },
+        "settings": {
+            "shading.type": "RENDERED",
+            "region_3d.view_perspective": "CAMERA",
+        },
+    },
+    ROLE_SCENE: {
+        "ui_type": "OUTLINER",
+        "regions": {"HEADER": True, "WINDOW": True},
+        "space_flags": {"show_region_header": True},
+        "settings": {
+            "display_mode": "VIEW_LAYER",
+            "show_restrict_column_enable": False,
+            "show_restrict_column_select": True,
+            "show_restrict_column_hide": True,
+            "show_restrict_column_viewport": False,
+            "show_restrict_column_render": False,
+            "show_restrict_column_holdout": False,
+            "show_restrict_column_indirect_only": False,
+            "use_filter_object": True,
+            "use_filter_object_content": False,
+            "use_filter_children": False,
+            "use_filter_collection": True,
+        },
+    },
+    ROLE_PROJECT: {
+        "ui_type": "PROPERTIES",
+        "regions": {"HEADER": True, "WINDOW": True, "NAVIGATION_BAR": False},
+        "space_flags": {"show_region_header": True},
+        "settings": {},
+    },
+}
+
+# Which SpaceView3D flag shows each region type (the tool header has its own flag).
+_VIEW3D_REGION_FLAGS: dict[str, str] = {
+    "HEADER": "show_region_header",
+    "TOOL_HEADER": "show_region_tool_header",
+    "ASSET_SHELF": "show_region_asset_shelf",
+    "ASSET_SHELF_HEADER": "show_region_asset_shelf",
+    "TOOLS": "show_region_toolbar",
+    "UI": "show_region_ui",
+    "HUD": "show_region_hud",
+}
+
+_FILEBROWSER_REGION_FLAGS: dict[str, str] = {
+    "HEADER": "show_region_header",
+    "TOOLS": "show_region_toolbar",
+    "UI": "show_region_ui",
+    "TOOL_PROPS": "show_region_tool_props",
+}
+
+_OUTLINER_REGION_FLAGS: dict[str, str] = {"HEADER": "show_region_header"}
+_PROPERTIES_REGION_FLAGS: dict[str, str] = {"HEADER": "show_region_header"}
+
+_REGION_FLAGS_BY_SPACE: dict[str, dict[str, str]] = {
+    "VIEW_3D": _VIEW3D_REGION_FLAGS,
+    "FILE_BROWSER": _FILEBROWSER_REGION_FLAGS,
+    "OUTLINER": _OUTLINER_REGION_FLAGS,
+    "PROPERTIES": _PROPERTIES_REGION_FLAGS,
+}
+
+# Region types that are always present and visible, whatever the editor flags say.
+_ALWAYS_VISIBLE_REGIONS = {"WINDOW", "EXECUTE"}
 
 def _is_studio_screen(screen) -> bool:
     """Whether ``screen`` belongs to Plinth's Studio workspace."""
@@ -53,18 +183,22 @@ def _studio_screens() -> list:
     return []
 
 
-def _library_area(screen):
-    """Return the leftmost full-height area of the Studio screen."""
-    if screen is None:
-        return None
+def _non_bar_areas(screen) -> list:
     try:
-        areas = [
+        return [
             area
             for area in screen.areas
             if getattr(area, "type", None) not in {"TOPBAR", "STATUSBAR"}
         ]
     except Exception:  # noqa: BLE001
+        return []
+
+
+def _library_area(screen):
+    """Return the leftmost full-height area of the Studio screen."""
+    if screen is None:
         return None
+    areas = _non_bar_areas(screen)
     if not areas:
         return None
     max_height = max(area.height for area in areas)
@@ -74,6 +208,11 @@ def _library_area(screen):
     if not full_height:
         return None
     return min(full_height, key=lambda area: (area.x, area.y))
+
+
+def library_area(screen):
+    """Public accessor for the Studio screen's leftmost full-height (Library) area."""
+    return _library_area(screen)
 
 
 def _screen_by_name(name: str):
@@ -106,24 +245,6 @@ def _asset_space_params(area):
     return active, None
 
 
-def _params_need_update(space, params) -> bool:
-    if params is None or space is None:
-        return True
-    if str(getattr(params, "asset_library_reference", "")) != library.PLINTH_LIBRARY_NAME:
-        return True
-    if str(getattr(params, "display_type", "")) != "THUMBNAIL":
-        return True
-    if str(getattr(params, "asset_catalog_visibility", "")) != "ALL":
-        return True
-    if bool(getattr(space, "show_region_ui", False)):
-        return True
-    if bool(getattr(space, "show_region_tool_props", False)):
-        return True
-    if not bool(getattr(space, "show_region_toolbar", True)):
-        return True
-    return False
-
-
 def _assign(obj, attr: str, value) -> bool:
     if obj is None or not hasattr(obj, attr):
         return False
@@ -136,26 +257,257 @@ def _assign(obj, attr: str, value) -> bool:
         return False
 
 
-def _configure_assets(area) -> bool:
-    """Set the Plinth library and display/filter settings from layout-spec §1.1."""
-    space, params = _asset_space_params(area)
-    if space is None or params is None:
+def _nested_set(obj, path: str, value) -> bool:
+    parts = path.split(".")
+    target = obj
+    for part in parts[:-1]:
+        if target is None or not hasattr(target, part):
+            return False
+        target = getattr(target, part)
+    return _assign(target, parts[-1], value)
+
+
+def area_role(screen, area) -> str | None:
+    """Classify one Studio area into its contract role."""
+    if screen is None or area is None:
+        return None
+    if getattr(area, "type", None) == "TOPBAR":
+        return ROLE_TOPBAR
+    if getattr(area, "type", None) == "STATUSBAR":
+        return None
+    library_area = _library_area(screen)
+    if library_area is not None and area == library_area:
+        return ROLE_LIBRARY
+    if area.type == "VIEW_3D" or area.ui_type == "VIEW_3D":
+        return ROLE_CENTRE
+    if area.type == "PROPERTIES" or area.ui_type == "PROPERTIES":
+        return ROLE_PROJECT
+    if area.type == "OUTLINER" or area.ui_type == "OUTLINER":
+        return ROLE_SCENE
+    return None
+
+
+def expected_area_type(role: str) -> str:
+    return str(AREA_TABLE[role]["ui_type"])
+
+
+def _navigation_bar_hidden(area, region) -> bool:
+    """Best-effort NAVIGATION_BAR visibility check.
+
+    Blender 5.2 exposes no RNA flag for the Properties vertical tab bar; the GUI lays a
+    hidden region out at zero width (headless regions are all 1 px until a window is drawn).
+    In the GUI we can therefore read it from the laid-out width; headlessly we fall back to
+    the contract's session record of the region toggle.
+    """
+    try:
+        width = int(region.width)
+        height = int(region.height)
+        if width > 1 or height > 1:
+            return width <= 1 or height <= 1
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        screen = area.id_data if hasattr(area, "id_data") else None
+    except Exception:  # noqa: BLE001
+        screen = None
+    return screen is not None and getattr(screen, "name", "") in _NAV_BAR_HIDDEN
+
+
+def region_visibility(area) -> dict[str, bool]:
+    """Return the visibility of every region of ``area`` as the contract describes it."""
+    space = getattr(area.spaces, "active", None)
+    if space is None:
+        return {}
+    flags = _REGION_FLAGS_BY_SPACE.get(space.type, {})
+    visibility: dict[str, bool] = {}
+    try:
+        regions = list(area.regions)
+    except Exception:  # noqa: BLE001
+        regions = []
+    for region in regions:
+        region_type = str(region.type)
+        if region_type == "NAVIGATION_BAR":
+            visibility[region_type] = not _navigation_bar_hidden(area, region)
+        elif region_type in flags:
+            visibility[region_type] = bool(getattr(space, flags[region_type], False))
+        else:
+            visibility[region_type] = True
+    return visibility
+
+
+def _region_matches(area, role: str) -> bool:
+    """Whether every observable region visibility matches the table for ``role``."""
+    expected = AREA_TABLE[role].get("regions", {})
+    if not expected:
+        return True
+    space = getattr(area.spaces, "active", None)
+    flags = _REGION_FLAGS_BY_SPACE.get(getattr(space, "type", ""), {})
+    for region in area.regions:
+        region_type = str(region.type)
+        if region_type == "NAVIGATION_BAR":
+            if expected.get(region_type, True) and _navigation_bar_hidden(area, region):
+                return False
+            continue
+        if region_type in expected and region_type in flags:
+            actual = bool(getattr(space, flags[region_type], False))
+            if actual != bool(expected[region_type]):
+                return False
+    return True
+
+
+def _window_for_screen(screen):
+    try:
+        for candidate in bpy.context.window_manager.windows:
+            if candidate.screen == screen:
+                return candidate
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _region_of_type(area, region_type: str = "WINDOW"):
+    try:
+        for region in area.regions:
+            if region.type == region_type:
+                return region
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _apply_region_flag(screen, area, space, flag: str, value: bool) -> bool:
+    """Set one ``show_region_*`` flag safely in headless and GUI sessions.
+
+    ``show_region_asset_shelf`` is read-only from RNA in the GUI: Blender's own
+    ``screen.region_toggle(region_type='ASSET_SHELF')`` is the supported toggle and, with the
+    area's WINDOW region in the override context, it updates the flag when read back.
+    ``show_region_hud`` has an update callback that crashes in headless mode unless it runs
+    with the area's window context.
+    """
+    if not hasattr(space, flag):
+        return False
+    current = bool(getattr(space, flag, False))
+    if current == bool(value):
+        return False
+    window = _window_for_screen(screen)
+    if flag == "show_region_asset_shelf":
+        override = {"screen": screen, "area": area}
+        region = _region_of_type(area)
+        if region is not None:
+            override["region"] = region
+        if window is not None:
+            override["window"] = window
+        try:
+            with bpy.context.temp_override(**override):
+                result = bpy.ops.screen.region_toggle(region_type="ASSET_SHELF")
+            if result == {"FINISHED"} and bool(getattr(space, flag, False)) == bool(value):
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            setattr(space, flag, bool(value))
+            return bool(getattr(space, flag, False)) == bool(value)
+        except Exception:  # noqa: BLE001
+            return False
+    if flag == "show_region_hud":
+        try:
+            override = {"screen": screen, "area": area}
+            if window is not None:
+                override["window"] = window
+            with bpy.context.temp_override(**override):
+                setattr(space, flag, bool(value))
+            return bool(getattr(space, flag, False)) == bool(value)
+        except Exception:  # noqa: BLE001
+            return False
+    return _assign(space, flag, bool(value))
+
+
+def _apply_space(screen, area, role: str) -> bool:
+    contract = AREA_TABLE.get(role)
+    if contract is None:
+        return False
+    space = getattr(area.spaces, "active", None)
+    if space is None:
         return False
     changed = False
-    if _assign(space, "browse_mode", "ASSETS"):
+    for flag, value in contract.get("space_flags", {}).items():
+        if _apply_region_flag(screen, area, space, flag, bool(value)):
+            changed = True
+    for path, value in contract.get("settings", {}).items():
+        if path in {
+            "browse_mode",
+            "asset_library_reference",
+            "display_type",
+            "asset_catalog_visibility",
+        }:
+            continue  # asset-browser settings live on the params object, see _configure_assets
+        if _nested_set(space, path, value):
+            changed = True
+    return changed
+
+
+def _hide_navigation_bar(screen, area) -> None:
+    """Hide the Properties editor's vertical tab bar (Blender's region_toggle operator)."""
+    if screen is None or area is None:
+        return
+    name = getattr(screen, "name", "")
+    if name in _NAV_BAR_HIDDEN:
+        return
+    try:
+        region = next((item for item in area.regions if item.type == "NAVIGATION_BAR"), None)
+        if region is None:
+            return
+        window = None
+        try:
+            for candidate in bpy.context.window_manager.windows:
+                if candidate.screen == screen:
+                    window = candidate
+                    break
+        except Exception:  # noqa: BLE001
+            window = None
+        override = {"screen": screen, "area": area, "region": region}
+        if window is not None:
+            override["window"] = window
+        with bpy.context.temp_override(**override):
+            result = bpy.ops.screen.region_toggle(region_type="NAVIGATION_BAR")
+        if result == {"FINISHED"}:
+            _NAV_BAR_HIDDEN.add(name)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _params_need_update(space, params) -> bool:
+    if params is None or space is None:
+        return True
+    contract = AREA_TABLE[ROLE_LIBRARY]
+    settings = contract["settings"]
+    if str(getattr(params, "asset_library_reference", "")) != settings["asset_library_reference"]:
+        return True
+    if str(getattr(params, "display_type", "")) != settings["display_type"]:
+        return True
+    if str(getattr(params, "asset_catalog_visibility", "")) != settings["asset_catalog_visibility"]:
+        return True
+    for flag in ("show_region_ui", "show_region_tool_props", "show_region_toolbar", "show_region_header"):
+        expected = bool(contract["space_flags"][flag])
+        if bool(getattr(space, flag, False)) != expected:
+            return True
+    return False
+
+
+def _configure_assets(screen, area) -> bool:
+    """Set the Plinth library and display/filter settings from layout-spec §1.1."""
+    contract = AREA_TABLE[ROLE_LIBRARY]
+    changed = _apply_space(screen, area, ROLE_LIBRARY)
+    space, params = _asset_space_params(area)
+    if space is None:
+        return changed
+    settings = contract["settings"]
+    if _assign(space, "browse_mode", settings["browse_mode"]):
         changed = True
-    if _assign(params, "asset_library_reference", library.PLINTH_LIBRARY_NAME):
-        changed = True
-    if _assign(params, "display_type", "THUMBNAIL"):
-        changed = True
-    if _assign(params, "asset_catalog_visibility", "ALL"):
-        changed = True
-    if _assign(space, "show_region_ui", False):
-        changed = True
-    if _assign(space, "show_region_tool_props", False):
-        changed = True
-    if _assign(space, "show_region_toolbar", True):
-        changed = True
+    if params is not None:
+        for attr in ("asset_library_reference", "display_type", "asset_catalog_visibility"):
+            if _assign(params, attr, settings[attr]):
+                changed = True
     try:
         area.tag_redraw()
     except Exception:  # noqa: BLE001
@@ -190,7 +542,7 @@ def _do_configure_params(screen_name: str) -> None:
     area = _library_area(screen)
     if area is None or area.ui_type != "ASSETS":
         return
-    _configure_assets(area)
+    _configure_assets(screen, area)
 
 
 def _register_step(step: str, screen_name: str, delay: float) -> None:
@@ -220,20 +572,16 @@ def _register_step(step: str, screen_name: str, delay: float) -> None:
         _PENDING.discard(key)
 
 
-def apply(screen) -> None:
-    """Apply the Library area contract to ``screen`` (idempotent, GUI only).
-
-    Finds the leftmost full-height area of the Studio screen. If it is not the Asset Browser,
-    a one-shot timer sets ``ui_type = "ASSETS"`` and a second timer then points it at the
-    Plinth asset library with the layout-spec display/filter settings. A second call on an
-    already-configured screen changes nothing.
-    """
+def _apply_library(screen, area) -> None:
+    """Apply the Library area contract (GUI asset conversion is timer-based)."""
     if bpy.app.background:
-        return
-    if not _is_studio_screen(screen):
-        return
-    area = _library_area(screen)
-    if area is None:
+        if area.ui_type != AREA_TABLE[ROLE_LIBRARY]["ui_type"]:
+            try:
+                area.ui_type = AREA_TABLE[ROLE_LIBRARY]["ui_type"]
+            except Exception:  # noqa: BLE001
+                pass
+        if area.ui_type == "ASSETS":
+            _configure_assets(screen, area)
         return
     if area.ui_type != "ASSETS":
         _register_step(_ASSETS_STEP, screen.name, _FIRST_DELAY)
@@ -241,6 +589,35 @@ def apply(screen) -> None:
     space, params = _asset_space_params(area)
     if _params_need_update(space, params):
         _register_step(_PARAMS_STEP, screen.name, _SECOND_DELAY)
+
+
+def apply(screen) -> None:
+    """Apply the area contract to ``screen`` (idempotent).
+
+    Sets every region visibility flag and editor setting from :data:`AREA_TABLE`. In the GUI
+    the Library area's ``ui_type = "ASSETS"`` and asset-browser params are applied by two
+    one-shot timers (see the module docstring); in headless mode the editor type is set
+    directly and the asset params are skipped because Blender leaves ``params`` as ``None``.
+    """
+    if screen is None:
+        return
+    if not _is_studio_screen(screen):
+        return
+    for area in _non_bar_areas(screen):
+        role = area_role(screen, area)
+        if role is None:
+            continue
+        if role == ROLE_LIBRARY:
+            _apply_library(screen, area)
+            continue
+        _apply_space(screen, area, role)
+        if role == ROLE_PROJECT:
+            _hide_navigation_bar(screen, area)
+        if role == ROLE_CENTRE and not bpy.app.background:
+            try:
+                area.tag_redraw()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def _apply_to_studio_screens() -> None:
@@ -266,9 +643,74 @@ def _schedule_apply() -> None:
         pass
 
 
+def _workspace_changed(*_args) -> None:
+    if not _ACTIVE:
+        return
+    if bpy.app.background:
+        try:
+            _apply_to_studio_screens()
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        _schedule_apply()
+
+
+def _region_flag_changed(*_args) -> None:
+    """Undo a stray region toggle on the centre view (N, T, asset shelf, tool header)."""
+    _workspace_changed()
+
+
+def _subscribe_msgbus() -> None:
+    global _MSGBUS_SUBSCRIBED
+    if _MSGBUS_SUBSCRIBED:
+        return
+    try:
+        owner = _MSGBUS_OWNER
+        bpy.msgbus.subscribe_rna(
+            key=(bpy.types.Window, "workspace"),
+            owner=owner,
+            args=(),
+            notify=_workspace_changed,
+            options={"PERSISTENT"},
+        )
+        for attr in (
+            "show_region_ui",
+            "show_region_toolbar",
+            "show_region_tool_header",
+            "show_region_asset_shelf",
+        ):
+            bpy.msgbus.subscribe_rna(
+                key=(bpy.types.SpaceView3D, attr),
+                owner=owner,
+                args=(),
+                notify=_region_flag_changed,
+                options={"PERSISTENT"},
+            )
+        _MSGBUS_SUBSCRIBED = True
+    except Exception:  # noqa: BLE001
+        _MSGBUS_SUBSCRIBED = False
+
+
+def _unsubscribe_msgbus() -> None:
+    global _MSGBUS_SUBSCRIBED
+    if not _MSGBUS_SUBSCRIBED:
+        return
+    try:
+        bpy.msgbus.clear_by_owner(_MSGBUS_OWNER)
+    except Exception:  # noqa: BLE001
+        pass
+    _MSGBUS_SUBSCRIBED = False
+
+
 @bpy.app.handlers.persistent
 def _load_post_handler(_dummy) -> None:
-    if bpy.app.background or not _ACTIVE:
+    if not _ACTIVE:
+        return
+    if bpy.app.background:
+        try:
+            _apply_to_studio_screens()
+        except Exception:  # noqa: BLE001
+            pass
         return
     try:
         _apply_to_studio_screens()
@@ -291,8 +733,7 @@ def register() -> None:
     """Install the load_post hook and apply on register via a timer (idempotent)."""
     global _LOAD_HANDLER, _ACTIVE
     _ACTIVE = True
-    if bpy.app.background:
-        return
+    _subscribe_msgbus()
     if _LOAD_HANDLER is None:
         try:
             if _load_post_handler not in bpy.app.handlers.load_post:
@@ -300,6 +741,12 @@ def register() -> None:
             _LOAD_HANDLER = _load_post_handler
         except Exception:  # noqa: BLE001
             _LOAD_HANDLER = None
+    if bpy.app.background:
+        try:
+            _apply_to_studio_screens()
+        except Exception:  # noqa: BLE001
+            pass
+        return
     try:
         bpy.app.timers.register(_initial_apply, first_interval=_FIRST_DELAY, persistent=True)
     except Exception:  # noqa: BLE001
@@ -311,6 +758,8 @@ def unregister() -> None:
     global _LOAD_HANDLER, _ACTIVE
     _ACTIVE = False
     _PENDING.clear()
+    _NAV_BAR_HIDDEN.clear()
+    _unsubscribe_msgbus()
     handler = _LOAD_HANDLER
     _LOAD_HANDLER = None
     if handler is not None:
@@ -319,3 +768,4 @@ def unregister() -> None:
                 bpy.app.handlers.load_post.remove(handler)
         except Exception:  # noqa: BLE001
             pass
+

@@ -130,6 +130,16 @@ def configure_gizmo(gizmo, obj, scene, *, color, alpha) -> None:
 
 SIZE_COLOR = (0.25, 0.62, 1.0)
 AIM_COLOR = (1.0, 0.55, 0.15)
+# Viewport navigation Gizmo colours (shared with the Studio shell until Step D swaps in
+# Blender's own navigation Gizmo). Kept in the gizmo module so UI modules hold no colour
+# literals.
+NAV_GIZMO_COLOR = (0.78, 0.80, 0.85)
+NAV_GIZMO_ALPHA = 0.85
+NAV_GIZMO_BACKDROP_FILL_ALPHA = 0.72
+NAV_GIZMO_COLOR_HIGHLIGHT = (1.0, 1.0, 1.0)
+NAV_GIZMO_ALPHA_HIGHLIGHT = 1.0
+NAV_GIZMO_LINE_WIDTH = 1.2
+NAV_GIZMO_SCALE_BASIS = 14.0
 
 
 class PLINTH_GT_softbox_size(bpy.types.Gizmo):

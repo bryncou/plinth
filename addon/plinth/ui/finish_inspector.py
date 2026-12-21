@@ -372,22 +372,9 @@ def graph_area(screen):
     """Return the Studio dock that hosts the Shader Editor (the Library dock on the left)."""
     if screen is None:
         return None
-    areas = [area for area in screen.areas if area.type == "VIEW_3D"]
-    if len(areas) != 4:
-        return None
-    rects = [(area.x, area.y, area.width, area.height) for area in areas]
-    roles = studio_core.assign_viewport_roles(rects)
-    if any(role is None for role in roles):
-        roles = [
-            studio_core.ROLE_CENTER,
-            studio_core.ROLE_BOTTOM,
-            studio_core.ROLE_LEFT,
-            studio_core.ROLE_RIGHT,
-        ]
-    for index, role in enumerate(roles):
-        if role == studio_core.ROLE_LEFT:
-            return areas[index]
-    return None
+    from . import screen_contract
+
+    return screen_contract.library_area(screen)
 
 
 def _studio_screens() -> list[Any]:
@@ -458,30 +445,30 @@ def open_graph(context, material) -> bool:
 
 
 def restore_studio_areas() -> int:
-    """Turn Shader Editor docks opened by Open graph back into the Studio viewports."""
+    """Turn the Shader Editor dock opened by Open graph back into the Library area."""
+    from . import screen_contract
+
     restored = 0
     for screen in _studio_screens():
-        areas = list(screen.areas)
-        viewports = [area for area in areas if area.type == "VIEW_3D"]
-        editors = [area for area in areas if area.type == "NODE_EDITOR"]
-        if len(viewports) + len(editors) != 4 or not editors:
+        dock = screen_contract.library_area(screen)
+        if dock is None or dock.type != "NODE_EDITOR":
             continue
-        for area in editors:
-            region = next((item for item in area.regions if item.type == "WINDOW"), None)
-            try:
-                window = None
-                for candidate in bpy.context.window_manager.windows:
-                    if candidate.screen == screen:
-                        window = candidate
-                        break
-                override = {"screen": screen, "area": area, "region": region}
-                if window is not None:
-                    override["window"] = window
-                with bpy.context.temp_override(**override):
-                    area.type = "VIEW_3D"
-                restored += 1
-            except Exception:  # noqa: BLE001
-                continue
+        region = next((item for item in dock.regions if item.type == "WINDOW"), None)
+        try:
+            window = None
+            for candidate in bpy.context.window_manager.windows:
+                if candidate.screen == screen:
+                    window = candidate
+                    break
+            override = {"screen": screen, "area": dock, "region": region}
+            if window is not None:
+                override["window"] = window
+            with bpy.context.temp_override(**override):
+                dock.type = "OUTLINER"  # placeholder; the contract makes it ASSETS
+            screen_contract.apply(screen)
+            restored += 1
+        except Exception:  # noqa: BLE001
+            continue
     return restored
 
 

@@ -13,6 +13,10 @@ from __future__ import annotations
 import math
 from typing import Any
 
+# Neutral sRGB grey for material/colour fallbacks when a colour string cannot be parsed.
+# This is rendering data, not a UI theme colour.
+NEUTRAL_SRGB: tuple[float, float, float] = (0.5, 0.5, 0.5)
+
 
 def clamp01(value: float) -> float:
     return max(0.0, min(1.0, float(value)))

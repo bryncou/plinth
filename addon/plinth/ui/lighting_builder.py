@@ -1405,8 +1405,11 @@ def set_ground_control(
         from ..core import colour as colour_core
 
         raw = (choice or "").strip()
-        rgb = colour_core.hex_to_rgb(raw) if raw else (0.5, 0.5, 0.5)
-        changes["colour"] = tuple(colour_core.srgb_to_linear(c) for c in rgb[:3])
+        if raw:
+            rgb_values = colour_core.hex_to_rgb(raw)
+        else:
+            rgb_values = colour_core.NEUTRAL_SRGB
+        changes["colour"] = tuple(colour_core.srgb_to_linear(c) for c in rgb_values[:3])
         changes["transparent"] = False
     else:
         raise KeyError(f"unknown Ground control {key!r}")

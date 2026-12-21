@@ -17,19 +17,20 @@ from . import (
     defaults,
     draw_hooks,
     finish_inspector,
+    lighting_gizmo,
     panel_whitelist,
     screen_contract,
     studio_draw,
 )
 
 # Colours for the Stage 01 navigation Gizmo (kept until Step D replaces it with Blender's).
-GIZMO_COLOR = (0.78, 0.80, 0.85, 1.0)
-GIZMO_ALPHA = 0.85
-GIZMO_BACKDROP_FILL_ALPHA = 0.72
-GIZMO_COLOR_HIGHLIGHT = (1.0, 1.0, 1.0, 1.0)
-GIZMO_ALPHA_HIGHLIGHT = 1.0
-GIZMO_LINE_WIDTH = 1.2
-GIZMO_SCALE_BASIS = 14.0
+GIZMO_COLOR = (*lighting_gizmo.NAV_GIZMO_COLOR, 1.0)
+GIZMO_ALPHA = lighting_gizmo.NAV_GIZMO_ALPHA
+GIZMO_BACKDROP_FILL_ALPHA = lighting_gizmo.NAV_GIZMO_BACKDROP_FILL_ALPHA
+GIZMO_COLOR_HIGHLIGHT = (*lighting_gizmo.NAV_GIZMO_COLOR_HIGHLIGHT, 1.0)
+GIZMO_ALPHA_HIGHLIGHT = lighting_gizmo.NAV_GIZMO_ALPHA_HIGHLIGHT
+GIZMO_LINE_WIDTH = lighting_gizmo.NAV_GIZMO_LINE_WIDTH
+GIZMO_SCALE_BASIS = lighting_gizmo.NAV_GIZMO_SCALE_BASIS
 
 _OVERRIDE = None
 _TEMPLATE_ACTIVE = False
@@ -99,6 +100,23 @@ def _restore_viewport_info() -> None:
 @bpy.app.handlers.persistent
 def _exit_pre_handler(_dummy) -> None:
     _restore_viewport_info()
+
+
+@bpy.app.handlers.persistent
+def _exit_teardown_handler(_dummy) -> None:
+    """Restore Blender's stock panels/headers on exit before bundled add-ons unregister.
+
+    While Studio is active ``bl_app_override`` unregisters the stock Properties panels (the
+    whitelist filter) and the studio classes are unregistered. Blender does not call an app
+    template's unregister() on quit in headless runs, so the bundled Cycles add-on's
+    ``unregister`` would fail on its own missing ``RENDER_PT_context`` class. Tearing the
+    Studio override down at ``exit_pre`` puts every class back first.
+    """
+    try:
+        _teardown_studio_ui()
+    except Exception:  # noqa: BLE001 - never block Blender exit
+        pass
+
 
 
 def is_studio_mode() -> bool:
@@ -396,19 +414,9 @@ def _restore_stock_headers() -> None:
 
 def _apply_space_studio(space, *, rendered: bool) -> None:
     space.shading.type = "RENDERED" if rendered else "SOLID"
-    for flag in (
-        "show_region_header",
-        "show_region_tool_header",
-        "show_region_toolbar",
-        "show_region_ui",
-        "show_region_asset_shelf",
-        "show_region_hud",
-    ):
-        if hasattr(space, flag):
-            try:
-                setattr(space, flag, False)
-            except (AttributeError, TypeError):
-                pass
+    # Region visibility flags (header, HUD, tool shelf, sidebar, asset shelf) are owned by
+    # screen_contract.apply: show_region_hud crashes without a window context in headless
+    # runs and show_region_asset_shelf is only safely toggled by Blender's region operator.
     overlay = getattr(space, "overlay", None)
     if overlay is not None:
         overlay.show_overlays = bool(rendered)
@@ -878,11 +886,20 @@ def apply_active_scene_defaults() -> None:
             pass
 
 
+def _ensure_exit_teardown_handler() -> None:
+    try:
+        if _exit_teardown_handler not in bpy.app.handlers.exit_pre:
+            bpy.app.handlers.exit_pre.append(_exit_teardown_handler)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _setup_studio_ui() -> None:
     _setup_override()
     _patch_stock_headers()
     _register_studio_classes()
     _register_keymaps()
+    _ensure_exit_teardown_handler()
 
 
 def _teardown_studio_ui() -> None:

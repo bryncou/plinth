@@ -98,13 +98,20 @@ def _structure(snapshot: dict) -> dict:
                 "areas": [
                     {
                         "type": area["type"],
+                        "ui_type": area.get("ui_type"),
                         "shading": area.get("shading"),
+                        "view_perspective": area.get("view_perspective"),
                         "show_region_header": area.get("show_region_header"),
                         "show_region_tool_header": area.get("show_region_tool_header"),
                         "show_region_toolbar": area.get("show_region_toolbar"),
                         "show_region_ui": area.get("show_region_ui"),
+                        "show_region_asset_shelf": area.get("show_region_asset_shelf"),
+                        "show_region_hud": area.get("show_region_hud"),
                         "show_overlays": area.get("show_overlays"),
                         "show_gizmo": area.get("show_gizmo"),
+                        "display_mode": area.get("display_mode"),
+                        "context": area.get("context"),
+                        "use_pin_id": area.get("use_pin_id"),
                     }
                     for area in screen["areas"]
                 ],
@@ -169,21 +176,53 @@ def test_committed_startup_has_studio_shell_sample_scene_and_defaults() -> None:
     assert screen["show_fullscreen"] is False
     assert screen["show_statusbar"] is False
     areas = screen["areas"]
-    assert [area["type"] for area in areas] == ["VIEW_3D"] * 4
-    # No stock header, toolbar, N-panel, grid or overlay chrome visible.
-    for area in areas:
-        assert area["show_region_header"] is False
-        assert area["show_region_tool_header"] is False
-        assert area["show_region_toolbar"] is False
-        assert area["show_region_ui"] is False
-        assert area["show_overlays"] is False
-    # Saved order from tools/make_startup.py: centre, bottom, left, right.
-    center, bottom, left, right = areas
+    # Stage 01b layout: the only VIEW_3D is the centre image; the left full-height area is
+    # the Library placeholder (screen_contract turns it into the Asset Browser in the GUI),
+    # the top-right area is the Scene Outliner and the bottom-right one is Properties.
+    assert [area["type"] for area in areas] == [
+        "VIEW_3D",
+        "OUTLINER",
+        "PROPERTIES",
+        "OUTLINER",
+    ]
+    assert [area["ui_type"] for area in areas] == [
+        "VIEW_3D",
+        "OUTLINER",
+        "PROPERTIES",
+        "OUTLINER",
+    ]
+    assert sum(1 for area in areas if area["type"] == "VIEW_3D") == 1
+    center, library, project, scene = areas
+    # Centre: camera view, header + HUD shown, no tool shelf/sidebar/asset shelf. (Rendered
+    # shading is in the contract, but headless Blender falls back to Solid on load.)
+    assert center["view_perspective"] == "CAMERA"
+    assert center["show_region_header"] is True
+    assert center["show_region_hud"] is True
+    assert center["show_region_tool_header"] is False
+    assert center["show_region_toolbar"] is False
+    assert center["show_region_ui"] is False
+    assert center["show_region_asset_shelf"] is False
+    assert center["show_overlays"] is False
     assert center["show_gizmo"] is True
-    assert all(area["show_gizmo"] is False for area in (bottom, left, right))
-    assert center["width"] > left["width"] and center["width"] > right["width"]
-    assert bottom["height"] < center["height"]
-    assert left["x"] < center["x"] < right["x"]
+    # Library placeholder: leftmost, full height, Outliner View Layer defaults.
+    assert library["show_region_header"] is True
+    assert library["display_mode"] == "VIEW_LAYER"
+    assert library["x"] == 0
+    assert library["height"] >= center["height"] - 1
+    assert center["width"] > library["width"]
+    # Project Properties: right column, bottom, Scene context, unpinned.
+    assert project["show_region_header"] is True
+    assert project["context"] == "SCENE"
+    assert project["use_pin_id"] is False
+    assert project["x"] > center["x"]
+    # Scene Outliner: right column top, View Layer mode, 35% of the right column height.
+    assert scene["show_region_header"] is True
+    assert scene["display_mode"] == "VIEW_LAYER"
+    assert scene["x"] == project["x"]
+    assert scene["y"] > project["y"]
+    assert scene["height"] < project["height"]
+    top_share = scene["height"] / float(scene["height"] + project["height"])
+    assert abs(top_share - 0.35) < 0.03, top_share
 
 
 def test_regenerating_startup_is_deterministic_and_matches_committed() -> None:
@@ -198,4 +237,9 @@ def test_regenerating_startup_is_deterministic_and_matches_committed() -> None:
     committed = _inspect(ADDON_TEMPLATE / "startup.blend")
     assert _structure(first) == _structure(committed)
     first_studio = next(screen for screen in first["screens"] if screen["name"] == "Studio")
-    assert [area["type"] for area in first_studio["areas"]] == ["VIEW_3D"] * 4
+    assert [area["type"] for area in first_studio["areas"]] == [
+        "VIEW_3D",
+        "OUTLINER",
+        "PROPERTIES",
+        "OUTLINER",
+    ]

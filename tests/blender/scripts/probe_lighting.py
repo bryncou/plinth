@@ -1152,7 +1152,6 @@ def check_library_lighting_tab(module_name: str, core, builder) -> None:
     """Review item 7: Library -> Lighting lists the six presets, thumbnails and click/drop apply."""
     library_core = importlib.import_module(f"{module_name}.core.library")
     ui_library = importlib.import_module(f"{module_name}.ui.library")
-    panel = importlib.import_module(f"{module_name}.ui.library_panel")
     scene = _reset()
     _sphere(scene)
     ui_library.invalidate_index()
@@ -1173,10 +1172,10 @@ def check_library_lighting_tab(module_name: str, core, builder) -> None:
         # The preview is the thumbnail PNG's pixels, not a flat swatch or linearised copy.
         assert len(set(preview.rgba)) > 16, (asset.name, "flat preview")
         assert ui_library.lighting_thumbnail_path(asset.preset_id).is_file(), asset.preset_id
-    # Drag/drop of a preset onto the viewport runs plinth.apply_studio_preset and frames the
-    # model; headless there is no window, so framing is a safe no-op.
+    # Applying a preset from the Library runs plinth.apply_studio_preset; headless there is
+    # no window, so framing is a safe no-op.
     preset = next(asset for asset in presets if asset.preset_id == "clean_white")
-    panel._drop_from_panel(bpy.context, object(), preset.key)
+    assert bpy.ops.plinth.apply_studio_preset(preset_id=preset.preset_id) == {"FINISHED"}
     assert len(builder.softbox_objects(scene)) == 3, builder.softbox_objects(scene)
     assert scene.get(core.KEY_PRESET_ID) or scene.world is not None
     frame = builder.frame_model_in_viewports(bpy.context)
