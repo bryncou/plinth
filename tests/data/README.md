@@ -20,7 +20,10 @@ python tests/data/gen_cad.py --out-dir tests/data
 | `simple_box.step` | One 100 × 60 × 40 mm box with a single CAD colour. |
 | `simple_box.igs` | The same box exported as IGES (mm) to exercise the IGES reader path. |
 | `assembly_colours.step` | Nested assembly: 4 Empty assemblies, 12 parts, 9 shared definitions, per-part colours, per-face colours and four `Clamp` instances sharing one definition. |
-| `units_inch.step` | 4 × 3 × 2 mm geometry written in a STEP file declared in inches (`4/25.4` inch), exercising unit conversion on import. |
-| `fillets_smooth.step` | Filleted 100 mm cube with a 10 mm radius for smooth-shading and mesh-quality tests. |
+| `units_inch.step` | Real 4 × 3 × 2 inch block (101.6 × 76.2 × 50.8 mm expected), exercising inch conversion. |
+| `units_cm.step` | Real 10 × 5 × 2 cm block (100 × 50 × 20 mm expected). |
+| `units_m.step` | Real 0.5 × 0.2 × 0.1 m block (500 × 200 × 100 mm expected). |
+| `offset_part.step` | Box at X 500, Y −200, Z 75 mm, for placement grounding/centring and original-root-matrix tests. |
+| `fillets_smooth.step` | Filleted 100 mm cube with a 10 mm radius for smooth-shading, welding, sharp-edge and mesh-quality tests. |
 | `big_assembly.step` | 50 rows × 100 parts = 5,000 part instances over 10 tile prototypes, for performance and hierarchy tests. |
 | `expected.json` | Independent expected values consumed by the tests. |

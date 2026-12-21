@@ -96,7 +96,16 @@ def handle_request(
     except Exception as exc:  # noqa: BLE001
         message = str(exc) or exc.__class__.__name__
         code = "import_failed"
-        if isinstance(exc, FileNotFoundError):
+        lowered = message.lower()
+        memory_failure = (
+            isinstance(exc, MemoryError)
+            or "bad_alloc" in lowered
+            or "cannot allocate" in lowered
+            or "memoryerror" in lowered
+        )
+        if memory_failure:
+            code = "out_of_memory"
+        elif isinstance(exc, FileNotFoundError):
             code = "not_found"
         elif exc.__class__.__name__ == "CadImportError":
             code = "import_failed"

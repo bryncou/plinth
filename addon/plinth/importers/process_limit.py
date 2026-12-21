@@ -48,14 +48,17 @@ def memory_limit_mb() -> int:
 def _posix_preexec(limit_bytes: int):
     def _set_limits() -> None:
         try:
-            import resource
-
-            _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+            resource: Any = __import__("resource")
+            rlimit_as = getattr(resource, "RLIMIT_AS", None)
+            if rlimit_as is None:
+                return
+            _soft, hard = resource.getrlimit(rlimit_as)
             target = limit_bytes
-            if hard != resource.RLIM_INFINITY:
+            infinite = getattr(resource, "RLIM_INFINITY", -1)
+            if hard != infinite:
                 target = min(target, hard)
             try:
-                resource.setrlimit(resource.RLIMIT_AS, (target, hard))
+                resource.setrlimit(rlimit_as, (target, hard))
             except (ValueError, OSError):
                 pass
         except Exception:  # noqa: BLE001
@@ -97,7 +100,11 @@ def kill_process_tree(process: subprocess.Popen[Any] | None) -> None:
             pass
     else:
         try:
-            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            killpg = getattr(os, "killpg", None)
+            getpgid = getattr(os, "getpgid", None)
+            sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+            if killpg is not None and getpgid is not None:
+                killpg(getpgid(process.pid), sigkill)
         except Exception:  # noqa: BLE001
             pass
     try:
