@@ -260,7 +260,7 @@ def _brush_direction_control() -> Control:
         minimum=0.0,
         maximum=1.0,
         choices=(("linear", "Linear"), ("radial", "Radial")),
-        description="Direction of the brushed streaks: linear (along UV) or radial about Z",
+        description="Direction of the brushed streaks: linear (parallel to Z) or radial about Z",
     )
 
 
@@ -318,7 +318,7 @@ def _build_types() -> tuple[FinishType, ...]:
         summary="Light-scattering plastic that glows when backlit",
         basic=(
             _colour("colour", "Colour", (0.92, 0.92, 0.88), "Scattering colour"),
-            _percent("pass_through", "Light pass-through", 65.0, "How much light scatters through"),
+            _percent("pass_through", "Light pass-through", 95.0, "How much light scatters through"),
             _toggle("thin_wall", "Thin wall", True, "Treat thin walls as one translucent skin"),
         ),
         advanced=(
@@ -370,8 +370,8 @@ def _build_types() -> tuple[FinishType, ...]:
                 show_in_inspector=False,
             ),
             _brush_direction_control(),
-            _percent("brush_strength", "Brush strength", 55.0, "Anisotropy of the streaks"),
-            _percent("gloss", "Gloss", 75.0, "0 = matte, 100 = mirror"),
+            _percent("brush_strength", "Brush strength", 100.0, "Anisotropy of the streaks"),
+            _percent("gloss", "Gloss", 55.0, "0 = matte, 100 = mirror"),
         ),
         advanced=(
             _angle("rotation", "Rotation", 0.0),
@@ -384,13 +384,13 @@ def _build_types() -> tuple[FinishType, ...]:
         label="Anodised",
         summary="Anodised aluminium: coloured metal with a thin coat",
         basic=(
-            _colour("colour", "Colour", (0.75, 0.76, 0.78), "Anodised colour"),
-            _percent("gloss", "Gloss", 70.0, "0 = matte, 100 = mirror"),
+            _colour("colour", "Colour", (0.045, 0.14, 0.42), "Anodised colour"),
+            _percent("gloss", "Gloss", 55.0, "0 = matte, 100 = satin polish"),
             _toggle("bead_blast", "Bead-blast", False, "Adds a fine bead-blasted micro texture"),
         ),
         advanced=(
-            _percent("coat_weight", "Coat", 60.0, "Thin oxide coat weight"),
-            _percent("coat_roughness", "Coat roughness", 10.0),
+            _percent("coat_weight", "Coat", 25.0, "Thin oxide coat weight"),
+            _percent("coat_roughness", "Coat roughness", 35.0),
             _control("ior", "IOR", KIND_FLOAT, 1.50, minimum=1.0, maximum=2.0),
         ),
     )
@@ -675,12 +675,13 @@ class FinishSpec:
     def resolved_params(self) -> dict[str, Any]:
         """Return every control key, filling defaults for controls the spec omits.
 
-        A metal ``preset`` writes its colour, gloss and edge tint into the other
-        controls unless the Finish names those controls explicitly.
+        A metal ``preset`` named by the Finish writes its colour, gloss and edge tint
+        into the other controls unless the Finish names those controls explicitly.
+        A Finish that does not name a preset keeps the finish type's own defaults.
         """
         params = type_defaults(self.type)
         params.update(self.params)
-        preset_key = params.get("preset")
+        preset_key = self.params.get("preset")
         if isinstance(preset_key, str) and preset_key in METAL_PRESET_BY_KEY:
             written = preset_socket_defaults(self.type, preset_key)
             finish = self.finish_type

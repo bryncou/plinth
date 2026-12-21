@@ -182,6 +182,12 @@ def build_shader_ball_scene():
     area_light("Shader Ball Key", (-0.42, -0.50, 0.55), 0.55, 24.0)
     area_light("Shader Ball Fill", (0.55, -0.40, 0.30), 0.80, 5.0, (0.94, 0.96, 1.0))
     area_light("Shader Ball Rim", (0.10, 0.55, 0.42), 0.35, 55.0)
+    # Backlight behind the ball, hidden except for the Translucent backlit check tile.
+    backlight = area_light(
+        "Shader Ball Backlight", (0.0, 0.20, 0.07), 0.16, 28.0, (1.0, 0.94, 0.86)
+    )
+    backlight.hide_render = True
+    backlight.hide_viewport = True
 
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
@@ -204,6 +210,14 @@ def build_shader_ball_scene():
     scene.render.image_settings.color_depth = "8"
     scene.render.image_settings.compression = 60
     return scene, ball
+
+
+def set_backlight(scene, enabled: bool) -> None:
+    """Show or hide the backlight behind the shader ball for the backlit check tile."""
+    light = scene.objects.get("Shader Ball Backlight")
+    if light is None:
+        raise RuntimeError("shader ball scene has no Shader Ball Backlight")
+    light.hide_render = not enabled
 
 
 def render_material(scene, ball, material, path: Path, *, size: int, samples: int) -> None:
@@ -237,21 +251,13 @@ def set_asset_preview(material, png_path: Path) -> tuple[int, int]:
     return width, height
 
 
-# Representative settings for the type tiles so the sheet reads at phone size: colours
-# where the shipped default is near-white, full brush strength so linear brushing is
-# visible, and deep scattering on the translucent tile. Every control used here is a
-# shipped Basic control; the node graphs are the shipped type graphs unchanged.
-_TYPE_TILE_PARAMS = {
-    "plastic": {"colour": (0.36, 0.39, 0.45)},
-    "translucent": {"colour": (0.86, 0.52, 0.34), "pass_through": 95.0},
-    "brushed_metal": {"brush_strength": 100.0, "gloss": 55.0},
-    "paint": {"colour": (0.11, 0.24, 0.46)},
-    "emissive": {"colour": (1.0, 0.72, 0.36)},
-}
-
-
 def _type_tile_specs(core):
-    """Return ``(label, FinishSpec)`` for every type plus the physical-sanity checks."""
+    """Return ``(label, FinishSpec)`` for every type plus the physical-sanity checks.
+
+    Every finish type is rendered at its shipped defaults; only the explicit check
+    tiles (Gloss 0, Gloss 100, Chrome, Brushed radial, Translucent backlit) vary a
+    control or the lighting.
+    """
     tiles: list[tuple[str, object]] = []
     for finish_type in core.FINISH_TYPES:
         spec = core.FinishSpec(
@@ -259,7 +265,6 @@ def _type_tile_specs(core):
             name=f"Type {finish_type.label}",
             category="Plastics",
             type=finish_type.name,
-            params=dict(_TYPE_TILE_PARAMS.get(finish_type.name, {})),
         )
         tiles.append((finish_type.label, spec))
     tiles.append(
@@ -306,12 +311,18 @@ def _type_tile_specs(core):
                 name="Brushed Radial",
                 category="Metals",
                 type="brushed_metal",
-                params={
-                    "preset": "aluminium",
-                    "brush_direction": 1.0,
-                    "brush_strength": 100.0,
-                    "gloss": 55.0,
-                },
+                params={"brush_direction": 1.0},
+            ),
+        )
+    )
+    tiles.append(
+        (
+            "Translucent backlit",
+            core.FinishSpec(
+                id="check_translucent_backlit",
+                name="Translucent Backlit",
+                category="Plastics",
+                type="translucent",
             ),
         )
     )
@@ -332,7 +343,7 @@ def save_types_scene(scene, ball, materials, path: Path) -> dict:
 
     template_mesh = ball.data.copy()
     for obj in list(scene.objects):
-        if obj.name in {"Shader Ball", "Shader Ball Plinth"}:
+        if obj.name in {"Shader Ball", "Shader Ball Plinth", "Shader Ball Backlight"}:
             bpy.data.objects.remove(obj, do_unlink=True)
     # The fixture holds only the twelve type materials and the studio set: drop the library
     # materials appended for the thumbnail renders and their now-unused images/groups.
@@ -445,10 +456,12 @@ def main() -> int:
             type_materials.append((label, material))
         if skip_sheets:
             continue
+        set_backlight(scene, spec.id == "check_translucent_backlit")
         tile_path = tiles_dir / f"{spec.id}.png"
         render_material(scene, ball, material, tile_path, size=tile_size, samples=tile_samples)
         tiles.append((label, str(tile_path)))
         print(f"[render_thumbnails] tile {spec.id}: {tile_path}", flush=True)
+    set_backlight(scene, False)
 
     if not skip_sheets:
         types_info = make_finish_sheets.contact_sheet(

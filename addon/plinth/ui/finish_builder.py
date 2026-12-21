@@ -146,6 +146,42 @@ def _mix_vector(tree, factor: Any, first: Any, second: Any):
     return _mix_output(node, "VECTOR")
 
 
+def _mix_value(tree, factor: Any, first: Any, second: Any):
+    node = tree.nodes.new("ShaderNodeMix")
+    node.data_type = "FLOAT"
+    node.blend_type = "MIX"
+    _link(tree, factor, _mix_socket(node, "Factor", "VALUE"))
+    _link(tree, first, _mix_socket(node, "A", "VALUE"))
+    _link(tree, second, _mix_socket(node, "B", "VALUE"))
+    return _mix_output(node, "VALUE")
+
+
+def _separate_xyz(tree, vector: Any):
+    node = tree.nodes.new("ShaderNodeSeparateXYZ")
+    _link(tree, vector, _input(node, "Vector"))
+    return node
+
+
+def _combine_xyz(tree, x: Any, y: Any, z: Any):
+    node = tree.nodes.new("ShaderNodeCombineXYZ")
+    _link(tree, x, _input(node, "X"))
+    _link(tree, y, _input(node, "Y"))
+    _link(tree, z, _input(node, "Z"))
+    return node.outputs["Vector"]
+
+
+def _vector_math(tree, operation: str, first: Any, second: Any = None):
+    node = tree.nodes.new("ShaderNodeVectorMath")
+    node.operation = operation
+    _link(tree, first, node.inputs[0])
+    if second is not None:
+        _link(tree, second, node.inputs[1])
+    value = _output_or_none(node, "Value")
+    if value is not None and value.enabled:
+        return value
+    return node.outputs["Vector"]
+
+
 def _object_coords(tree):
     node = tree.nodes.new("ShaderNodeTexCoord")
     return node.outputs["Object"]
@@ -255,8 +291,10 @@ def _graph_translucent(tree, gin, gout) -> None:
         _percent_to_unit(tree, gin.outputs["Light pass-through"]),
         _input(shader, "Subsurface Weight"),
     )
-    _input(shader, "Subsurface Radius").default_value = (1.0, 1.0, 1.0)
-    _input(shader, "Subsurface Scale").default_value = 0.02
+    # A warm, fairly long scattering radius (metres after scale) lets light cross a
+    # product-sized wall and exit as a backlit glow instead of staying in the surface.
+    _input(shader, "Subsurface Radius").default_value = (1.0, 0.72, 0.5)
+    _input(shader, "Subsurface Scale").default_value = 0.05
     _input(shader, "Subsurface IOR").default_value = 1.4
     _input(shader, "Roughness").default_value = 0.28
     _link(
@@ -315,12 +353,8 @@ def _graph_brushed_metal(tree, gin, gout) -> None:
     shader = _principled(tree)
     _link(tree, gin.outputs["Colour"], _input(shader, "Base Color"))
     _input(shader, "Metallic").default_value = 1.0
-    _link(tree, _glossy_roughness(tree, gin.outputs["Gloss"]), _input(shader, "Roughness"))
-    _link(
-        tree,
-        _percent_to_unit(tree, gin.outputs["Brush strength"]),
-        _input(shader, "Anisotropic"),
-    )
+    brush = _percent_to_unit(tree, gin.outputs["Brush strength"])
+    _link(tree, brush, _input(shader, "Anisotropic"))
     _link(
         tree,
         _map_range(tree, gin.outputs["Rotation"], 0.0, 360.0, 0.0, 1.0),
@@ -332,19 +366,76 @@ def _graph_brushed_metal(tree, gin, gout) -> None:
         _input(shader, "Specular IOR Level"),
     )
     _link(tree, _percent_to_unit(tree, gin.outputs["Coat"]), _input(shader, "Coat Weight"))
-    # Brush direction: 0 = linear along the UV map, 1 = radial about the object Z axis.
-    # The factor comes from a Compare-style Math node so changing the socket default
-    # only changes a value, never the graph.
-    uv_tangent = tree.nodes.new("ShaderNodeTangent")
-    uv_tangent.direction_type = "UV_MAP"
-    radial_tangent = tree.nodes.new("ShaderNodeTangent")
-    radial_tangent.direction_type = "RADIAL"
-    radial_tangent.axis = "Z"
+    # Brush direction: 0 = linear streaks parallel to object Z, 1 = concentric/radial
+    # streaks about object Z. The factor comes from a Compare-style Math node so
+    # changing the socket default only changes a value, never the graph.
     radial_mask = _math(tree, "GREATER_THAN", gin.outputs["Brush direction"], 0.5)
-    tangent = _mix_vector(
-        tree, radial_mask, uv_tangent.outputs["Tangent"], radial_tangent.outputs["Tangent"]
+    coords = tree.nodes.new("ShaderNodeTexCoord")
+    obj = coords.outputs["Object"]
+    obj_normal = coords.outputs["Normal"]
+    sep = _separate_xyz(tree, obj)
+    # Linear tangent: object Z projected onto the surface tangent plane.
+    z_axis = _combine_xyz(tree, 0.0, 0.0, 1.0)
+    dot_z = _vector_math(tree, "DOT_PRODUCT", z_axis, obj_normal)
+    dot_vector = _combine_xyz(tree, dot_z, dot_z, dot_z)
+    linear_tangent = _vector_math(
+        tree,
+        "NORMALIZE",
+        _vector_math(
+            tree,
+            "SUBTRACT",
+            z_axis,
+            _vector_math(tree, "MULTIPLY", obj_normal, dot_vector),
+        ),
     )
+    # Radial tangent: azimuthal direction around object Z, (-y, x, 0).
+    radial_tangent = _vector_math(
+        tree,
+        "NORMALIZE",
+        _combine_xyz(
+            tree,
+            _math(tree, "MULTIPLY", sep.outputs["Y"], -1.0),
+            sep.outputs["X"],
+            0.0,
+        ),
+    )
+    tangent = _mix_vector(tree, radial_mask, linear_tangent, radial_tangent)
     _link(tree, tangent, _input(shader, "Tangent"))
+    # Fine brushing noise: straight streaks parallel to Z for linear, rings of
+    # constant radius for radial about Z. Both are evaluated and mixed by a factor,
+    # so changing the Brush direction socket default never relinks or recompiles.
+    linear_vec = _combine_xyz(
+        tree,
+        _math(tree, "MULTIPLY", sep.outputs["X"], 700.0),
+        _math(tree, "MULTIPLY", sep.outputs["Y"], 700.0),
+        _math(tree, "MULTIPLY", sep.outputs["Z"], 2.0),
+    )
+    radius = _vector_math(
+        tree,
+        "LENGTH",
+        _combine_xyz(tree, sep.outputs["X"], sep.outputs["Y"], 0.0),
+    )
+    radial_vec = _combine_xyz(
+        tree,
+        _math(tree, "MULTIPLY", radius, 900.0),
+        _math(tree, "MULTIPLY", sep.outputs["Z"], 4.0),
+        0.0,
+    )
+    linear_height = _noise(tree, linear_vec, 1.0, detail=2.0, roughness=0.55)
+    radial_height = _noise(tree, radial_vec, 1.0, detail=2.0, roughness=0.55)
+    height = _mix_value(tree, radial_mask, linear_height, radial_height)
+    # Streaks vary the roughness and add a fine bump so they read at product scale.
+    streak = _map_range(tree, height, 0.0, 1.0, 0.0, 0.22)
+    roughness = _math(
+        tree,
+        "ADD",
+        _glossy_roughness(tree, gin.outputs["Gloss"]),
+        _math(tree, "MULTIPLY", streak, brush),
+        clamp=True,
+    )
+    _link(tree, roughness, _input(shader, "Roughness"))
+    bump_strength = _math(tree, "MULTIPLY", brush, 0.6)
+    _link(tree, _bump(tree, height, bump_strength, 0.0004), _input(shader, "Normal"))
     _link(tree, shader.outputs[0], _input(gout, "Surface"))
 
 
@@ -352,7 +443,13 @@ def _graph_anodised(tree, gin, gout) -> None:
     shader = _principled(tree)
     _link(tree, gin.outputs["Colour"], _input(shader, "Base Color"))
     _input(shader, "Metallic").default_value = 1.0
-    _link(tree, _glossy_roughness(tree, gin.outputs["Gloss"]), _input(shader, "Roughness"))
+    # Anodised aluminium is a satin oxide layer over coloured metal: keep the gloss range
+    # away from a mirror (0.85..0.18 roughness) so it never reads as polished chrome.
+    _link(
+        tree,
+        _map_range(tree, gin.outputs["Gloss"], 0.0, 100.0, 0.85, 0.18),
+        _input(shader, "Roughness"),
+    )
     _link(
         tree,
         _percent_to_unit(tree, gin.outputs["Coat"]),

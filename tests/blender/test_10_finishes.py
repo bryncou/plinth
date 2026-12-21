@@ -68,6 +68,19 @@ def test_finishes_probe() -> None:
             print(f"[finishes] {line}")
 
 
+def test_finish_types_show_brush_direction_and_translucency() -> None:
+    """Brushed linear vs radial differs; Translucent default transmits backlight."""
+    script = scripts_dir() / "probe_finish_appearance.py"
+    result = run_blender_script(script, extension_module(), timeout=300)
+    output = _output(result)
+    assert result.returncode == 0, f"appearance probe exited {result.returncode}\n{output}"
+    assert "FINISH_APPEARANCE_OK" in output, output
+    assert "Traceback" not in output, output
+    for line in output.splitlines():
+        if line.startswith("FINISH_APPEARANCE_"):
+            print(f"[finishes] {line}")
+
+
 def test_plinth_to_stock_finish_roundtrip_keeps_graphs_and_render() -> None:
     """Plinth saves 12 typed finishes; stock Blender opens them unchanged and matches."""
     temp = _tmp_dir("plinth-finish-roundtrip-")
