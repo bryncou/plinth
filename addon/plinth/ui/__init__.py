@@ -21,6 +21,7 @@ from . import (
     file_compat,
     file_ops,
     finish_inspector,
+    finish_menus,
     finish_rules,
     image_tab,
     import_ops,
@@ -58,6 +59,7 @@ classes: tuple[type[Any], ...] = (
     *studio_operator_classes,
     *lighting_ops.lighting_operator_classes,
     *finish_inspector.inspector_operator_classes,
+    *finish_menus.finish_menu_operator_classes,
     *finish_rules.finish_rules_operator_classes,
     *drops.drops_operator_classes,
     *library.asset_shelf_classes,
@@ -99,6 +101,7 @@ def unregister() -> None:
     import sys
 
     screen_contract.unregister()
+    finish_menus.detach()
     drop_adapter.unregister()
     project_tabs.unregister()
     scene_tab.unregister()

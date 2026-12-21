@@ -1073,9 +1073,16 @@ def _setup_studio_ui() -> None:
     _register_studio_classes()
     _register_keymaps()
     _ensure_exit_teardown_handler()
+    # Step C item 2: the finish right-click entries live only while Studio is active.
+    from . import finish_menus
+
+    finish_menus.attach()
 
 
 def _teardown_studio_ui() -> None:
+    from . import finish_menus
+
+    finish_menus.detach()
     _restore_stock_panels()
     _unregister_keymaps()
     _unregister_studio_classes()
