@@ -1,0 +1,38 @@
+{
+  "generator": "hand-derived from tests/data/gen_cad.py (part colours) and plinth.core.rules.DEFAULT_RULE_SET; the default rules map CAD greys #7F8C8D and #95A5A6 to bead-blasted aluminium and leave every other colour alone",
+  "file": "assembly_colours.step",
+  "rule_set": "Default",
+  "delta_e_method": "ciede2000",
+  "expected_assignments": [
+    {
+      "part": "Bracket",
+      "slot": 0,
+      "cad_colour": "#7F8C8D",
+      "rule": 2,
+      "pattern": "#808080±8",
+      "finish_id": "aluminium_bead_blast",
+      "finish_name": "Bead-blasted Aluminium"
+    },
+    {
+      "part": "Insert",
+      "slot": 0,
+      "cad_colour": "#95A5A6",
+      "rule": 4,
+      "pattern": "#95A5A6±8",
+      "finish_id": "aluminium_bead_blast",
+      "finish_name": "Bead-blasted Aluminium"
+    }
+  ],
+  "expected_unchanged": {
+    "Housing Base": ["#C0392B"],
+    "Housing Cover": ["#F39C12"],
+    "Face Plate": ["#2980B9", "#27AE60", "#8E44AD"],
+    "Clamp 1": ["#D35400"],
+    "Clamp 2": ["#D35400"],
+    "Clamp 3": ["#D35400"],
+    "Clamp 4": ["#D35400"],
+    "Shaft": ["#34495E"],
+    "Gear": ["#16A085"],
+    "Knob": ["#E67E22"]
+  }
+}

@@ -1,0 +1,567 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Headless probe for Stage 04: Library panel data, drag-drop, Finish Rules, stock round trips.
+
+Run as: blender -b --factory-startup --python probe_library.py -- <extension module>
+Prints LIBRARY_PROBE_OK on success; any failed assertion exits non-zero. The stock Blender
+checks (foreign asset library, My Finishes append, rules round trip) run in clean subprocesses
+with fresh user resources so no Plinth code is loaded there.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import bpy
+
+HERE = Path(__file__).resolve().parent
+
+
+def _args() -> list[str]:
+    raw = sys.argv
+    return raw[raw.index("--") + 1 :] if "--" in raw else []
+
+
+def _module_arg() -> str:
+    values = _args()
+    if not values:
+        raise SystemExit("usage: ... -- <extension module>")
+    return values[0]
+
+
+def _sub(module: str, name: str):
+    return importlib.import_module(f"{module}.{name}")
+
+
+def _repo_root() -> Path:
+    return Path(os.environ.get("PLINTH_REPO_ROOT") or Path.cwd()).resolve()
+
+
+def _run_stock(script: str, *args: str, timeout: float = 300.0) -> subprocess.CompletedProcess[str]:
+    """Run a stock Blender subprocess with a fresh user dir and no Plinth add-on."""
+    env = os.environ.copy()
+    for key in (
+        "BLENDER_USER_CONFIG",
+        "BLENDER_USER_SCRIPTS",
+        "BLENDER_USER_EXTENSIONS",
+        "BLENDER_USER_DATAFILES",
+        "BLENDER_USER_RESOURCES",
+        "PLINTH_REPO_ROOT",
+        "PLINTH_EXTENSION_MODULE",
+    ):
+        env.pop(key, None)
+    user_dir = Path(tempfile.mkdtemp(prefix="plinth-probe-stock-"))
+    env["BLENDER_USER_RESOURCES"] = str(user_dir)
+    command = [
+        bpy.app.binary_path,
+        "-b",
+        "--factory-startup",
+        "--python-exit-code",
+        "1",
+        "--python",
+        str(HERE / script),
+        "--",
+        *args,
+    ]
+    try:
+        result = subprocess.run(
+            command, env=env, capture_output=True, text=True, timeout=timeout, check=False
+        )
+    finally:
+        shutil.rmtree(user_dir, ignore_errors=True)
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    assert result.returncode == 0, f"stock {script} exited {result.returncode}\n{output}"
+    assert "Traceback" not in output, output
+    return result
+
+
+def _clean_scene() -> None:
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    for material in list(bpy.data.materials):
+        bpy.data.materials.remove(material)
+    for mesh in list(bpy.data.meshes):
+        bpy.data.meshes.remove(mesh)
+
+
+def _cube(name: str, location=(0.0, 0.0, 0.0), materials=()):
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=location)
+    obj = bpy.context.active_object
+    assert obj is not None, (
+        "primitive_cube_add made no object",
+        [o.name for o in bpy.data.objects],
+    )
+    obj.name = name
+    assert obj.name == name, (obj.name, name)
+    for material in materials:
+        obj.data.materials.append(material)
+    return obj
+
+
+def _node_signature(material) -> list[list[str]]:
+    return sorted(
+        [
+            link.from_node.name,
+            link.from_socket.identifier,
+            link.to_node.name,
+            link.to_socket.identifier,
+        ]
+        for link in material.node_tree.links
+    )
+
+
+# ---------------------------------------------------------------------------
+# Checks
+
+
+def check_registration(module: str) -> None:
+    library = _sub(module, "ui.library")
+    finishes = _sub(module, "core.finishes")
+    prefs = bpy.context.preferences.filepaths.asset_libraries
+    entries = {entry.name: entry.path for entry in prefs}
+    assert "Plinth Finishes" in entries, sorted(entries)
+    plinth_path = entries["Plinth Finishes"].replace("\\", "/")
+    assert plinth_path.endswith("assets/finishes.blend"), entries["Plinth Finishes"]
+    assert entries["My Finishes"] == str(library.my_finishes_dir()), entries["My Finishes"]
+    count = len(prefs)
+    assert library.register_asset_libraries() == [], "registering twice must not duplicate"
+    assert len(prefs) == count, len(prefs)
+    removed = library.unregister_asset_libraries()
+    assert sorted(removed) == ["My Finishes", "Plinth Finishes"], removed
+    names = {entry.name for entry in prefs}
+    assert "Plinth Finishes" not in names and "My Finishes" not in names, sorted(names)
+    assert library.register_asset_libraries() == ["Plinth Finishes", "My Finishes"]
+    names = {entry.name for entry in prefs}
+    assert {"Plinth Finishes", "My Finishes"} <= names, sorted(names)
+    index = library.get_index(force=True)
+    plinth = [asset for asset in index.assets if asset.library == "Plinth Finishes"]
+    assert len(plinth) == len(finishes.FINISH_LIBRARY) == 66, len(plinth)
+    for asset in plinth:
+        spec = finishes.FINISH_LIBRARY_BY_ID.get(asset.finish_id)
+        assert spec is not None and spec.name == asset.name, (asset.name, asset.finish_id)
+        assert asset.catalog.startswith("Finishes/"), asset.catalog
+        assert asset.kind == library.library_core.KIND_PLINTH
+        assert library.preview_for(asset.key).valid, f"no preview for {asset.name}"
+    sources = {source.name: source for source in index.sources}
+    assert "Essentials" in sources, sorted(sources)
+    if library.essentials_dir().is_dir():
+        essentials = [asset for asset in index.assets if asset.library == "Essentials"]
+        print("LIBRARY_ESSENTIALS", len(essentials))
+    state = library.state()
+    state.tab = "Finishes"
+    state.search = ""
+    state.catalog = ""
+    state.favourites_only = False
+    assert len(library.visible_assets()) >= 66
+    started = time.perf_counter()
+    results, elapsed_ms = library.library_core.timed_search(library.visible_assets(), "plastic")
+    assert results and elapsed_ms < 100.0, elapsed_ms
+    assert time.perf_counter() - started < 1.0
+    folders = library.folders_for_tab()
+    assert any(
+        folder.library == "Plinth Finishes" and folder.catalog == "Finishes/Plastics"
+        for folder in folders
+    )
+    print("LIBRARY_REGISTERED", len(plinth), "finishes;", "search", round(elapsed_ms, 2), "ms")
+
+
+def check_drops(module: str) -> None:
+    _clean_scene()
+    base = bpy.data.materials.new("BaseMat")
+    part_a = _cube("Part A", (0.0, 0.0, 0.0), [base])
+    part_b = _cube("Part B", (3.0, 0.0, 0.0), [base])
+    slots = [bpy.data.materials.new(f"Slot{index}") for index in range(3)]
+    part_c = _cube("Part C", (6.0, 0.0, 0.0), slots)
+    for index, poly in enumerate(part_c.data.polygons):
+        poly.material_index = 2 if index < 3 else 0
+    bpy.context.view_layer.update()
+
+    # Criterion 1: a drop changes only the target part, and locks it as a manual override.
+    assert bpy.ops.plinth.drop_finish(asset="plastic_white_gloss", object_name="Part A") == {
+        "FINISHED"
+    }
+    assert part_a.data.materials[0].get("plinth_finish_id") == "plastic_white_gloss"
+    assert part_b.data.materials[0] == base
+    assert part_a.get("plinth_finish_locked") is True and not part_b.get("plinth_finish_locked")
+
+    # Criterion 1: multi-slot part - the hit location selects the material slot under the cursor.
+    target_poly = next(poly for poly in part_c.data.polygons if poly.material_index == 2)
+    centre = part_c.matrix_world @ target_poly.center
+    assert bpy.ops.plinth.drop_finish(
+        asset="aluminium_bead_blast", use_hit_location=True, hit_location=tuple(centre)
+    ) == {"FINISHED"}
+    names = [material.name for material in part_c.data.materials]
+    assert names == ["Slot0", "Slot1", "Bead-blasted Aluminium"], names
+
+    # Criterion 3: dropping the same finish 10 times leaves exactly one material with that id.
+    for _ in range(10):
+        bpy.ops.plinth.drop_finish(asset="plastic_white_gloss", object_name="Part A")
+    duplicates = [
+        material.name
+        for material in bpy.data.materials
+        if material.get("plinth_finish_id") == "plastic_white_gloss"
+    ]
+    assert duplicates == ["White Gloss Plastic"], duplicates
+
+    # Criterion 2: Shift-drop (linked) replaces the finish on every part using it.
+    bpy.ops.plinth.drop_finish(asset="plastic_white_gloss", object_name="Part B")
+    assert bpy.ops.plinth.drop_finish(
+        asset="plastic_black_matte", object_name="Part A", mode="linked"
+    ) == {"FINISHED"}
+    assert part_a.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
+    assert part_b.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
+    assert part_c.data.materials[0].name == "Slot0"
+
+    # Criterion 2: Alt-drop (unique) makes one private copy for that part only.
+    assert bpy.ops.plinth.drop_finish(
+        asset="plastic_red_gloss", object_name="Part B", mode="unique"
+    ) == {"FINISHED"}
+    unique = part_b.data.materials[0]
+    assert unique.get("plinth_finish_id") == "plastic_red_gloss"
+    assert unique.get("plinth_unique_copy") is True and unique.name != "Red Gloss Plastic"
+    assert part_a.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
+    unique_copies = [
+        material.name for material in bpy.data.materials if material.get("plinth_unique_copy")
+    ]
+    assert unique_copies == [unique.name], unique_copies
+    assert bpy.data.materials.get("Red Gloss Plastic") is not None
+
+    # Copy/paste finish: Shift-click picks up a finish, the next Shift-click pastes it.
+    assert bpy.ops.plinth.pick_finish(object_name="Part A", face_index=0) == {"FINISHED"}
+    clipboard = json.loads(bpy.context.scene["plinth_finish_clipboard"])
+    assert clipboard["plinth_finish_id"] == "plastic_black_matte"
+    slot0_face = next(poly.index for poly in part_c.data.polygons if poly.material_index == 0)
+    assert bpy.ops.plinth.pick_finish(object_name="Part C", face_index=int(slot0_face)) == {
+        "FINISHED"
+    }
+    assert part_c.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
+    assert part_c.data.materials[2].name == "Bead-blasted Aluminium"
+    assert "plinth_finish_clipboard" not in bpy.context.scene.keys()
+    assert bpy.ops.plinth.drop_finish(asset="plastic_white_gloss", object_name="Part A") == {
+        "FINISHED"
+    }
+    print("LIBRARY_DROPS_OK", duplicates, unique.name)
+
+
+def check_rules(module: str) -> None:
+    import_ops = _sub(module, "ui.import_ops")
+    finish_rules = _sub(module, "ui.finish_rules")
+    rules_core = _sub(module, "core.rules")
+    finishes = _sub(module, "core.finishes")
+    repo = _repo_root()
+    expected = json.loads((repo / "tests" / "data" / "expected_rules.json").read_text("utf-8"))
+    _clean_scene()
+    response = import_ops.import_cad_into_scene(
+        bpy.context,
+        str(repo / "tests" / "data" / "assembly_colours.step"),
+        quality="draft",
+        apply_rules=True,
+    )
+    summary = response["finish_rules"]
+    assert summary["warnings"] == [], summary["warnings"]
+    actual = [
+        {
+            "part": item["part"],
+            "slot": item["slot"],
+            "cad_colour": item["colour"],
+            "rule": item["rule"],
+            "pattern": rules_core.DEFAULT_RULE_SET.rules[item["rule"]].pattern,
+            "finish_id": item["finish_id"],
+            "finish_name": finishes.FINISH_LIBRARY_BY_ID[item["finish_id"]].name,
+        }
+        for item in summary["assignments"]
+    ]
+    assert actual == expected["expected_assignments"], (actual, expected["expected_assignments"])
+    for part_name, colours in expected["expected_unchanged"].items():
+        obj = bpy.data.objects[part_name]
+        names = [material.name for material in obj.data.materials]
+        assert names == [f"CAD {colour}" for colour in colours], (part_name, names, colours)
+
+    # CAD colours are remembered per slot; manual overrides survive Apply Rules Now.
+    assert json.loads(bpy.data.objects["Face Plate"]["plinth_cad_colours"]) == [
+        "#2980B9",
+        "#27AE60",
+        "#8E44AD",
+    ]
+    insert = bpy.data.objects["Insert"]
+    bracket = bpy.data.objects["Bracket"]
+    assert bpy.ops.plinth.drop_finish(asset="plastic_red_gloss", object_name="Insert") == {
+        "FINISHED"
+    }
+    assert insert.get("plinth_finish_locked") is True
+    finish_rules.set_part_locked(bracket, True)
+    report = finish_rules.apply_rules_now(bpy.context)
+    assert insert.data.materials[0].get("plinth_finish_id") == "plastic_red_gloss"
+    assert bracket.data.materials[0].get("plinth_finish_id") == "aluminium_bead_blast"
+    assert sorted(report["skipped_locked"]) == ["Bracket", "Insert"], report["skipped_locked"]
+    assert report["assigned"] == 0, report["assigned"]
+    # Forcing re-applies the rules using the recorded CAD colours and unlocks those parts.
+    forced = finish_rules.apply_rules_now(bpy.context, force=True)
+    assert insert.data.materials[0].get("plinth_finish_id") == "aluminium_bead_blast"
+    assert bracket.data.materials[0].get("plinth_finish_id") == "aluminium_bead_blast"
+    assert forced["assigned"] == 2, forced["assigned"]
+    assert sorted(forced["unlocked"]) == ["Bracket", "Insert"], forced["unlocked"]
+    assert not finish_rules.is_part_locked(insert) and not finish_rules.is_part_locked(bracket)
+    stored = json.loads(bpy.context.scene["plinth_rules_json"])
+    assert stored["plinth_name"] == "Default" and len(stored["plinth_rules"]) == 10
+
+    # Presets: save, load, add a rule, delete.
+    assert bpy.ops.plinth.finish_rules_preset_add(name="Probe Rules") == {"FINISHED"}
+    assert "Probe Rules" in finish_rules.rule_set_names()
+    assert bpy.ops.plinth.finish_rules_set(name="Probe Rules") == {"FINISHED"}
+    assert bpy.context.scene["plinth_rules_set"] == "Probe Rules"
+    assert bpy.ops.plinth.finish_rules_add(
+        match="name", pattern="*Clamp*", target="rubber_black"
+    ) == {"FINISHED"}
+    edited = json.loads(bpy.context.scene["plinth_rules_json"])
+    assert edited["plinth_rules"][-1]["plinth_target"] == "rubber_black"
+    assert bpy.ops.plinth.finish_rules_remove(index=len(edited["plinth_rules"]) - 1) == {"FINISHED"}
+    assert bpy.ops.plinth.finish_rules_preset_remove(name="Probe Rules") == {"FINISHED"}
+    assert "Probe Rules" not in finish_rules.rule_set_names()
+    assert bpy.ops.plinth.finish_rules_set(name="Default") == {"FINISHED"}
+
+    # The import dialog applies rules by default; Simple Box (#4080C0) matches no default rule.
+    assert bpy.ops.plinth.import_cad(
+        filepath=str(repo / "tests" / "data" / "simple_box.step"), quality="draft"
+    ) == {"FINISHED"}
+    box = bpy.data.objects["Simple Box"]
+    assert [material.name for material in box.data.materials] == ["CAD #4080C0"]
+    assert bpy.ops.plinth.finish_rules_apply() == {"FINISHED"}
+    print("LIBRARY_RULES_OK", [(item["part"], item["finish_id"]) for item in actual])
+
+
+def check_foreign_library(module: str) -> None:
+    """Criterion 9: material assets made in stock Blender appear, drop and can be rule targets."""
+    library = _sub(module, "ui.library")
+    finish_rules = _sub(module, "ui.finish_rules")
+    rules_core = _sub(module, "core.rules")
+    prefs = bpy.context.preferences.filepaths.asset_libraries
+    temp = Path(tempfile.mkdtemp(prefix="plinth-foreign-lib-"))
+    try:
+        folder = temp / "Foreign Lab"
+        result = _run_stock("stock_foreign_library.py", str(folder))
+        assert "STOCK_FOREIGN_LIBRARY_OK" in (result.stdout or ""), result.stdout
+        prefs.new(name="Foreign Lab", directory=str(folder))
+        index = library.refresh_library()
+        foreign = [asset for asset in index.assets if asset.library == "Foreign Lab"]
+        assert sorted(asset.name for asset in foreign) == ["Stock Felt", "Stock Vinyl"], foreign
+        for asset in foreign:
+            assert asset.catalog == "Stock/Soft", asset.catalog
+            assert asset.kind == library.library_core.KIND_ASSET
+            assert not asset.finish_id and asset.is_plinth_finish is False
+            assert library.preview_for(asset.key).valid, asset.name
+            assert asset.path.replace("\\", "/").startswith(str(folder).replace("\\", "/"))
+        state = library.state()
+        state.tab = "Finishes"
+        state.search = ""
+        state.catalog = ""
+        state.favourites_only = False
+        visible = {asset.key for asset in library.visible_assets()}
+        assert {"Foreign Lab/Stock Felt", "Foreign Lab/Stock Vinyl"} <= visible
+        folders = library.folders_for_tab()
+        assert any(
+            folder.library == "Foreign Lab" and folder.catalog == "Stock/Soft" for folder in folders
+        )
+
+        _clean_scene()
+        part_one = _cube("Foreign Part 1")
+        part_two = _cube("Foreign Part 2")
+        for _ in range(5):
+            assert bpy.ops.plinth.drop_finish(
+                asset="asset:Foreign Lab/Stock Vinyl", object_name="Foreign Part 1"
+            ) == {"FINISHED"}
+        copies = [
+            material.name
+            for material in bpy.data.materials
+            if material.get("plinth_asset_library") == "Foreign Lab"
+            and material.get("plinth_asset_name") == "Stock Vinyl"
+        ]
+        assert copies == ["Stock Vinyl"], copies
+        assert bpy.ops.plinth.drop_finish(
+            asset="asset:Foreign Lab/Stock Felt", object_name="Foreign Part 2"
+        ) == {"FINISHED"}
+        assert part_one.data.materials[0].get("plinth_asset_name") == "Stock Vinyl"
+        assert part_two.data.materials[0].get("plinth_asset_name") == "Stock Felt"
+        assert part_one.data.materials[0] != part_two.data.materials[0]
+
+        finish_rules.add_rule_to_scene(
+            bpy.context.scene,
+            rules_core.Rule("name", "*Foreign Part 2*", "asset:Foreign Lab/Stock Vinyl"),
+        )
+        summary = finish_rules.apply_rules_now(bpy.context, force=True)
+        assert part_two.data.materials[0].get("plinth_asset_name") == "Stock Vinyl", summary
+        assert summary["warnings"] == [], summary["warnings"]
+        print("LIBRARY_FOREIGN_OK", copies, "dropped 5x once; rule target applied")
+    finally:
+        for entry in list(prefs):
+            if entry.name == "Foreign Lab":
+                prefs.remove(entry)
+        shutil.rmtree(temp, ignore_errors=True)
+        library.refresh_library()
+
+
+def check_my_finishes(module: str) -> None:
+    """Criterion 10: Save to My Finishes round trip through stock Blender (append + render)."""
+    library = _sub(module, "ui.library")
+    temp = Path(tempfile.mkdtemp(prefix="plinth-my-finishes-"))
+    try:
+        _clean_scene()
+        part = _cube("SavePart")
+        starter = bpy.data.materials.new("Part Starter")
+        part.data.materials.append(starter)
+        bpy.context.view_layer.objects.active = part
+        part.select_set(True)
+        assert bpy.ops.plinth.drop_finish(asset="plastic_black_matte", object_name="SavePart") == {
+            "FINISHED"
+        }
+        material = part.data.materials[0]
+        signature = _node_signature(material)
+        assert signature, "the saved finish must have a node graph"
+        assert bpy.ops.plinth.library_save_finish() == {"FINISHED"}
+        index = library.get_index()
+        saved = [
+            asset
+            for asset in index.assets
+            if asset.library == "My Finishes" and asset.name == "Black Matte Plastic"
+        ]
+        assert len(saved) == 1, [
+            asset.name for asset in index.assets if asset.library == "My Finishes"
+        ]
+        asset = saved[0]
+        assert asset.catalog == library.MY_FINISHES_CATALOG_PATH, asset.catalog
+        assert asset.finish_id == "plastic_black_matte"
+        assert library.preview_for(asset.key).valid
+        folder = library.my_finishes_dir()
+        blends = sorted(path.name for path in folder.glob("*.blend"))
+        assert blends == ["Black Matte Plastic.blend"], blends
+        assert (folder / "blender_assets.cats.txt").is_file()
+        signature_file = temp / "signature.json"
+        signature_file.write_text(json.dumps(signature), encoding="utf-8")
+        render_png = temp / "my_finishes_render.png"
+        result = _run_stock(
+            "stock_my_finishes_check.py",
+            str(folder),
+            "Black Matte Plastic",
+            str(signature_file),
+            str(render_png),
+        )
+        lines = [
+            line
+            for line in (result.stdout or "").splitlines()
+            if line.startswith("STOCK_MY_FINISHES_JSON ")
+        ]
+        assert lines, result.stdout
+        info = json.loads(lines[-1].split(" ", 1)[1])
+        assert info["plinth_addons"] == [], info["plinth_addons"]
+        assert info["asset"] is True and info["catalog"] == library.MY_FINISHES_CATALOG_UUID
+        assert info["file"] == "Black Matte Plastic.blend"
+        assert info["preview"] == [256, 256], info["preview"]
+        assert info["signature_matches"] is True, (info["signature"], signature)
+        assert info["nodes"] >= 2 and info["links"] >= 1
+        assert info["render_exists"] is True, info
+        print(
+            "LIBRARY_MY_FINISHES_OK",
+            info["file"],
+            "nodes",
+            info["nodes"],
+            "links",
+            info["links"],
+            "groups",
+            info["node_groups"],
+        )
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+
+
+def check_stock_roundtrip(module: str) -> None:
+    """Criterion 8: rules + lock metadata survive a stock round trip; stock materials load."""
+    library = _sub(module, "ui.library")
+    finish_rules = _sub(module, "ui.finish_rules")
+    rules_core = _sub(module, "core.rules")
+    plinth_props = _sub(module, "ui.plinth_props")
+    compat_core = _sub(module, "core.compat")
+    temp = Path(tempfile.mkdtemp(prefix="plinth-rules-roundtrip-"))
+    try:
+        _clean_scene()
+        rule_part = _cube("RulePart")
+        locked_part = _cube("LockedPart")
+        starter = bpy.data.materials.new("Start")
+        rule_part.data.materials.append(starter)
+        locked_part.data.materials.append(starter)
+        assert bpy.ops.plinth.drop_finish(
+            asset="plastic_white_gloss", object_name="LockedPart"
+        ) == {"FINISHED"}
+        preset = rules_core.RuleSet(
+            name="Round Trip",
+            rules=(rules_core.Rule("name", "*RulePart*", "plastic_black_matte"),),
+        )
+        rules_core.save_rule_preset(finish_rules.presets_dir(), preset)
+        finish_rules.set_scene_rule_set(bpy.context.scene, "Round Trip")
+        fixture = temp / "rules_roundtrip.blend"
+        stock_file = temp / "rules_roundtrip_stock.blend"
+        snapshot_file = temp / "snapshot.json"
+        bpy.ops.wm.save_as_mainfile(filepath=str(fixture))
+        _run_stock("stock_rules_roundtrip.py", str(fixture), str(stock_file), str(snapshot_file))
+        snapshot = json.loads(snapshot_file.read_text("utf-8"))
+        assert snapshot["plinth_addons"] == [], snapshot["plinth_addons"]
+        assert snapshot["rules_set"] == "Round Trip"
+        assert json.loads(snapshot["rules_json"])["plinth_name"] == "Round Trip"
+        assert snapshot["locked"] == {"LockedPart": True}, snapshot["locked"]
+        assert snapshot["part_finish_ids"]["LockedPart"] == "plastic_white_gloss"
+        assert snapshot["part_finish_ids"]["RulePart"] == ""
+        assert snapshot["saved"] is True
+        # Without the preset file, the scene's stored rule set JSON still resolves.
+        rules_core.delete_rule_preset(finish_rules.presets_dir(), "Round Trip")
+        bpy.ops.wm.open_mainfile(filepath=str(stock_file))
+        scene = bpy.context.scene
+        restored = finish_rules.current_rule_set(scene)
+        assert restored.name == "Round Trip" and restored.rules == preset.rules, restored
+        locked = bpy.data.objects["LockedPart"]
+        assert locked.get("plinth_finish_locked") is True and finish_rules.is_part_locked(locked)
+        assert locked.data.materials[0].get("plinth_finish_id") == "plastic_white_gloss"
+        stock_material = bpy.data.objects["RulePart"].data.materials[0]
+        assert stock_material.name == "Stock Vinyl" and not stock_material.get("plinth_finish_id")
+        source = library.source_from_material(stock_material)
+        assert source.material_name == "Stock Vinyl" and not source.is_empty
+        assert library.material_finish_name(stock_material) == "Stock Vinyl"
+        label = plinth_props.material_finish_label(stock_material)
+        assert label == compat_core.CUSTOM_FINISH_LABEL, label
+        colour_hex = finish_rules.material_colour_hex(stock_material)
+        assert colour_hex.startswith("#") and len(colour_hex) == 7, colour_hex
+        summary = finish_rules.apply_rules_now(bpy.context)
+        assert summary["warnings"] == [], summary["warnings"]
+        assert bpy.data.objects["RulePart"].data.materials[0].get("plinth_finish_id") == (
+            "plastic_black_matte"
+        )
+        assert bpy.data.objects["LockedPart"].data.materials[0].get("plinth_finish_id") == (
+            "plastic_white_gloss"
+        )
+        print("LIBRARY_STOCK_ROUNDTRIP_OK", label, colour_hex)
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+
+
+def main() -> int:
+    module = _module_arg()
+    result = bpy.ops.preferences.addon_enable(module=module)
+    assert result == {"FINISHED"}, result
+    check_registration(module)
+    check_drops(module)
+    check_rules(module)
+    check_foreign_library(module)
+    check_my_finishes(module)
+    check_stock_roundtrip(module)
+    print("LIBRARY_PROBE_OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

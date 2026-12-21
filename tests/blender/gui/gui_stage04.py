@@ -1,0 +1,791 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Drive the real GUI Blender through the Stage 04 Library panel and capture screenshots.
+
+Not part of the headless suite: this script needs a visible Blender window (it is launched
+by hand, e.g. on macOS with a display). It enables the extension, opens Plinth Studio, imports
+tests/data/assembly_colours.step with Finish Rules, then drives the GPU Library panel and the
+drop/eyedropper operators with synthetic events (the same handlers the modal input operator
+calls), asserts the resulting material/visibility state, exercises undo/redo, and saves a
+screenshot after each visual step.
+
+Run with::
+
+    PLINTH_WORKER_PYTHON=<worker venv python> PLINTH_REPO_ROOT=<repo> \
+        BLENDER_USER_RESOURCES=<temp dir with the extension installed> \
+        blender --factory-startup --python tests/blender/gui/gui_stage04.py
+
+Environment: PLINTH_GUI_LOG (default /tmp/gui_stage04.log), PLINTH_GUI_SHOTS (default
+/tmp/stage04-shots). The log ends with GUI_DONE on success.
+
+Known capture limitation: in the scripted (unfocused) window the centre Cycles RENDERED
+viewport does not re-render after the programmatic import, so the finish changes are proven
+by the logged material assertions, not by the viewport pixels of the screenshots; the Library
+panel and the status bar (toasts) in the screenshots are live.
+"""
+
+import importlib
+import json
+import os
+import time
+import traceback
+from pathlib import Path
+
+import bpy
+from bpy_extras import view3d_utils
+
+MODULE = os.environ.get("PLINTH_MODULE", "bl_ext.user_default.plinth")
+LOG = Path(os.environ.get("PLINTH_GUI_LOG", "/tmp/gui_stage04.log"))
+SHOTS = Path(os.environ.get("PLINTH_GUI_SHOTS", "/tmp/stage04-shots"))
+REPO = Path(os.environ.get("PLINTH_REPO_ROOT", Path.cwd()))
+STEP_FILE = REPO / "tests" / "data" / "assembly_colours.step"
+
+
+def log(*args):
+    text = " ".join(str(arg) for arg in args)
+    with LOG.open("a", encoding="utf-8") as handle:
+        handle.write(text + "\n")
+
+
+def mod(name):
+    return importlib.import_module(f"{MODULE}.{name}")
+
+
+class Ev:
+    """Stand-in for a bpy event: only the attributes the panel handlers read."""
+
+    def __init__(self, kind, value="PRESS", x=0.0, y=0.0, shift=False, alt=False, text=""):
+        self.type = kind
+        self.value = value
+        self.mouse_x = float(x)
+        self.mouse_y = float(y)
+        self.mouse_region_x = float(x)
+        self.mouse_region_y = float(y)
+        self.shift = shift
+        self.ctrl = False
+        self.alt = alt
+        self.oskey = False
+        self.unicode = text
+
+
+def window():
+    return bpy.context.window_manager.windows[0]
+
+
+def view3d_areas(win):
+    return [area for area in win.screen.areas if area.type == "VIEW_3D"]
+
+
+def main_area(win):
+    return max(view3d_areas(win), key=lambda area: area.width * area.height)
+
+
+def region_of(area):
+    return next(region for region in area.regions if region.type == "WINDOW")
+
+
+class Ctx:
+    """temp_override around the window (and optionally an area) from a timer callback."""
+
+    def __init__(self, area=None):
+        self.area = area
+
+    def __enter__(self):
+        win = window()
+        overrides = {"window": win, "scene": win.scene, "view_layer": win.view_layer}
+        self._cm = bpy.context.temp_override(**overrides)
+        self._cm.__enter__()
+        self._cm2 = None
+        if self.area is not None:
+            self._cm2 = bpy.context.temp_override(
+                **overrides, area=self.area, region=region_of(self.area)
+            )
+            self._cm2.__enter__()
+        return bpy.context
+
+    def __exit__(self, *exc):
+        if self._cm2 is not None:
+            self._cm2.__exit__(*exc)
+        self._cm.__exit__(*exc)
+        return False
+
+
+def left_geometry(win):
+    studio_core = mod("core.studio")
+    areas = view3d_areas(win)
+    assert len(areas) == 4, [area.type for area in win.screen.areas]
+    rects = [(area.x, area.y, area.width, area.height) for area in areas]
+    roles = list(studio_core.assign_viewport_roles(rects))
+    left = areas[roles.index(studio_core.ROLE_LEFT)]
+    return left, region_of(left)
+
+
+def layout_of(win):
+    lp = mod("ui.library_panel")
+    left, region = left_geometry(win)
+    with Ctx(left) as ctx:
+        scale = lp._scale_for(ctx)
+        layout = lp.compute_layout(ctx, region.width, region.height, scale)
+    return left, region, layout
+
+
+def to_window(area, region, lx, ly_top):
+    # Region.x / Region.y are window coordinates of the region's bottom-left corner.
+    return (
+        float(region.x + lx),
+        float(region.y + (region.height - ly_top)),
+    )
+
+
+def center(rect):
+    rx, ry, rw, rh = rect
+    return rx + rw * 0.5, ry + rh * 0.5
+
+
+def redraw(win):
+    with Ctx():
+        try:
+            bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
+        except Exception as exc:  # noqa: BLE001
+            log("redraw_timer failed", repr(exc))
+
+
+def shot(name):
+    win = window()
+    # The centre viewport is Cycles RENDERED shading: redraw a few times over ~2 s so the
+    # viewport render picks up material changes, then two swaps (the screenshot reads the
+    # front buffer, which is one draw behind).
+    for _ in range(30):
+        redraw(win)
+        time.sleep(0.3)
+    redraw(win)
+    redraw(win)
+    path = SHOTS / name
+    with Ctx():
+        result = bpy.ops.screen.screenshot(filepath=str(path))
+    log("SHOT", name, result, path.stat().st_size if path.is_file() else None)
+
+
+def shot_now(name):
+    """Immediate screenshot (no render pump): catches the panel toast right after a drop."""
+    win = window()
+    redraw(win)
+    redraw(win)
+    path = SHOTS / name
+    with Ctx():
+        result = bpy.ops.screen.screenshot(filepath=str(path))
+    log("SHOT", name, result, path.stat().st_size if path.is_file() else None)
+
+
+def handle(event, area=None):
+    """Send one event through library_panel.handle_event (as plinth.inspector_input does)."""
+    lp = mod("ui.library_panel")
+    target = area if area is not None else main_area(window())
+    with Ctx(target) as ctx:
+        return lp.handle_event(ctx, event)
+
+
+def click_panel(win, lx, ly_top, shift=False, alt=False):
+    """Press + release at a panel-local point (top-left origin)."""
+    left, region, _layout = layout_of(win)
+    wx, wy = to_window(left, region, lx, ly_top)
+    handle(Ev("LEFTMOUSE", "PRESS", wx, wy, shift=shift, alt=alt), area=left)
+    handle(Ev("LEFTMOUSE", "RELEASE", wx, wy, shift=shift, alt=alt), area=left)
+
+
+def type_text(text):
+    for char in text:
+        handle(Ev("TEXTINPUT", "PRESS", 0.0, 0.0, text=char))
+
+
+def backspace(count):
+    for _ in range(count):
+        handle(Ev("BACK_SPACE", "PRESS"))
+
+
+def parts():
+    """Every mesh part with its material slots, by object name."""
+    info = {}
+    for obj in window().scene.objects:
+        if obj.type != "MESH" or obj.data is None:
+            continue
+        slots = []
+        for material in obj.data.materials:
+            if material is None:
+                slots.append({"name": "", "finish_id": "", "asset": "", "unique": False})
+                continue
+            slots.append(
+                {
+                    "name": material.name,
+                    "finish_id": str(material.get("plinth_finish_id", "")),
+                    "asset": str(material.get("plinth_asset_name", "")),
+                    "unique": bool(material.get("plinth_unique_copy")),
+                }
+            )
+        info[obj.name] = slots
+    return info
+
+
+def find_drop_point(win, object_name):
+    """Find a window point in the main viewport where a raycast hits ``object_name``."""
+    drops = mod("ui.drops")
+    area = main_area(win)
+    region = region_of(area)
+    rv3d = next(space.region_3d for space in area.spaces if space.type == "VIEW_3D")
+    obj = win.scene.objects.get(object_name)
+    if obj is None:
+        return None
+    step = max(1, len(obj.data.vertices) // 32)
+    corners = [obj.matrix_world @ v.co for v in obj.data.vertices[::step]]
+    candidates = []
+    if corners:
+        avg = sum(corners, corners[0] * 0.0) / len(corners)
+        candidates.append(avg)
+        candidates.extend(corners)
+    with Ctx(area) as ctx:
+        for point in candidates:
+            local = view3d_utils.location_3d_to_region_2d(region, rv3d, point)
+            if local is None:
+                continue
+            if not (4 <= local.x < region.width - 4 and 4 <= local.y < region.height - 4):
+                continue
+            wx = float(region.x + local.x)
+            wy = float(region.y + local.y)
+            hit = drops._hit_under_mouse(ctx, Ev("MOUSEMOVE", "NOTHING", wx, wy))
+            if hit is not None and hit["object"].name == object_name:
+                return wx, wy, hit
+    return None
+
+
+def drag_finish(win, asset_name, object_name, shift=False, alt=False):
+    """Drag a thumbnail from the Library panel onto a part: press, move, release."""
+    left, region, layout = layout_of(win)
+    def matches(asset):
+        return asset.name == asset_name or asset.finish_id == asset_name
+
+    thumb = next((t for t in layout["thumbs"] if matches(t["asset"])), None)
+    if thumb is None:
+        names = [(t["asset"].name, t["asset"].finish_id) for t in layout["thumbs"]]
+        raise AssertionError(f"{asset_name} not in grid: {names}")
+    tx, ty = center(thumb["rect"])
+    wx0, wy0 = to_window(left, region, tx, ty)
+    handle(Ev("LEFTMOUSE", "PRESS", wx0, wy0, shift=shift, alt=alt), area=left)
+    point = find_drop_point(win, object_name)
+    if point is None:
+        raise AssertionError(f"no screen point hits {object_name}")
+    wx1, wy1, hit = point
+    area = main_area(win)
+    handle(Ev("MOUSEMOVE", "NOTHING", wx0 + 16.0, wy0 + 6.0, shift=shift, alt=alt), area=left)
+    handle(Ev("MOUSEMOVE", "NOTHING", wx1, wy1, shift=shift, alt=alt), area=area)
+    handle(Ev("LEFTMOUSE", "RELEASE", wx1, wy1, shift=shift, alt=alt), area=area)
+    return hit
+
+
+# ---------------------------------------------------------------------------
+# Step driver
+
+STEPS = []
+S = {}
+_INDEX = [0]
+
+
+def step(fn):
+    STEPS.append(fn)
+    return fn
+
+
+def panel_state():
+    return mod("ui.library").state()
+
+
+def search_for(win, text):
+    """Click the search box, clear it and type ``text`` (real key events)."""
+    state = panel_state()
+    left, region, layout = layout_of(win)
+    sx, sy = center(layout["search"])
+    click_panel(win, sx, sy)
+    assert state.search_focus, "search box did not take focus"
+    backspace(len(state.search))
+    type_text(text)
+    assert state.search == text, (state.search, text)
+
+
+@step
+def s_import():
+    win = window()
+    scene = win.scene
+    log("STARTUP_OBJECTS", sorted(obj.name for obj in scene.objects))
+    for obj in list(scene.objects):
+        if obj.type == "MESH":
+            bpy.data.objects.remove(obj, do_unlink=True)
+    S["wait"] = 0
+    with Ctx(main_area(win)):
+        result = bpy.ops.plinth.import_cad(
+            "EXEC_DEFAULT",
+            filepath=str(STEP_FILE),
+            apply_finish_rules=True,
+        )
+    log("IMPORT_CALL", result)
+
+
+@step
+def s_wait_import():
+    scene = window().scene
+    meshes = [obj for obj in scene.objects if obj.type == "MESH"]
+    report = scene.get("plinth_rules_report")
+    S["wait"] += 1
+    if not (meshes and report) and S["wait"] < 60:
+        return "retry"
+    log("IMPORT_DONE", "waits", S["wait"], "parts", len(meshes))
+    log("RULES_REPORT", report)
+    with Ctx(main_area(window())):
+        bpy.ops.plinth.frame_all("EXEC_DEFAULT")
+        # Baseline undo step for the imported scene (the real Import dialog's operator
+        # finishes from Blender's UI, where Blender pushes this step for it).
+        log("BASE_UNDO_PUSH", bpy.ops.ed.undo_push("EXEC_DEFAULT", message="Import CAD"))
+
+
+@step
+def s_shot_library():
+    lp = mod("ui.library_panel")
+    S["info0"] = parts()
+    log("PARTS_AFTER_RULES", json.dumps(S["info0"], sort_keys=True))
+    info = S["info0"]
+    assert info["Bracket"][0]["finish_id"] == "aluminium_bead_blast", info["Bracket"]
+    assert info["Insert"][0]["finish_id"] == "aluminium_bead_blast", info["Insert"]
+    assert info["Housing Base"][0]["name"] == "CAD #C0392B", info["Housing Base"]
+    assert len(info["Face Plate"]) == 3, info["Face Plate"]
+    left, region, layout = layout_of(window())
+    log(
+        "LAYOUT",
+        "tabs", [tab["label"] for tab in layout["tabs"]],
+        "folders", len(layout["folders"]),
+        "thumbs", len(layout["thumbs"]),
+        "tree", len(layout["tree"]),
+        "grid", layout.get("grid_info"),
+    )
+    shot("library.png")
+    log("DRAW_ERROR_AFTER_LIBRARY", repr(lp.last_draw_error()))
+
+
+@step
+def s_search():
+    win = window()
+    search_for(win, "red gloss")
+    left, region, layout = layout_of(win)
+    S["search_names"] = [thumb["asset"].name for thumb in layout["thumbs"]]
+    log("SEARCH_UI", repr(panel_state().search), "tiles", S["search_names"])
+    assert "Red Gloss Plastic" in S["search_names"], S["search_names"]
+    assert len(S["search_names"]) < 6, S["search_names"]
+
+
+@step
+def s_shot_search():
+    import time as _time
+
+    library = mod("ui.library")
+    start = _time.perf_counter()
+    for _ in range(20):
+        library.visible_assets()
+    elapsed_ms = (_time.perf_counter() - start) * 1000.0 / 20.0
+    with Ctx():
+        total = len(library.get_index().assets)
+    log("SEARCH_TIMING", f"{elapsed_ms:.3f} ms per search over {total} assets")
+    shot("search.png")
+
+
+@step
+def s_favourites():
+    win = window()
+    library = mod("ui.library")
+    left, region, layout = layout_of(win)
+    tile = next(
+        (item for item in layout["thumbs"] if item["asset"].name == "Red Gloss Plastic"), None
+    )
+    assert tile is not None, [item["asset"].name for item in layout["thumbs"]]
+    sx, sy = center(tile["star_rect"])
+    click_panel(win, sx, sy)
+    key = tile["asset"].key
+    assert key in library.favourites(), (key, library.favourites())
+    bx, by = center(layout["buttons"]["favourites"])
+    click_panel(win, bx, by)
+    assert panel_state().favourites_only is True
+    backspace(len(panel_state().search))
+    assert panel_state().search == ""
+    layout = layout_of(win)[2]
+    names = [thumb["asset"].name for thumb in layout["thumbs"]]
+    log("FAVOURITES", key, "tiles", names)
+    assert names == ["Red Gloss Plastic"], names
+
+
+@step
+def s_shot_favourites():
+    shot("favourites.png")
+    win = window()
+    library = mod("ui.library")
+    left, region, layout = layout_of(win)
+    bx, by = center(layout["buttons"]["favourites"])
+    click_panel(win, bx, by)
+    assert panel_state().favourites_only is False
+    key = panel_state().selected_key
+    # Untick the star again so the grid is back to normal (keep favourites file tidy).
+    for thumb in layout["thumbs"]:
+        if thumb["asset"].name == "Red Gloss Plastic":
+            sx, sy = center(thumb["star_rect"])
+            click_panel(win, sx, sy)
+    log("FAVOURITES_OFF", sorted(library.favourites()), "selected", key)
+
+
+@step
+def s_tabs():
+    win = window()
+    left, region, layout = layout_of(win)
+    tab = next(item for item in layout["tabs"] if item["label"] == "Lighting")
+    tx, ty = center(tab["rect"])
+    click_panel(win, tx, ty)
+    assert panel_state().tab == "Lighting", panel_state().tab
+    layout = layout_of(win)[2]
+    log("TAB_LIGHTING", "placeholder", repr(layout["placeholder"]), "thumbs", len(layout["thumbs"]))
+    assert layout["placeholder"] and not layout["thumbs"]
+
+
+@step
+def s_shot_tabs():
+    shot("tab_lighting.png")
+    win = window()
+    left, region, layout = layout_of(win)
+    tab = next(item for item in layout["tabs"] if item["label"] == "Finishes")
+    tx, ty = center(tab["rect"])
+    click_panel(win, tx, ty)
+    assert panel_state().tab == "Finishes"
+    layout = layout_of(win)[2]
+    log("TAB_FINISHES", "thumbs", len(layout["thumbs"]), "folders", len(layout["folders"]))
+
+
+@step
+def s_slider():
+    win = window()
+    left, region, layout = layout_of(win)
+    before = panel_state().size
+    slider = layout["slider"]
+    sx, sy, sw, sh = slider
+    wx, wy = to_window(left, region, sx + sw * 0.92, sy + sh * 0.5)
+    handle(Ev("LEFTMOUSE", "PRESS", wx, wy), area=left)
+    assert panel_state().size_drag is True
+    mid_x, mid_y = to_window(left, region, sx + sw * 0.55, sy + sh * 0.5)
+    handle(Ev("MOUSEMOVE", "NOTHING", mid_x, mid_y), area=left)
+    handle(Ev("LEFTMOUSE", "RELEASE", mid_x, mid_y), area=left)
+    after = panel_state().size
+    thumb_px = mod("ui.library").thumbnail_px()
+    log("SLIDER", round(before, 3), "->", round(after, 3), "thumb_px", thumb_px)
+    assert after != before
+
+
+@step
+def s_shot_slider():
+    shot("slider.png")
+    # Back to a medium tile size for the drop screenshots.
+    win = window()
+    left, region, layout = layout_of(win)
+    slider = layout["slider"]
+    sx, sy, sw, sh = slider
+    wx, wy = to_window(left, region, sx + sw * 0.30, sy + sh * 0.5)
+    handle(Ev("LEFTMOUSE", "PRESS", wx, wy), area=left)
+    handle(Ev("LEFTMOUSE", "RELEASE", wx, wy), area=left)
+    log("SLIDER_RESET", round(panel_state().size, 3))
+
+
+@step
+def s_drop_part():
+    win = window()
+    search_for(win, "plastic_red_gloss")
+    left, region, layout = layout_of(win)
+    log("DROP_GRID", [(t["asset"].name, t["asset"].finish_id) for t in layout["thumbs"]])
+    target = "Housing Cover"
+    drop = drag_finish(win, "plastic_red_gloss", target)
+    info = parts()
+    log("DROP1_HIT", target, "face", drop["face_index"], json.dumps(info[target]))
+    assert info[target][0]["finish_id"] == "plastic_red_gloss", info[target]
+    before = S["info0"]
+    for name, slots in info.items():
+        if name == target:
+            continue
+        assert slots == before[name], (name, slots, before[name])
+    toast = mod("ui.library").active_toast()
+    log("DROP_PART_ONLY_OK", target, info[target][0]["name"], "toast", repr(toast))
+    shot_now("drop_part.png")
+
+
+def drop_point_name(win, names):
+    for name in names:
+        if find_drop_point(win, name) is not None:
+            return name
+    raise AssertionError(f"none of {names} is visible for a drop")
+
+
+@step
+def s_shift_drop():
+    win = window()
+    search_for(win, "plastic_white_gloss")
+    left, region, layout = layout_of(win)
+    log("SHIFT_GRID", [(t["asset"].name, t["asset"].finish_id) for t in layout["thumbs"]])
+    target = drop_point_name(win, ["Insert", "Bracket"])
+    hit = drag_finish(win, "plastic_white_gloss", target, shift=True)
+    info = parts()
+    log("SHIFT_DROP", target, "face", hit["face_index"])
+    for name in ("Bracket", "Insert"):
+        assert info[name][0]["finish_id"] == "plastic_white_gloss", (name, info[name])
+    before = S["info0"]
+    for name, slots in info.items():
+        if name in ("Bracket", "Insert"):
+            continue
+        if name == "Housing Cover":
+            assert slots[0]["finish_id"] == "plastic_red_gloss", slots
+            continue
+        assert slots == before[name], (name, slots, before[name])
+    toast = mod("ui.library").active_toast()
+    log("SHIFT_LINKED_OK", "Bracket+Insert -> white gloss, else untouched", "toast", repr(toast))
+    shot_now("drop_shift.png")
+
+
+@step
+def s_alt_drop():
+    win = window()
+    search_for(win, "plastic_yellow_gloss")
+    left, region, layout = layout_of(win)
+    log("ALT_GRID", [(t["asset"].name, t["asset"].finish_id) for t in layout["thumbs"]])
+    target = drop_point_name(win, ["Housing Base", "Gear", "Knob", "Shaft", "Clamp 1"])
+    hit = drag_finish(win, "plastic_yellow_gloss", target, alt=True)
+    info = parts()
+    slot = info[target][0]
+    log("ALT_DROP", target, "face", hit["face_index"], json.dumps(slot))
+    assert slot["finish_id"] == "plastic_yellow_gloss" and slot["unique"] is True, slot
+    copies = [
+        material
+        for material in bpy.data.materials
+        if str(material.get("plinth_finish_id", "")) == "plastic_yellow_gloss"
+    ]
+    log("ALT_MATERIALS", [(m.name, bool(m.get("plinth_unique_copy"))) for m in copies])
+    assert len(copies) == 2, [m.name for m in copies]
+    log("ALT_UNIQUE_OK", target, slot["name"], "toast", repr(mod("ui.library").active_toast()))
+    shot_now("drop_alt.png")
+
+
+@step
+def s_eyedropper():
+    with Ctx():
+        library = mod("ui.library")
+        first = bpy.ops.plinth.pick_finish(
+            "EXEC_DEFAULT", object_name="Housing Cover", face_index=-1
+        )
+        second = bpy.ops.plinth.pick_finish(
+            "EXEC_DEFAULT", object_name="Gear", face_index=-1
+        )
+        toast = library.active_toast()
+    info = parts()
+    log("EYEDROPPER", first, second, "Gear", json.dumps(info["Gear"]), "toast", repr(toast))
+    assert second == {"FINISHED"}, second
+    assert info["Gear"][0]["finish_id"] == "plastic_red_gloss", info["Gear"]
+    log("EYEDROPPER_OK", "Housing Cover finish pasted onto Gear")
+    shot_now("eyedropper.png")
+
+
+def tree_entry(win, name, attempts=30):
+    """Wheel-scroll the Scene tree until the row ``name`` is laid out; returns its entry."""
+    left, region, layout = layout_of(win)
+    tree_area = layout["tree_area"]
+    wx, wy = to_window(left, region, tree_area[0] + 30.0, tree_area[1] + 20.0)
+    for direction in ("WHEELDOWNMOUSE", "WHEELUPMOUSE"):
+        for _ in range(attempts):
+            layout = layout_of(win)[2]
+            for entry in layout["tree"]:
+                if entry["row"].name == name:
+                    return entry
+            handle(Ev(direction, "PRESS", wx, wy), area=left)
+    raise AssertionError(
+        f"tree row {name} not reachable: {[e['row'].name for e in layout['tree']]}"
+    )
+
+
+@step
+def s_scene_tree():
+    win = window()
+    left, region, layout = layout_of(win)
+    log("TREE_ROWS_VISIBLE", [entry["row"].name for entry in layout["tree"]])
+    log("TREE_SCROLL_MAX", layout["tree_scroll_max"])
+    gear = win.scene.objects["Gear"]
+    entry = tree_entry(win, "Gear")
+    gx, gy = center(entry["rect"])
+    click_panel(win, gx, gy)
+    assert gear.select_get(), "tree click did not select Gear"
+    active = win.view_layer.objects.active
+    log("TREE_SELECT_OK", "Gear selected, active", active.name if active else None)
+
+
+@step
+def s_tree_hide():
+    win = window()
+    gear = win.scene.objects["Gear"]
+    entry = tree_entry(win, "Gear")
+    rect = entry["eye_rect"]
+    ex, ey = center(rect)
+    library = mod("ui.library")
+    click_panel(win, ex, ey)
+    hidden = [o.name for o in win.scene.objects if o.hide_viewport]
+    log(
+        "TREE_HIDE", "Gear hide_viewport", gear.hide_viewport, "hide_get", gear.hide_get(),
+        "toast", repr(library.active_toast()), "tree_hidden", panel_state().tree_hidden,
+        "hidden_objs", hidden,
+    )
+    assert gear.hide_viewport is True, "eye toggle did not hide Gear"
+
+
+@step
+def s_tree_isolate():
+    win = window()
+    left, region, layout = layout_of(win)
+    entry = tree_entry(win, "Housing Base")
+    ix, iy = center(entry["isolate_rect"])
+    click_panel(win, ix, iy)
+    visible = sorted(
+        obj.name for obj in win.scene.objects if obj.type == "MESH" and not obj.hide_get()
+    )
+    log("TREE_ISOLATE", "visible meshes", visible, "isolated", panel_state().tree_isolated)
+    assert "Housing Base" in visible and "Gear" not in visible, visible
+
+
+@step
+def s_shot_tree():
+    shot("scene_tree.png")
+    win = window()
+    left, region, layout = layout_of(win)
+    entry = tree_entry(win, "Housing Base")
+    ix, iy = center(entry["isolate_rect"])
+    click_panel(win, ix, iy)
+    entry = tree_entry(win, "Gear")
+    ex, ey = center(entry["eye_rect"])
+    click_panel(win, ex, ey)
+    gear = win.scene.objects["Gear"]
+    visible = sorted(
+        obj.name for obj in win.scene.objects if obj.type == "MESH" and not obj.hide_get()
+    )
+    log(
+        "TREE_RESTORED", "Gear hidden", gear.hide_viewport,
+        "isolated", repr(panel_state().tree_isolated), "visible", len(visible),
+    )
+    assert gear.hide_viewport is False and not panel_state().tree_isolated
+
+
+@step
+def s_rules_panel():
+    with Ctx():
+        result = bpy.ops.plinth.open_in_blender("EXEC_DEFAULT")
+    log("OPEN_IN_BLENDER", result)
+
+
+@step
+def s_shot_rules():
+    win = window()
+    area = main_area(win)
+    area.type = "PROPERTIES"
+    space = area.spaces.active
+    space.context = "SCENE"
+    panel_cls = mod("ui.finish_rules").PLINTH_PT_finish_rules
+    panel_cls.bl_order = 1000  # runtime only: put Finish Rules first for the screenshot
+    redraw(win)
+    with Ctx(area):
+        for _ in range(40):
+            try:
+                bpy.ops.view2d.scroll_down("EXEC_DEFAULT")
+            except Exception:  # noqa: BLE001
+                break
+    shot("rules.png")
+    log("RULES_PANEL_STATE", "props context", space.context, "area", area.type)
+
+
+@step
+def s_back_to_studio():
+    mod("ui.finish_rules").PLINTH_PT_finish_rules.bl_order = 0
+    win = window()
+    for area in win.screen.areas:
+        if area.type == "PROPERTIES":
+            area.type = "VIEW_3D"
+    with Ctx():
+        result = bpy.ops.plinth.back_to_studio("EXEC_DEFAULT")
+    win = window()
+    kinds = [area.type for area in win.screen.areas]
+    log("BACK_TO_STUDIO", result, kinds)
+
+
+@step
+def s_final():
+    lp = mod("ui.library_panel")
+    shot("studio_final.png")
+    log("DRAW_ERROR_FINAL", repr(lp.last_draw_error()))
+    assert lp.last_draw_error() == "", lp.last_draw_error()
+    log("FINAL_PARTS", json.dumps(parts(), sort_keys=True))
+    with Ctx():
+        log("FINAL_RULES_REPORT", window().scene.get("plinth_rules_report"))
+
+
+
+@step
+def s_undo_redo():
+    """Criterion 4: one undo step per drop (checked by material state, then redo)."""
+    win = window()
+    search_for(win, "plastic_blue_satin")
+    before = parts()["Housing Cover"]
+    drag_finish(win, "plastic_blue_satin", "Housing Cover")
+    after = parts()["Housing Cover"]
+    log("UNDO_TEST_DROP", json.dumps(before), "->", json.dumps(after))
+    assert after[0]["finish_id"] == "plastic_blue_satin", after
+    with Ctx():
+        undo = bpy.ops.ed.undo("EXEC_DEFAULT")
+    undone = parts()["Housing Cover"]
+    log("UNDO_RESULT", undo, json.dumps(undone))
+    assert undone == before, (undone, before)
+    log("UNDO_OK", "a single undo reverts the whole drop")
+    with Ctx():
+        redo = bpy.ops.ed.redo("EXEC_DEFAULT")
+    redone = parts()["Housing Cover"]
+    log("REDO_RESULT", redo, json.dumps(redone))
+    assert redone[0]["finish_id"] == "plastic_blue_satin", redone
+    log("REDO_OK")
+    S["quit"] = True
+    bpy.ops.wm.quit_blender()
+
+
+def _tick():
+    index = _INDEX[0]
+    if index >= len(STEPS):
+        log("GUI_DONE")
+        bpy.ops.wm.quit_blender()
+        return None
+    try:
+        retry = STEPS[index]()
+    except Exception:
+        log("STEP_FAILED", index, STEPS[index].__name__, traceback.format_exc())
+        log("GUI_ABORTED")
+        bpy.ops.wm.quit_blender()
+        return None
+    if retry == "retry":
+        return 0.4
+    _INDEX[0] = index + 1
+    log("STEP_OK", STEPS[index].__name__)
+    if S.get("quit"):
+        log("GUI_DONE")
+        return None
+    return 0.8
+
+
+# ---------------------------------------------------------------------------
+# Boot: enable the extension, open Plinth Studio, then run the steps.
+
+LOG.write_text("", encoding="utf-8")
+SHOTS.mkdir(parents=True, exist_ok=True)
+log("ENABLE", bpy.ops.preferences.addon_enable(module=MODULE))
+try:
+    log("OPEN_STUDIO", bpy.ops.plinth.open_studio())
+except Exception:
+    log("OPEN_STUDIO_FAILED", traceback.format_exc())
+bpy.app.timers.register(_tick, first_interval=5.0)
