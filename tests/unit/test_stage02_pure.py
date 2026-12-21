@@ -299,6 +299,57 @@ def test_client_memory_failure_classification() -> None:
     assert client._looks_like_memory_failure("plain error") is False
 
 
+def test_worker_memory_evidence_requires_evidence_not_just_a_cap() -> None:
+    from plinth.importers import client
+
+    mib = 1024 * 1024
+    # A non-zero exit under a cap is not evidence by itself: a corrupt file fails too.
+    assert (
+        client._worker_memory_evidence(returncode=1, limit_mb=50, peak_rss_bytes=1 * mib)
+        is False
+    )
+    assert client._worker_memory_evidence(returncode=0, limit_mb=8000, peak_rss_bytes=0) is False
+    # The watchdog crossing the cap is evidence.
+    assert client._worker_memory_evidence(watchdog_exceeded=True, limit_mb=50) is True
+    # Allocation-failure markers in stderr or the response are evidence.
+    assert client._worker_memory_evidence(stderr="std::bad_alloc", limit_mb=8000) is True
+    assert (
+        client._worker_memory_evidence(
+            response={"ok": False, "error": {"code": "import_failed", "message": "MemoryError"}},
+            limit_mb=8000,
+        )
+        is True
+    )
+    assert (
+        client._worker_memory_evidence(
+            response={"ok": False, "error": {"code": "import_failed", "message": "bad step"}},
+            stderr="Syntax error in STEP header",
+            limit_mb=8000,
+            returncode=0,
+            peak_rss_bytes=60 * mib,
+        )
+        is False
+    )
+    # Signal/abort death counts only when peak RSS reached 90% of the cap.
+    assert client._worker_memory_evidence(
+        returncode=-9, limit_mb=50, peak_rss_bytes=45 * mib, platform="darwin"
+    ) is True
+    assert client._worker_memory_evidence(
+        returncode=-9, limit_mb=50, peak_rss_bytes=44 * mib, platform="darwin"
+    ) is False
+    assert client._worker_memory_evidence(
+        returncode=-6, limit_mb=8000, peak_rss_bytes=10 * mib, platform="darwin"
+    ) is False
+    # On Linux RLIMIT_AS is enforced, so a SIGABRT abort counts even with a low RSS sample.
+    assert client._worker_memory_evidence(
+        returncode=-6, limit_mb=8000, peak_rss_bytes=0, platform="linux"
+    ) is True
+    # SIGKILL with a low RSS on Linux (an external kill) is still not memory evidence.
+    assert client._worker_memory_evidence(
+        returncode=-9, limit_mb=8000, peak_rss_bytes=10 * mib, platform="linux"
+    ) is False
+
+
 def test_memory_limit_helpers() -> None:
     import os
 

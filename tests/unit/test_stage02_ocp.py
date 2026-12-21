@@ -683,6 +683,53 @@ def test_memory_cap_50mb_on_big_assembly_is_out_of_memory(tmp_path: Path) -> Non
     assert info.value.code == "out_of_memory"
 
 
+def test_corrupt_step_with_explicit_8000mb_cap_is_import_failed(tmp_path: Path) -> None:
+    """An explicit cap must not turn an ordinary failure into out_of_memory."""
+    from plinth.importers import client as import_client
+
+    corrupt = tmp_path / "corrupt_capped.step"
+    corrupt.write_text("this is not a STEP file\n", encoding="utf-8")
+    with pytest.raises(import_client.WorkerError) as info:
+        import_client.import_file(
+            corrupt,
+            output_dir=tmp_path / "out",
+            quality="draft",
+            python=sys.executable,
+            timeout=120,
+            memory_limit_mb=8000,
+        )
+    assert info.value.code == "import_failed"
+    assert info.value.code != "out_of_memory"
+
+
+def test_streaming_corrupt_step_with_explicit_8000mb_cap_is_import_failed(
+    tmp_path: Path,
+) -> None:
+    """The streaming client uses the same evidence rule as run_request."""
+    from plinth.importers import client as import_client
+
+    corrupt = tmp_path / "corrupt_stream.step"
+    corrupt.write_text("this is not a STEP file\n", encoding="utf-8")
+    output_dir = tmp_path / "stream_out"
+    process = import_client.ImportProcess(
+        {
+            "command": "import",
+            "path": str(corrupt),
+            "output_dir": str(output_dir),
+            "quality": "draft",
+        },
+        python=sys.executable,
+        memory_limit_mb=8000,
+        output_dir=output_dir,
+    )
+    try:
+        with pytest.raises(import_client.WorkerError) as info:
+            process.wait_result(timeout=120)
+        assert info.value.code == "import_failed"
+    finally:
+        process.cancel()
+
+
 # PART_TESTS4
 
 

@@ -13,7 +13,9 @@ from __future__ import annotations
 import json
 import os
 import queue
+import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -171,6 +173,69 @@ def _response_is_memory_failure(response: dict[str, Any]) -> bool:
     return _is_memory_failure_text(" ".join(chunks))
 
 
+# A worker that dies by signal or abort while its sampled peak RSS was at least
+# this fraction of the cap is treated as an out-of-memory death. The cap is
+# always known (a default of 8000 MB applies when the caller passes none), so
+# the classification never depends on whether a limit was passed explicitly.
+MEMORY_ABORT_RSS_FRACTION = 0.9
+
+# Windows return codes for an abnormal abort: ``abort()`` (3), access violation
+# (0xC0000005), ``__fastfail`` / STATUS_STACK_BUFFER_OVERRUN (0xC0000409) and
+# stack overflow (0xC00000FD). A plain killed process (taskkill) returns 1.
+_WINDOWS_ABORT_CODES = frozenset({3, 0xC0000005, 0xC0000409, 0xC00000FD})
+
+
+def _died_by_signal_or_abort(returncode: int | None) -> bool:
+    """Return whether ``returncode`` means the worker died by signal or abort."""
+    if returncode is None:
+        return False
+    if returncode < 0:
+        # POSIX: negative return code is the terminating signal (SIGABRT, SIGSEGV,
+        # SIGKILL from the RSS watchdog or an external kill).
+        return True
+    if os.name == "nt":
+        return returncode in _WINDOWS_ABORT_CODES
+    return False
+
+
+def _worker_memory_evidence(
+    *,
+    watchdog_exceeded: bool = False,
+    stderr: str = "",
+    response: dict[str, Any] | None = None,
+    returncode: int | None = None,
+    peak_rss_bytes: int = 0,
+    limit_mb: int | None = None,
+    platform: str | None = None,
+) -> bool:
+    """Return whether the worker's failure is evidence of memory exhaustion.
+
+    Only evidence counts; a non-zero exit code under a cap is not enough, because
+    a corrupt file or an ordinary model failure also exits non-zero. Evidence is:
+
+    1. the RSS watchdog saw the worker cross the cap and killed it;
+    2. an allocation-failure marker appears in the worker's stderr or response;
+    3. the worker died by signal/abort while its peak RSS reached 90% of the cap;
+    4. on Linux, where the kernel enforces ``RLIMIT_AS``, an abort (SIGABRT). The
+       loader fails to map shared objects under the cap and OCCT aborts.
+    """
+    if watchdog_exceeded:
+        return True
+    if _looks_like_memory_failure(stderr):
+        return True
+    if response is not None and _response_is_memory_failure(response):
+        return True
+    if _died_by_signal_or_abort(returncode):
+        cap_bytes = int(limit_mb or 0) * 1024 * 1024
+        if cap_bytes > 0 and peak_rss_bytes >= int(cap_bytes * MEMORY_ABORT_RSS_FRACTION):
+            return True
+        current_platform = platform if platform is not None else sys.platform
+        sigabrt = getattr(signal, "SIGABRT", 6)
+        if current_platform.startswith("linux") and returncode == -int(sigabrt):
+            return True
+    return False
+
+
 def response_error_code(response: dict[str, Any], default: str = "import_failed") -> str:
     """Return the error code for a failed worker response, mapping OOM kills.
 
@@ -237,11 +302,12 @@ def run_request(
         ) from exc
     finally:
         watchdog.stop()
-    explicit_cap = memory_limit_mb is not None
-    if (
-        watchdog.exceeded
-        or (explicit_cap and process.returncode != 0)
-        or _looks_like_memory_failure(stderr or "")
+    if _worker_memory_evidence(
+        watchdog_exceeded=watchdog.exceeded,
+        stderr=stderr or "",
+        returncode=process.returncode,
+        peak_rss_bytes=int(watchdog.peak_bytes),
+        limit_mb=limit_mb,
     ):
         raise WorkerError(
             f"Importer worker exceeded the {limit_mb} MB memory limit and was stopped",
@@ -263,16 +329,20 @@ def run_request(
         exc.command = command
         exc.stderr_tail = (stderr or "")[-800:]
         raise
-    if not response.get("ok"):
-        code = response_error_code(response)
-        if explicit_cap and code == "import_failed":
-            raise WorkerError(
-                f"Importer worker exceeded the {limit_mb} MB memory limit and was stopped",
-                code="out_of_memory",
-                response=response,
-                command=command,
-                stderr_tail=(stderr or "")[-800:],
-            )
+    if not response.get("ok") and _worker_memory_evidence(
+        response=response,
+        stderr=stderr or "",
+        returncode=process.returncode,
+        peak_rss_bytes=int(watchdog.peak_bytes),
+        limit_mb=limit_mb,
+    ):
+        raise WorkerError(
+            f"Importer worker exceeded the {limit_mb} MB memory limit and was stopped",
+            code="out_of_memory",
+            response=response,
+            command=command,
+            stderr_tail=(stderr or "")[-800:],
+        )
     return response
 
 
@@ -334,7 +404,6 @@ class ImportProcess:
         self.request = dict(request)
         self.request.setdefault("id", "import")
         self.command = worker_command(python)
-        self.explicit_limit = memory_limit_mb is not None
         self.limit_mb = _memory_limit(memory_limit_mb)
         self.events: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.stderr_lines: list[str] = []
@@ -434,14 +503,12 @@ class ImportProcess:
 
     def classify_eof(self) -> WorkerError:
         tail = self.stderr_tail()
-        if (
-            self.watchdog.exceeded
-            or _looks_like_memory_failure(tail)
-            or (
-                self.explicit_limit
-                and self.process.returncode not in (0, None)
-                and not self.final
-            )
+        if _worker_memory_evidence(
+            watchdog_exceeded=self.watchdog.exceeded,
+            stderr=tail,
+            returncode=self.process.returncode,
+            peak_rss_bytes=int(self.watchdog.peak_bytes),
+            limit_mb=self.limit_mb,
         ):
             return WorkerError(
                 f"Importer worker exceeded the {self.limit_mb} MB memory limit and was stopped",
@@ -541,6 +608,7 @@ class WorkerClient:
         self.timeout = timeout
         self.env = env
         self.memory_limit_mb = memory_limit_mb
+        self.limit_mb = _memory_limit(memory_limit_mb)
         self._process: subprocess.Popen[str] | None = None
         self._watchdog: process_limit.MemoryWatchdog | None = None
         self._lines: queue.Queue[str | None] = queue.Queue()
@@ -551,7 +619,7 @@ class WorkerClient:
         if self._process is not None and self._process.poll() is None:
             return self
         service_dir = importer_service_dir()
-        limit_mb = _memory_limit(self.memory_limit_mb)
+        limit_mb = self.limit_mb
         try:
             self._process = subprocess.Popen(
                 worker_command(self.python),
@@ -602,6 +670,17 @@ class WorkerClient:
     def _stderr_tail(self) -> str:
         return "\n".join(self._stderr_lines[-10:])
 
+    def _memory_evidence(self, tail: str) -> bool:
+        process = self._process
+        watchdog = self._watchdog
+        return _worker_memory_evidence(
+            watchdog_exceeded=watchdog is not None and watchdog.exceeded,
+            stderr=tail,
+            returncode=None if process is None else process.returncode,
+            peak_rss_bytes=0 if watchdog is None else int(watchdog.peak_bytes),
+            limit_mb=self.limit_mb,
+        )
+
     def request(self, payload: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         if self._process is None or self._process.poll() is not None:
             self.start()
@@ -628,9 +707,7 @@ class WorkerClient:
                 line = self._lines.get(timeout=min(remaining, 0.5))
             except queue.Empty:
                 if self._process is not None and self._process.poll() is not None:
-                    if (self._watchdog is not None and self._watchdog.exceeded) or (
-                        self.memory_limit_mb is not None
-                    ) or _looks_like_memory_failure(self._stderr_tail()):
+                    if self._memory_evidence(self._stderr_tail()):
                         raise WorkerError(
                             "Importer worker exceeded the memory limit and was stopped",
                             code="out_of_memory",
@@ -643,9 +720,7 @@ class WorkerClient:
                     ) from None
                 continue
             if line is None:
-                if (self._watchdog is not None and self._watchdog.exceeded) or (
-                    self.memory_limit_mb is not None
-                ) or _looks_like_memory_failure(self._stderr_tail()):
+                if self._memory_evidence(self._stderr_tail()):
                     raise WorkerError(
                         "Importer worker exceeded the memory limit and was stopped",
                         code="out_of_memory",
