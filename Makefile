@@ -16,7 +16,12 @@ UNIT_PYTHON ?= $(PYTHON)
 endif
 
 # Resolved lazily: only targets that need Blender download it (and cache it).
+# PLINTH_BLENDER overrides with a specific executable (e.g. Bryn's Mac 5.2.2 build).
+ifneq ($(strip $(PLINTH_BLENDER)),)
+BLENDER ?= $(PLINTH_BLENDER)
+else
 BLENDER ?= $(shell $(PYTHON) tools/fetch_blender.py 2>/dev/null | tail -n 1)
+endif
 
 .PHONY: help setup test test-unit test-blender lint lint-ruff lint-mypy reuse \
 	notices notices-check startup assets lighting-assets package clean
