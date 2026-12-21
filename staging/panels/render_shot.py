@@ -153,12 +153,18 @@ def run(
     output_path: str | None = None,
     module_name: str = "plinth_staging_panel",
     extra_shots: list[tuple[str, Callable[[Any], None]]] | None = None,
+    menu_shot: tuple[str, str] | None = None,
 ) -> None:
     """Register a staging panel, configure example values and screenshot Properties.
 
     ``extra_shots`` is an optional list of ``(path, configure)`` pairs; after the main
     screenshot each pair is configured, redrawn and captured too (used for Output's
     Render Queue view).
+
+    ``menu_shot`` is an optional ``(menu_idname, path)`` pair: after the panel shots, the
+    named ``bpy.types.Menu`` is opened with ``wm.call_menu`` from a timer and the full
+    Blender window is captured with ``screen.screenshot`` (which includes the popup menu;
+    ``screenshot_area`` does not).
     """
     bpy.context.preferences.view.show_splash = False
     module = load_panel_module(panel_module_path, module_name)
@@ -173,6 +179,7 @@ def run(
         "tab_context": tab_context,
         "output_path": output,
         "screenshots": screenshots,
+        "menu_shot": menu_shot,
     }
 
     def _setup() -> None:
@@ -235,6 +242,60 @@ def run(
                     bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
                 bpy.app.timers.register(_capture, first_interval=0.9)
                 return None
+            if state.get("menu_shot") is not None and not state.get("menu_captured"):
+                state["menu_captured"] = True
+                _open_menu()
+                return None
+        except Exception:
+            traceback.print_exc()
+        _quit()
+        return None
+
+    def _view3d(window: Any) -> tuple[Any, Any]:
+        view_area = next(
+            (item for item in window.screen.areas if item.type == "VIEW_3D"), None
+        )
+        if view_area is None:
+            raise RuntimeError("No 3D Viewport found for the menu screenshot")
+        view_region = next(
+            (region for region in view_area.regions if region.type == "WINDOW"), None
+        )
+        if view_region is None:
+            raise RuntimeError("No window region found in the 3D Viewport")
+        return view_area, view_region
+
+    def _open_menu() -> None:
+        try:
+            window = state["window"]
+            view_area, view_region = _view3d(window)
+            # Cursor was already warped in _setup; warping here queues a mouse-move event
+            # that closes the popup menu as soon as it opens.
+            with bpy.context.temp_override(
+                window=window, screen=window.screen, area=view_area, region=view_region
+            ):
+                result = bpy.ops.wm.call_menu(name=state["menu_shot"][0])
+            print(f"render_shot: call_menu {result}")
+            bpy.app.timers.register(_capture_menu, first_interval=1.0)
+        except Exception:
+            traceback.print_exc()
+            _quit()
+        return None
+
+    def _capture_menu() -> None:
+        try:
+            window = bpy.context.window_manager.windows[0]
+            path = state["menu_shot"][1]
+            view_area, view_region = _view3d(window)
+            # An area capture first forces the popup menu to render; only the following
+            # full-window ``screen.screenshot`` includes the menu (the area capture alone
+            # does not, and is overwritten by the full-window image).
+            with bpy.context.temp_override(
+                window=window, screen=window.screen, area=view_area, region=view_region
+            ):
+                bpy.ops.screen.screenshot_area(filepath=path)
+            with bpy.context.temp_override(window=window, screen=window.screen):
+                result = bpy.ops.screen.screenshot(filepath=path)
+            print(f"render_shot: {result} -> {path}")
         except Exception:
             traceback.print_exc()
         _quit()

@@ -1,12 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Staging prototype: part context-menu entries for Split Surfaces (Stage 07 §4).
+"""Staging prototype: part context menu and split-mode panel for Split Surfaces (Stage 07 §4).
 
-Not imported by the add-on. The drop-in UX lives in the Outliner and viewport right-click
-menus on a part: these ``Menu`` draw functions are the prototype. Blender menus are
-separate popup windows that ``screen.screenshot_area`` does not capture, so the companion
-``PLINTH_PT_part_menu_preview`` panel renders the very same draw functions in the Object
-tab for the staging screenshot. Bind state to ``scene.plinth_staging_split``.
+Not imported by the add-on. ``PLINTH_MT_part_context`` is a real ``bpy.types.Menu`` appended
+by ``register()`` to the 3D Viewport object context menu
+(``VIEW3D_MT_object_context_menu``): Split Surfaces…, Update Geometry…, and the Material
+(Link/Unlink), Labels (Copy/Paste) and Re-tessellate (Draft/Standard/High/Ultra/Custom…)
+sub-menus, each item once. ``PLINTH_PT_split_mode`` is the small Object-tab panel shown only
+while split mode is active: Split Angle, Picked Faces count and the Split / Done buttons.
+Bind state to ``scene.plinth_staging_split``; see ``README.md``.
 """
 
 from __future__ import annotations
@@ -24,14 +26,21 @@ _QUALITY_ITEMS = (
     ("CUSTOM", "Custom\u2026", "Ask the worker for a custom quality"),
 )
 
+_MENU_APPENDED = False
+
 
 class PLINTH_PG_staging_split(bpy.types.PropertyGroup):
-    """Scene-level placeholder for the split-surface tool and part menus."""
+    """Scene-level placeholder for the split-surface tool and part context menu."""
 
     plinth_target_part: bpy.props.StringProperty(  # type: ignore[valid-type]
         name="Part",
         description="Part key the modal Split Surfaces tool runs on (object['plinth_part_key'])",
         default="",
+    )
+    plinth_split_active: bpy.props.BoolProperty(  # type: ignore[valid-type]
+        name="Split Mode",
+        description="Show the split-mode panel while the modal Split Surfaces tool is active",
+        default=False,
     )
     plinth_split_angle: bpy.props.FloatProperty(  # type: ignore[valid-type]
         name="Split Angle",
@@ -61,7 +70,7 @@ class PLINTH_PG_staging_split(bpy.types.PropertyGroup):
 
 
 class PLINTH_OT_staging_split_surfaces(bpy.types.Operator):
-    """Split the picked face regions into a new part (staging placeholder)"""
+    """Start the modal Split Surfaces tool on the clicked part (staging placeholder)"""
 
     bl_idname = "plinth.staging_split_surfaces"
     bl_label = "Split Surfaces\u2026"
@@ -69,10 +78,28 @@ class PLINTH_OT_staging_split_surfaces(bpy.types.Operator):
 
     def execute(self, context: Any) -> set[str]:
         group = context.scene.plinth_staging_split
+        group.plinth_split_active = True
         self.report(
             {"INFO"},
             f"Staging placeholder: modal split tool on {group.plinth_target_part or 'part'} "
             f"at {math.degrees(group.plinth_split_angle):.0f}\u00b0 ",
+        )
+        return {"FINISHED"}
+
+
+class PLINTH_OT_staging_split_apply(bpy.types.Operator):
+    """Split the picked face regions into a new part (staging placeholder)"""
+
+    bl_idname = "plinth.staging_split_apply"
+    bl_label = "Split"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context: Any) -> set[str]:
+        group = context.scene.plinth_staging_split
+        self.report(
+            {"INFO"},
+            f"Staging placeholder: split {group.plinth_selected_faces} picked face(s) into a "
+            "new part, one undo step",
         )
         return {"FINISHED"}
 
@@ -84,6 +111,9 @@ class PLINTH_OT_staging_split_done(bpy.types.Operator):
     bl_label = "Done"
 
     def execute(self, context: Any) -> set[str]:
+        group = context.scene.plinth_staging_split
+        group.plinth_split_active = False
+        group.plinth_selected_faces = 0
         self.report({"INFO"}, "Staging placeholder: split tool closed, one undo step per Split")
         return {"FINISHED"}
 
@@ -153,48 +183,45 @@ class PLINTH_OT_staging_split_update_geometry(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def draw_part_menu(layout: Any, context: Any) -> None:
-    """Entries of the part right-click menu (shared by the Menu and preview panel)."""
+def draw_part_context_menu(layout: Any, context: Any) -> None:
+    """Plinth entries of the part right-click menu (each item appears once)."""
     layout.operator(PLINTH_OT_staging_split_surfaces.bl_idname, icon="MESH_DATA")
+    layout.operator(PLINTH_OT_staging_split_update_geometry.bl_idname, icon="FILE_REFRESH")
     layout.separator()
-    layout.menu(PLINTH_MT_part_re_tessellate.bl_idname, icon="MOD_REMESH")
     layout.menu(PLINTH_MT_part_material.bl_idname, icon="MATERIAL")
     layout.menu(PLINTH_MT_part_labels.bl_idname, icon="IMAGE_DATA")
-    layout.separator()
-    layout.operator(PLINTH_OT_staging_split_update_geometry.bl_idname, icon="FILE_REFRESH")
+    layout.menu(PLINTH_MT_part_retessellate.bl_idname, icon="MOD_REMESH")
 
 
 def draw_material_menu(layout: Any, context: Any) -> None:
     """Material submenu: Link / Unlink (Stage 06 §4)."""
-    unlink = layout.operator(PLINTH_OT_staging_split_material.bl_idname, text="Unlink")
-    unlink.mode = "UNLINK"
-    link = layout.operator(PLINTH_OT_staging_split_material.bl_idname, text="Link")
+    link = layout.operator(
+        PLINTH_OT_staging_split_material.bl_idname, text="Link", icon="LINKED"
+    )
     link.mode = "LINK"
+    unlink = layout.operator(
+        PLINTH_OT_staging_split_material.bl_idname, text="Unlink", icon="UNLINKED"
+    )
+    unlink.mode = "UNLINK"
 
 
 def draw_labels_menu(layout: Any, context: Any) -> None:
-    """Labels submenu: Copy labels / Paste labels (Stage 08 §3)."""
-    copy = layout.operator(PLINTH_OT_staging_split_labels.bl_idname, text="Copy Labels")
+    """Labels submenu: Copy / Paste (Stage 08 §3)."""
+    copy = layout.operator(
+        PLINTH_OT_staging_split_labels.bl_idname, text="Copy", icon="COPYDOWN"
+    )
     copy.mode = "COPY"
-    paste = layout.operator(PLINTH_OT_staging_split_labels.bl_idname, text="Paste Labels")
+    paste = layout.operator(
+        PLINTH_OT_staging_split_labels.bl_idname, text="Paste", icon="PASTEDOWN"
+    )
     paste.mode = "PASTE"
 
 
 def draw_retessellate_menu(layout: Any, context: Any) -> None:
     """Re-tessellate submenu: quality choices sent to the worker (Stage 07 §1)."""
-    for identifier, label, description in _QUALITY_ITEMS:
+    for identifier, label, _description in _QUALITY_ITEMS:
         op = layout.operator(PLINTH_OT_staging_split_retessellate.bl_idname, text=label)
         op.quality = identifier
-
-
-class PLINTH_MT_part_re_tessellate(bpy.types.Menu):
-    """Part right-click > Re-tessellate submenu."""
-
-    bl_idname = "PLINTH_MT_part_re_tessellate"
-    bl_label = "Re-tessellate"
-
-    def draw(self, context: Any) -> None:
-        draw_retessellate_menu(self.layout, context)
 
 
 class PLINTH_MT_part_material(bpy.types.Menu):
@@ -217,79 +244,86 @@ class PLINTH_MT_part_labels(bpy.types.Menu):
         draw_labels_menu(self.layout, context)
 
 
-class PLINTH_MT_part_menu(bpy.types.Menu):
-    """Part right-click menu: Split Surfaces, Re-tessellate, Material, Labels, Update."""
+class PLINTH_MT_part_retessellate(bpy.types.Menu):
+    """Part right-click > Re-tessellate submenu."""
 
-    bl_idname = "PLINTH_MT_part_menu"
+    bl_idname = "PLINTH_MT_part_retessellate"
+    bl_label = "Re-tessellate"
+
+    def draw(self, context: Any) -> None:
+        draw_retessellate_menu(self.layout, context)
+
+
+class PLINTH_MT_part_context(bpy.types.Menu):
+    """Part context menu appended to the 3D Viewport object context menu."""
+
+    bl_idname = "PLINTH_MT_part_context"
     bl_label = "Part"
 
     def draw(self, context: Any) -> None:
-        draw_part_menu(self.layout, context)
+        draw_part_context_menu(self.layout, context)
 
 
-class PLINTH_PT_part_menu_preview(bpy.types.Panel):
-    """Object tab: screenshot preview of the part right-click Menu draw functions."""
+def _draw_object_context_menu(self: Any, context: Any) -> None:
+    """Append the Plinth part submenu to the 3D Viewport object context menu."""
+    self.layout.separator()
+    self.layout.menu(PLINTH_MT_part_context.bl_idname, icon="OBJECT_DATA")
 
-    bl_idname = "PLINTH_PT_part_menu_preview"
-    bl_label = "Part Menu (Split Surfaces)"
+
+class PLINTH_PT_split_mode(bpy.types.Panel):
+    """Object tab: split-tool controls, shown only while split mode is active."""
+
+    bl_idname = "PLINTH_PT_split_mode"
+    bl_label = "Split Surfaces"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "object"
     bl_order = -10
 
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        group = getattr(context.scene, "plinth_staging_split", None)
+        return bool(group is not None and group.plinth_split_active)
+
     def draw(self, context: Any) -> None:
         layout = self.layout
-        group = context.scene.plinth_staging_split
         layout.use_property_split = True
         layout.use_property_decorate = False
-
+        group = context.scene.plinth_staging_split
         layout.label(
-            text=f"Right-click part: {group.plinth_target_part or 'none'}",
-            icon="OBJECT_DATA",
+            text=f"Part: {group.plinth_target_part or 'none'}", icon="OBJECT_DATA"
         )
-        col = layout.column(align=True)
-        col.use_property_split = False
-        draw_part_menu(col, context)
-
-        layout.use_property_split = True
         layout.prop(group, "plinth_split_angle")
-        layout.prop(group, "plinth_selected_faces")
+        row = layout.row()
+        row.label(text="Picked Faces")
+        sub = row.row()
+        sub.alignment = "RIGHT"
+        sub.label(text=str(group.plinth_selected_faces))
         row = layout.row(align=True)
-        row.operator(PLINTH_OT_staging_split_surfaces.bl_idname, text="Split", icon="MESH_DATA")
+        row.operator(PLINTH_OT_staging_split_apply.bl_idname, text="Split", icon="MESH_DATA")
         row.operator(PLINTH_OT_staging_split_done.bl_idname, text="Done", icon="CHECKMARK")
-
-        # Submenus expanded so the screenshot documents every entry.
-        for title, draw_fn in (
-            ("Material \u25b8", draw_material_menu),
-            ("Labels \u25b8", draw_labels_menu),
-            ("Re-tessellate \u25b8", draw_retessellate_menu),
-        ):
-            box = layout.box()
-            box.label(text=title)
-            sub = box.column(align=True)
-            sub.use_property_split = False
-            sub.scale_y = 0.9
-            draw_fn(sub, context)
 
 
 _staging_classes: tuple[type[Any], ...] = (
     PLINTH_PG_staging_split,
     PLINTH_OT_staging_split_surfaces,
+    PLINTH_OT_staging_split_apply,
     PLINTH_OT_staging_split_done,
     PLINTH_OT_staging_split_retessellate,
     PLINTH_OT_staging_split_material,
     PLINTH_OT_staging_split_labels,
     PLINTH_OT_staging_split_update_geometry,
-    PLINTH_MT_part_re_tessellate,
     PLINTH_MT_part_material,
     PLINTH_MT_part_labels,
-    PLINTH_MT_part_menu,
-    PLINTH_PT_part_menu_preview,
+    PLINTH_MT_part_retessellate,
+    PLINTH_MT_part_context,
+    PLINTH_PT_split_mode,
 )
 
 
 def register() -> None:
-    """Register the staging part menus and preview panel (idempotent)."""
+    """Register the staging part menu, split-mode panel and Scene property (idempotent)."""
+    global _MENU_APPENDED
     for cls in _staging_classes:
         if not cls.is_registered:
             bpy.utils.register_class(cls)
@@ -297,10 +331,22 @@ def register() -> None:
         bpy.types.Scene.plinth_staging_split = bpy.props.PointerProperty(  # type: ignore[attr-defined]
             type=PLINTH_PG_staging_split,
         )
+    menu = getattr(bpy.types, "VIEW3D_MT_object_context_menu", None)
+    if menu is not None and not _MENU_APPENDED:
+        menu.append(_draw_object_context_menu)
+        _MENU_APPENDED = True
 
 
 def unregister() -> None:
-    """Unregister the staging part menus and preview panel (idempotent)."""
+    """Unregister the staging part menu, split-mode panel and Scene property (idempotent)."""
+    global _MENU_APPENDED
+    menu = getattr(bpy.types, "VIEW3D_MT_object_context_menu", None)
+    if _MENU_APPENDED and menu is not None:
+        try:
+            menu.remove(_draw_object_context_menu)
+        except Exception:  # noqa: BLE001
+            pass
+        _MENU_APPENDED = False
     if hasattr(bpy.types.Scene, "plinth_staging_split"):
         try:
             del bpy.types.Scene.plinth_staging_split  # type: ignore[attr-defined]

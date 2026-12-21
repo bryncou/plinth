@@ -18,7 +18,7 @@ built-in icons, theme colours and the units from `scene.unit_settings`).
 | [variants](variants/README.md) | Stage 06 §3, layout spec §2.4 / §5.5 | Material (`material`) | `variants/screenshot.png` | Prototype, screenshot OCR-verified |
 | [output](output/README.md) | Stage 06 §5, layout spec §5.4 / §5.6 | Image (`output`) | `output/screenshot.png`, `output/screenshot_queue.png` | Prototype, screenshots OCR-verified |
 | [labels](labels/README.md) | Stage 08 §1 / §3, layout spec §2.4 | Material (`material`) | `labels/screenshot.png` | Prototype, screenshot OCR-verified |
-| [split_surfaces](split_surfaces/README.md) | Stage 07 §1 / §4, Stage 06 §4, Stage 08 §3 | Part right-click menus (Object `object` preview panel) | `split_surfaces/screenshot.png` | Prototype, screenshot OCR-verified |
+| [split_surfaces](split_surfaces/README.md) | Stage 07 §1 / §4, Stage 06 §4, Stage 08 §3 | 3D Viewport object right-click menu + Object split-mode panel | `split_surfaces/screenshot.png`, `split_surfaces/screenshot_split_mode.png` | Prototype, screenshots OCR-verified |
 | [update_geometry](update_geometry/README.md) | Stage 07 §1 / §2 | Review dialog (Scene `scene` preview panel) | `update_geometry/screenshot.png` | Prototype, screenshot OCR-verified |
 
 ## Screenshot runner
@@ -47,6 +47,11 @@ What the runner does:
    `bpy.ops.screen.screenshot_area` in a `temp_override(window, screen, area)` and quits.
 6. Optional `extra_shots=[(path, configure), ...]` capture further states of the same
    panel (used by Output for the expanded Render Queue).
+7. Optional `menu_shot=(menu_idname, path)` opens a registered `bpy.types.Menu` with
+   `bpy.ops.wm.call_menu` from a timer after the panel shots and saves a full-window
+   `bpy.ops.screen.screenshot` that includes the open menu (used by split_surfaces for
+   `PLINTH_MT_part_context`). An area capture first forces the popup menu to render; the
+   area image itself does not include the menu and is overwritten by the full-window one.
 
 The script only needs GUI Blender (`--factory-startup`); no add-on, no assets. The
 screenshots are 532 × 1267 (the default Properties column on the reference machine).
@@ -64,9 +69,14 @@ screenshots are 532 × 1267 (the default Properties column on the reference mach
 - Preview thumbnails: `bpy.utils.previews.new()` → `collection.load(name, path, "IMAGE")`
   → `icon_id` drawn with `row.template_icon(icon_value=..., scale=1.0)`. Keep the
   collection alive for as long as its icon ids are used.
-- `bpy.ops.screen.screenshot_area` captures only the area framebuffer: menus and
-  `invoke_props_dialog` windows are separate popup windows and are not captured. The
-  split_surfaces and update_geometry prototypes therefore render the same draw functions
-  in a Properties panel for the screenshot; the real `Menu` / dialog classes are included.
+- `bpy.ops.screen.screenshot_area` captures only the area framebuffer; popup menus and
+  dialogs are not included. A full-window `bpy.ops.screen.screenshot` does include an open
+  `Menu` popup once an area capture has forced it to render (used by
+  `split_surfaces/shot.py`); `invoke_props_dialog` still opens a separate dialog window
+  that is not captured, so the update_geometry prototype renders the same draw function
+  in a Scene-tab panel for its screenshot.
+- Every panel sets `use_property_decorate = False` (no keyframe decorator dots) and draws
+  signed values with `slider=False` so they appear as plain number fields instead of
+  sliders filling from the left.
 - `reuse`, `ruff`, `mypy` and `.venv` are not installed on the prototype machine; see the
   handback notes for what could not be run locally.
