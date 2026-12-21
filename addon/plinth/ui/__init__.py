@@ -17,6 +17,7 @@ from . import (
     camera_tab,
     drop_adapter,
     drops,
+    environment_tab,
     file_compat,
     file_ops,
     finish_inspector,
@@ -84,6 +85,7 @@ def register() -> None:
     material_tab.register()
     camera_tab.register()
     scene_tab.register()
+    environment_tab.register()
     project_tabs.register()
     screen_contract.register()
 
@@ -98,6 +100,7 @@ def unregister() -> None:
     scene_tab.unregister()
     camera_tab.unregister()
     material_tab.unregister()
+    environment_tab.unregister()
     drops.unregister_keymaps()
     library.unregister_asset_libraries()
     library.invalidate_index()

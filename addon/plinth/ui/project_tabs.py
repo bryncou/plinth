@@ -23,7 +23,13 @@ from __future__ import annotations
 
 import bpy
 
-from . import asset_browser, camera_tab, icons, material_tab
+from . import (
+    asset_browser,
+    camera_tab,
+    environment_tab,
+    icons,
+    material_tab,
+)
 
 TAB_SCENE = "SCENE"
 TAB_MATERIAL = "MATERIAL"
@@ -549,6 +555,24 @@ class PLINTH_PG_window(bpy.types.PropertyGroup):
         description="What an asset dropped from the Library changes",
         items=asset_browser.DROP_MODE_ITEMS,
         default="replace",
+    )
+    environment_index: bpy.props.IntProperty(  # type: ignore[valid-type]
+        name="Active Environment",
+        description="Selected row of the Environments list (mirrors scene.world)",
+        default=0,
+        min=0,
+        update=environment_tab.on_index_changed,
+    )
+    environment_brightness: bpy.props.FloatProperty(  # type: ignore[valid-type]
+        name="Brightness (EV)",
+        description="Stage 05 backdrop strength in EV; writes the world Background Strength",
+        min=-10.0,
+        max=10.0,
+        soft_min=-6.0,
+        soft_max=6.0,
+        precision=2,
+        get=environment_tab._get_brightness,
+        set=environment_tab._set_brightness,
     )
 
 
