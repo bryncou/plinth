@@ -344,6 +344,20 @@ def test_worker_memory_evidence_requires_evidence_not_just_a_cap() -> None:
     assert client._worker_memory_evidence(
         returncode=-6, limit_mb=8000, peak_rss_bytes=0, platform="linux"
     ) is True
+    # The Linux rule is host-independent (Windows' signal.SIGABRT is 22, not 6).
+    import signal
+
+    original_sigabrt = signal.SIGABRT
+    try:
+        signal.SIGABRT = 22
+        assert client._worker_memory_evidence(
+            returncode=-6, limit_mb=8000, peak_rss_bytes=0, platform="linux"
+        ) is True
+        assert client._worker_memory_evidence(
+            returncode=-22, limit_mb=8000, peak_rss_bytes=0, platform="linux"
+        ) is False
+    finally:
+        signal.SIGABRT = original_sigabrt
     # SIGKILL with a low RSS on Linux (an external kill) is still not memory evidence.
     assert client._worker_memory_evidence(
         returncode=-9, limit_mb=8000, peak_rss_bytes=10 * mib, platform="linux"

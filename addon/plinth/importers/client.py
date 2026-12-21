@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import os
 import queue
-import signal
 import subprocess
 import sys
 import tempfile
@@ -179,6 +178,10 @@ def _response_is_memory_failure(response: dict[str, Any]) -> bool:
 # the classification never depends on whether a limit was passed explicitly.
 MEMORY_ABORT_RSS_FRACTION = 0.9
 
+# POSIX SIGABRT is 6 on every Unix. ``signal.SIGABRT`` is 22 on a Windows host, so the
+# Linux abort rule uses the POSIX value and does not depend on the platform running it.
+_POSIX_SIGABRT = 6
+
 # Windows return codes for an abnormal abort: ``abort()`` (3), access violation
 # (0xC0000005), ``__fastfail`` / STATUS_STACK_BUFFER_OVERRUN (0xC0000409) and
 # stack overflow (0xC00000FD). A plain killed process (taskkill) returns 1.
@@ -230,8 +233,7 @@ def _worker_memory_evidence(
         if cap_bytes > 0 and peak_rss_bytes >= int(cap_bytes * MEMORY_ABORT_RSS_FRACTION):
             return True
         current_platform = platform if platform is not None else sys.platform
-        sigabrt = getattr(signal, "SIGABRT", 6)
-        if current_platform.startswith("linux") and returncode == -int(sigabrt):
+        if current_platform.startswith("linux") and returncode == -_POSIX_SIGABRT:
             return True
     return False
 
