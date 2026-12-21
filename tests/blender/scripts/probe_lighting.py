@@ -321,7 +321,13 @@ def check_apply_scale_undo(core, builder) -> None:
     snap = _rig_snapshot(scene, core)
     assert len(snap["boxes"]) == len(core.preset("soft_grey").softboxes)
     assert all(obj.get(core.KEY_PRESET_ID) == "soft_grey" for obj in snap["boxes"])
-    assert len(scene.objects) == object_count, (len(scene.objects), object_count)
+    # The old rig is gone: only the new Softboxes, one Ground and the product remain.
+    expected_count = len(core.preset("soft_grey").softboxes) + 2
+    assert len(scene.objects) == expected_count, (len(scene.objects), expected_count)
+    assert object_count == len(core.preset("clean_white").softboxes) + 2, object_count
+    assert all(
+        obj.get(core.KEY_PRESET_ID) in {None, "soft_grey"} for obj in scene.objects
+    ), [obj.name for obj in scene.objects]
     rig_collections = [col for col in bpy.data.collections if col.get("plinth_rig_collection")]
     assert len(rig_collections) == 1, [col.name for col in rig_collections]
     operator_cls = bpy.types.PLINTH_OT_apply_studio_preset
@@ -361,8 +367,12 @@ def check_ground_alpha(core, builder) -> None:
     width = height = 96
     def alpha(x: int, y: int) -> float:
         return pixels[(y * width + x) * 4 + 3]
-    corners = [alpha(0, 0), alpha(width - 1, 0), alpha(0, height - 1), alpha(width - 1, height - 1)]
+    # The camera looks down, so the bottom corners hit the ground (and its soft
+    # shadow); the background is the top of the frame, which must be fully transparent.
+    corners = [alpha(0, height - 1), alpha(width - 1, height - 1)]
     assert all(value == 0.0 for value in corners), corners
+    top_row_max = max(alpha(x, height - 1) for x in range(width))
+    assert top_row_max == 0.0, top_row_max
     semi = sum(
         1
         for index in range(width * height)
@@ -454,6 +464,214 @@ def check_lightmix(core, builder) -> None:
     print("LIGHTING_LIGHTMIX_OK", flush=True)
 
 
+def _srgb_encode(value: float) -> float:
+    value = max(0.0, min(1.0, float(value)))
+    if value <= 0.0031308:
+        return value * 12.92
+    return 1.055 * (value ** (1.0 / 2.4)) - 0.055
+
+
+def _pixel_at(pixels: list[float], width: int, x: int, y: int) -> tuple[float, float, float]:
+    offset = (y * width + x) * 4
+    return pixels[offset], pixels[offset + 1], pixels[offset + 2]
+
+
+def check_camera_backdrop(core, builder) -> None:
+    """The camera sees the preset's designed backdrop, never the backdrop HDRI directly."""
+    results = {}
+    for preset in core.PRESETS:
+        scene = _reset()
+        assert bpy.ops.plinth.apply_studio_preset(preset_id=preset.id) == {"FINISHED"}
+        world = scene.world
+        nodes = world.node_tree.nodes
+        for name in (
+            "Backdrop HDRI",
+            "Backdrop Background",
+            "Designed Backdrop",
+            "Camera Backdrop Mix",
+            "Camera Ray",
+        ):
+            assert name in nodes, (preset.id, name, [node.name for node in nodes])
+        links = {
+            (link.from_node.name, link.from_socket.name, link.to_node.name, link.to_socket.name)
+            for link in world.node_tree.links
+        }
+        assert ("Camera Ray", "Is Camera Ray", "Camera Backdrop Mix", "Factor") in links, links
+        assert ("Designed Backdrop", "Background", "Camera Backdrop Mix", "Shader") in links
+        assert ("Backdrop Background", "Background", "Camera Backdrop Mix", "Shader") in links
+        assert ("Backdrop HDRI", "Color", "Backdrop Background", "Color") in links, links
+        assert nodes["Backdrop HDRI"].image.packed_file is not None
+        # Hide every scene object: only the world contributes to the image.
+        for obj in scene.objects:
+            if obj.type in {"LIGHT", "MESH"}:
+                obj.hide_render = True
+        _camera(scene, (0.0, 0.0, 0.0), 0.2)
+        view = scene.view_settings
+        view.view_transform = "Standard"
+        view.look = "None"
+        view.exposure = 0.0
+        view.use_white_balance = False
+        work_dir = Path(tempfile.mkdtemp(prefix="plinth-backdrop-"))
+        size = 24
+        baseline = _render(scene, work_dir / f"{preset.id}_a.png", size=size, samples=4)
+        # The HDRI is for lighting/reflections only: turning it off or way up must
+        # not change a single camera pixel.
+        hdri = nodes["Backdrop Background"].inputs["Strength"]
+        original_strength = float(hdri.default_value)
+        hdri.default_value = 0.0
+        dark = _render(scene, work_dir / f"{preset.id}_b.png", size=size, samples=4)
+        hdri.default_value = max(original_strength * 50.0, 10.0)
+        bright = _render(scene, work_dir / f"{preset.id}_c.png", size=size, samples=4)
+        hdri.default_value = original_strength
+        max_difference = max(abs(a - b) for a, b in zip(baseline, dark, strict=True))
+        max_difference = max(
+            max_difference, max(abs(a - b) for a, b in zip(baseline, bright, strict=True))
+        )
+        assert max_difference <= 1.0e-4, (preset.id, max_difference)
+        # Camera pixels match the designed backdrop colour / gradient.
+        if preset.camera_backdrop_top is None:
+            expected = tuple(_srgb_encode(c) for c in preset.camera_backdrop_colour)
+            worst = 0.0
+            for x, y in (
+                (size // 2, size // 2),
+                (1, 1),
+                (size - 2, size - 2),
+                (2, size - 3),
+                (size - 3, 2),
+            ):
+                pixel = _pixel_at(baseline, size, x, y)
+                worst = max(worst, max(abs(pixel[i] - expected[i]) for i in range(3)))
+            assert worst <= 0.03, (preset.id, worst, expected)
+            results[preset.id] = {"kind": "solid", "max_srgb_error": round(worst, 4)}
+        else:
+            worst = 0.0
+            for y in (0, size - 1):
+                fraction = (y + 0.5) / size
+                expected = tuple(
+                    _srgb_encode(
+                        preset.camera_backdrop_colour[i]
+                        + (
+                            preset.camera_backdrop_top[i]
+                            - preset.camera_backdrop_colour[i]
+                        )
+                        * fraction
+                    )
+                    for i in range(3)
+                )
+                pixel = _pixel_at(baseline, size, size // 2, y)
+                worst = max(worst, max(abs(pixel[i] - expected[i]) for i in range(3)))
+            assert worst <= 0.06, (preset.id, worst)
+            bottom = _pixel_at(baseline, size, size // 2, 0)
+            top = _pixel_at(baseline, size, size // 2, size - 1)
+            bottom_luma = sum(bottom) / 3.0
+            top_luma = sum(top) / 3.0
+            assert bottom_luma - top_luma > 0.30, (preset.id, bottom_luma, top_luma)
+            results[preset.id] = {
+                "kind": "gradient",
+                "max_srgb_error": round(worst, 4),
+                "bottom_luma": round(bottom_luma, 4),
+                "top_luma": round(top_luma, 4),
+            }
+        print(f"LIGHTING_BACKDROP_OK {preset.id}", flush=True)
+    METRICS["camera_backdrop"] = results
+    print("LIGHTING_BACKDROP_ALL_OK", flush=True)
+
+
+def _corner_luma(pixels: list[float], size: int, *, bottom: bool = False) -> float:
+    """Mean luminance of the left/right background corners (sRGB pixels).
+
+    The outer 15 % strips stay clear of the 0.2 m cube product in the framing.
+    """
+    edge = max(1, int(size * 0.15))
+    rows = range(0, edge) if bottom else range(size - edge, size)
+    columns = list(range(0, edge)) + list(range(size - edge, size))
+    total = 0.0
+    count = 0
+    for y in rows:
+        for x in columns:
+            red, green, blue = _pixel_at(pixels, size, x, y)
+            total += 0.2126 * red + 0.7152 * green + 0.0722 * blue
+            count += 1
+    return total / max(count, 1)
+
+
+def check_preset_looks(core, builder) -> None:
+    """Dark dramatic is near-black, High-key is near-white, and the looks are distinct."""
+    looks = {}
+    for preset in core.PRESETS:
+        scene = _reset()
+        _box(scene, 0.2)
+        assert bpy.ops.plinth.apply_studio_preset(preset_id=preset.id) == {"FINISHED"}
+        bounds = builder.model_bounds(scene)
+        _camera(scene, bounds["centre"], max(bounds["dims"]))
+        work_dir = Path(tempfile.mkdtemp(prefix="plinth-look-"))
+        size = 96
+        pixels = _render(scene, work_dir / f"{preset.id}.png", size=size, samples=24)
+        top = _corner_luma(pixels, size)
+        bottom = _corner_luma(pixels, size, bottom=True)
+        looks[preset.id] = {
+            "background_top_luma": round(top, 4),
+            "background_bottom_luma": round(bottom, 4),
+        }
+        print(
+            f"LIGHTING_LOOK {preset.id} top={top:.3f} bottom={bottom:.3f}",
+            flush=True,
+        )
+    assert looks["dark_dramatic"]["background_top_luma"] < 0.10, looks["dark_dramatic"]
+    assert looks["high_key_ecommerce"]["background_top_luma"] > 0.88, looks[
+        "high_key_ecommerce"
+    ]
+    assert looks["clean_white"]["background_top_luma"] > 0.70, looks["clean_white"]
+    assert (
+        looks["clean_white"]["background_top_luma"]
+        < looks["high_key_ecommerce"]["background_top_luma"]
+    ), looks
+    assert 0.30 < looks["soft_grey"]["background_top_luma"] < 0.70, looks["soft_grey"]
+    gradient = looks["gradient_sweep"]
+    assert (
+        gradient["background_bottom_luma"] - gradient["background_top_luma"] > 0.15
+    ), gradient
+    assert looks["glossy_product"]["background_top_luma"] < 0.10, looks["glossy_product"]
+    METRICS["preset_looks"] = looks
+    print("LIGHTING_LOOKS_OK", flush=True)
+
+
+def check_ground_geometry(core, builder) -> None:
+    """The script-generated cyclorama is the Ground for the four sweep presets."""
+    geometry = {}
+    for preset in core.PRESETS:
+        scene = _reset()
+        _box(scene, 0.2)
+        assert bpy.ops.plinth.apply_studio_preset(preset_id=preset.id) == {"FINISHED"}
+        ground = bpy.data.objects["Ground"]
+        expected = "Cyclorama" if preset.ground.cyclorama else "Ground Plane"
+        assert ground.data.name.startswith(expected), (preset.id, ground.data.name)
+        if preset.ground.cyclorama:
+            assert len(ground.data.polygons) > 800, (preset.id, len(ground.data.polygons))
+            max_z = max(vertex.co.z for vertex in ground.data.vertices)
+            assert max_z > 0.8, (preset.id, max_z)
+            assert all(polygon.use_smooth for polygon in ground.data.polygons), preset.id
+            assert abs(ground.scale[0] - ground.scale[2]) < 1.0e-6, (preset.id, ground.scale[:])
+            assert ground.scale[2] > 0.5, (preset.id, ground.scale[:])
+            gradient_nodes = [
+                node
+                for node in ground.data.materials[0].node_tree.nodes
+                if node.name == "Ground Gradient"
+            ]
+            assert bool(gradient_nodes) == (preset.ground.gradient_colours is not None), preset.id
+        else:
+            assert len(ground.data.polygons) == 1, (preset.id, len(ground.data.polygons))
+        boxes = builder.softbox_objects(scene)
+        assert boxes and all(box.visible_camera is False for box in boxes), preset.id
+        geometry[preset.id] = {
+            "mesh": ground.data.name,
+            "polygons": len(ground.data.polygons),
+            "scale": [round(value, 4) for value in ground.scale[:]],
+        }
+    METRICS["ground_geometry"] = geometry
+    print("LIGHTING_CYCLORAMA_OK", flush=True)
+
+
 def check_tone_and_inspector(core, builder, inspector) -> None:
     """Exposure/white balance/view transform operators and Lights/Scene Inspector."""
     scene = _reset()
@@ -504,8 +722,30 @@ def check_tone_and_inspector(core, builder, inspector) -> None:
     assert softbox.hide_render is True
     assert inspector.apply_key(context, f"light:{name}:on", value=1.0)
     assert softbox.hide_render is False
+    labels = [control.label for control in model.controls]
+    for expected in ("Brightness", "Size", "Kelvin", "Spread", "Reflections only"):
+        assert expected in labels, (expected, labels)
+    lightmix_labels = [
+        control.label
+        for control in model.controls
+        if control.key.startswith("light:") and control.key.endswith(":ev")
+    ]
+    assert len(lightmix_labels) == len(builder.softbox_objects(scene)), lightmix_labels
+    other_groups = {
+        str(obj.get(core.KEY_GROUP))
+        for obj in builder.softbox_objects(scene)
+        if obj.name != name
+    }
+    assert set(lightmix_labels) == other_groups | {"Brightness"}, (lightmix_labels, other_groups)
+    assert "Backdrop" in labels, labels
     scene_model = inspector.build_model(context, None)
     assert scene_model.section == "Scene / Output", scene_model.section
+    scene_ev_labels = [
+        control.label
+        for control in scene_model.controls
+        if control.key.startswith("light:") and control.key.endswith(":ev")
+    ]
+    assert set(scene_ev_labels) == {"Key", "Fill", "Rim", "Back"}, scene_ev_labels
     scene_keys = [control.key for control in scene_model.controls]
     for key in ("exposure", "white_balance_kelvin", "view_transform", "ground:shadows",
                 "ground:shadow_strength", "ground:reflections", "ground:roughness",
@@ -617,6 +857,9 @@ def _prepare_specular_only(scene, builder, product, keep_light):
         ground.hide_render = True
     if scene.world is not None:
         scene.world.node_tree.nodes["Backdrop Background"].inputs["Strength"].default_value = 0.0
+        designed = scene.world.node_tree.nodes.get("Designed Backdrop")
+        if designed is not None:
+            designed.inputs["Strength"].default_value = 0.0
     for softbox in builder.softbox_objects(scene):
         if softbox is not keep_light:
             softbox.hide_render = True
@@ -919,6 +1162,9 @@ def main() -> None:
     check_ground_alpha(core, builder)
     check_lightmix(core, builder)
     check_tone_and_inspector(core, builder, inspector)
+    check_ground_geometry(core, builder)
+    check_camera_backdrop(core, builder)
+    check_preset_looks(core, builder)
     check_gizmos_scroll_and_ui(module_name, core, builder)
     check_place_highlight(module_name, repo_root, core, highlight, builder)
     print("LIGHTING_METRICS " + json.dumps(METRICS, sort_keys=True), flush=True)

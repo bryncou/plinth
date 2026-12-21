@@ -170,11 +170,11 @@ def build_product(scene, kind: str, *, half: float):
     obj = bpy.data.objects.new(f"Product {kind}", mesh)
     scene.collection.objects.link(obj)
     material = (
-        _material("Product Gloss", (0.55, 0.57, 0.60), 0.45)
+        _material("Product Gloss", (0.55, 0.57, 0.60), 0.38)
         if kind == "earbud"
-        else _material("Product Satin", (0.22, 0.24, 0.28), 0.42)
+        else _material("Product Satin", (0.22, 0.24, 0.28), 0.30)
         if kind == "speaker"
-        else _material("Product Chair", (0.38, 0.30, 0.22), 0.50)
+        else _material("Product Chair", (0.38, 0.30, 0.22), 0.42)
     )
     _finish_mesh(obj, material)
     bpy.context.view_layer.update()
@@ -206,6 +206,12 @@ def render_scene(scene, path: Path, *, size: int, samples: int, device: str) -> 
     scene.render.engine = "CYCLES"
     scene.cycles.samples = int(samples)
     scene.cycles.use_denoising = True
+    scene.cycles.denoiser = "OPENIMAGEDENOISE"
+    try:
+        scene.cycles.denoising_input_passes = "RGB_ALBEDO_NORMAL"
+        scene.cycles.denoising_prefilter = "ACCURATE"
+    except Exception:  # noqa: BLE001
+        pass
     scene.cycles.device = device
     scene.render.resolution_x = int(size)
     scene.render.resolution_y = int(size)
@@ -244,6 +250,48 @@ def clipped_fraction(png_path: Path) -> float:
     return (clipped / total) if total else 0.0
 
 
+def background_stats(png_path: Path) -> dict[str, float]:
+    """Measure the mean sRGB luminance and clipped fraction of the backdrop corners."""
+    import bpy
+
+    image = bpy.data.images.load(str(png_path), check_existing=False)
+    try:
+        width, height = int(image.size[0]), int(image.size[1])
+        pixels = list(image.pixels)
+    finally:
+        bpy.data.images.remove(image)
+    x_edge = max(1, int(width * 0.30))
+    y_edge = max(1, int(height * 0.30))
+    columns = list(range(0, x_edge)) + list(range(max(0, width - x_edge), width))
+    top_luma = 0.0
+    bottom_luma = 0.0
+    total = 0
+    clipped = 0
+    for y in range(max(0, height - y_edge), height):
+        row = y * width * 4
+        for x in columns:
+            offset = row + x * 4
+            red, green, blue = pixels[offset], pixels[offset + 1], pixels[offset + 2]
+            top_luma += 0.2126 * red + 0.7152 * green + 0.0722 * blue
+            if max(red, green, blue) >= 254.0 / 255.0:
+                clipped += 1
+            total += 1
+    for y in range(0, min(height, y_edge)):
+        row = y * width * 4
+        for x in columns:
+            offset = row + x * 4
+            bottom_luma += (
+                0.2126 * pixels[offset]
+                + 0.7152 * pixels[offset + 1]
+                + 0.0722 * pixels[offset + 2]
+            )
+    return {
+        "background_luma": round(top_luma / max(total, 1), 4),
+        "background_bottom_luma": round(bottom_luma / max(total, 1), 4),
+        "background_clipped_fraction": round(clipped / max(total, 1), 6),
+    }
+
+
 def set_collection_preview(collection, png_path: Path) -> tuple[int, int]:
     """Store a rendered PNG as the collection asset's preview (standard ID preview data)."""
     import bpy
@@ -280,7 +328,7 @@ def main() -> int:
 
     args = _cli_args()
     tile_size = int(_option(args, "--tile-size", "384"))
-    tile_samples = int(_option(args, "--tile-samples", "48"))
+    tile_samples = int(_option(args, "--tile-samples", "128"))
     device = _option(args, "--device", "CPU").upper()
     only = {item.strip() for item in _option(args, "--only", "").split(",") if item.strip()}
     thumbnails_dir = Path(
@@ -309,10 +357,6 @@ def main() -> int:
             builder.apply_studio_preset(bpy.context, preset.id)
             bounds = builder.model_bounds(scene)
             setup_camera(scene, bounds["centre"], max(bounds["dims"]))
-            # Product shots frame the product, not the light sources: keep Softboxes out of
-            # camera view for the thumbnails and contact sheet (they still light and reflect).
-            for softbox in builder.softbox_objects(scene):
-                softbox.visible_camera = False
             if kind == "speaker":
                 output = thumbnails_dir / f"{preset.id}.png"
             else:
@@ -321,6 +365,7 @@ def main() -> int:
                 scene, output, size=tile_size, samples=tile_samples, device=device
             )
             clipped = clipped_fraction(output)
+            background = background_stats(output)
             metrics.append(
                 {
                     "preset": preset.id,
@@ -330,6 +375,9 @@ def main() -> int:
                     "bbox_dims_m": [round(value, 5) for value in bounds["dims"]],
                     "rig_scale": round(bounds["scale"], 4),
                     "clipped_fraction": round(clipped, 6),
+                    "background_luma": background["background_luma"],
+                    "background_bottom_luma": background["background_bottom_luma"],
+                    "background_clipped_fraction": background["background_clipped_fraction"],
                     "seconds": round(elapsed, 2),
                     "device": device,
                 }
@@ -354,6 +402,7 @@ def main() -> int:
         "device": device,
         "samples": tile_samples,
         "tile_size": tile_size,
+        "denoiser": "OPENIMAGEDENOISE",
         "metrics": metrics,
     }
     (sheets_dir / "presets_metrics.json").write_text(

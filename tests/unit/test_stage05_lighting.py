@@ -51,6 +51,24 @@ def test_six_studio_presets_with_expected_names_and_structure() -> None:
     assert any(box.shape == lighting.SHAPE_STRIP for box in glossy)
     assert any(box.reflections_only for box in dramatic)
     assert any(box.shape == lighting.SHAPE_DISK for box in grey)
+    # Preset Softboxes default to Reflections only (camera-invisible).
+    for preset in lighting.PRESETS:
+        assert all(box.reflections_only for box in preset.softboxes), preset.id
+        assert len(preset.camera_backdrop_colour) == 3, preset.id
+    # Script-generated cyclorama Ground for the four sweep presets; flat plane otherwise.
+    for preset_id in ("clean_white", "soft_grey", "gradient_sweep", "high_key_ecommerce"):
+        assert lighting.preset(preset_id).ground.cyclorama, preset_id
+    for preset_id in ("dark_dramatic", "glossy_product"):
+        assert not lighting.preset(preset_id).ground.cyclorama, preset_id
+    sweep = lighting.preset("gradient_sweep")
+    assert sweep.ground.gradient_colours is not None
+    assert sweep.camera_backdrop_top is not None
+    assert sweep.camera_backdrop_top != sweep.camera_backdrop_colour
+    # Distinct looks: Dark dramatic near-black backdrop, High-key near-white.
+    dark = lighting.preset("dark_dramatic")
+    high = lighting.preset("high_key_ecommerce")
+    assert max(dark.camera_backdrop_colour) < 0.01
+    assert min(high.camera_backdrop_colour) > 0.9
 
 
 def test_preset_summary_is_json_serialisable_and_matches_presets() -> None:
@@ -92,8 +110,11 @@ def test_light_distances_sizes_and_power_scale_with_the_bounding_box() -> None:
     assert lighting.energy_from_ev(box.brightness_ev, large) == pytest.approx(
         lighting.energy_from_ev(box.brightness_ev, small) * (large / small) ** 2
     )
-    assert lighting.ground_plane_size_m((0.03, 0.03, 0.03)) == pytest.approx(0.6)
+    # Ground/cyclorama scales with the bounding box (12x the longest dimension),
+    # staying self-similar for a 30 mm earbud and a 2 m chair.
+    assert lighting.ground_plane_size_m((0.03, 0.03, 0.03)) == pytest.approx(0.36)
     assert lighting.ground_plane_size_m((2.0, 0.5, 0.9)) == pytest.approx(24.0)
+    assert lighting.ground_plane_size_m((0.0, 0.0, 0.0)) == pytest.approx(2.4)
     assert lighting.ground_min_z([(0.0, 0.0, -0.1), (0.2, 0.2, 0.3)]) == pytest.approx(-0.1)
 
 
@@ -231,7 +252,8 @@ def test_preset_contact_sheet_and_metrics_meet_acceptance() -> None:
     assert report_path.is_file(), "run tools/render_lighting.py"
     report = json.loads(report_path.read_text(encoding="utf-8"))
     tile_size = int(report["tile_size"])
-    assert tile_size >= 256 and int(report["samples"]) >= 32, report
+    assert tile_size >= 256 and int(report["samples"]) >= 64, report
+    assert report.get("denoiser") == "OPENIMAGEDENOISE", report.get("denoiser")
     header = sheet.read_bytes()[:24]
     assert header[:8] == b"\x89PNG\r\n\x1a\n"
     width, height = struct.unpack(">II", header[16:24])
@@ -251,6 +273,25 @@ def test_preset_contact_sheet_and_metrics_meet_acceptance() -> None:
         assert row["device"] == report["device"], label
         assert row["preset_name"] == lighting.preset(row["preset"]).name, label
         assert min(row["bbox_dims_m"]) > 0.0, label
+        assert 0.0 <= row["background_luma"] <= 1.0, label
+        assert 0.0 <= row["background_bottom_luma"] <= 1.0, label
+        assert 0.0 <= row["background_clipped_fraction"] <= 1.0, label
+        if row["preset"] == "dark_dramatic":
+            assert row["background_luma"] < 0.10, (label, row["background_luma"])
+        if row["preset"] == "glossy_product":
+            assert row["background_luma"] < 0.10, (label, row["background_luma"])
+        if row["preset"] == "high_key_ecommerce":
+            assert row["background_luma"] > 0.88, (label, row["background_luma"])
+        if row["preset"] == "clean_white":
+            assert row["background_luma"] > 0.70, (label, row["background_luma"])
+        if row["preset"] == "soft_grey":
+            assert 0.30 < row["background_luma"] < 0.70, (label, row["background_luma"])
+        if row["preset"] == "gradient_sweep":
+            assert row["background_bottom_luma"] - row["background_luma"] > 0.15, (
+                label,
+                row["background_luma"],
+                row["background_bottom_luma"],
+            )
     thumbnails = REPO_ROOT / "addon" / "plinth" / "assets" / "thumbnails" / "lighting"
     for preset_id in PRESET_IDS:
         thumb = thumbnails / f"{preset_id}.png"

@@ -122,6 +122,8 @@ KEY_GROUND_ROUGHNESS = "plinth_ground_roughness"
 KEY_GROUND_REFLECTIONS = "plinth_ground_reflections"
 KEY_GROUND_SHADOWS = "plinth_ground_shadows"
 KEY_GROUND_SHADOW_STRENGTH = "plinth_ground_shadow_strength"
+KEY_GROUND_CYCLORAMA = "plinth_ground_cyclorama"
+KEY_GROUND_GRADIENT = "plinth_ground_gradient"
 KEY_BACKDROP = "plinth_backdrop"
 KEY_BACKDROP_PRESET = "plinth_backdrop_preset"
 KEY_BACKDROP_FILE = "plinth_backdrop_file"
@@ -154,7 +156,7 @@ class SoftboxSpec:
     brightness_ev: float
     kelvin: float = TEMPERATURE_DEFAULT
     spread_deg: float = 120.0
-    reflections_only: bool = False
+    reflections_only: bool = True
     description: str = ""
 
     @property
@@ -174,6 +176,8 @@ class GroundSpec:
     reflections: float = 0.35
     shadows: bool = True
     shadow_strength: float = 1.0
+    cyclorama: bool = False
+    gradient_colours: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
 
     @property
     def colour_srgb_hex(self) -> str:
@@ -198,6 +202,11 @@ class StudioPreset:
     white_balance_kelvin: float = TEMPERATURE_DEFAULT
     view_transform: str = DEFAULT_VIEW_TRANSFORM
     backdrop_rotation_deg: float = 0.0
+    # Camera-visible designed backdrop (linear RGB). The HDRI is used only for
+    # lighting and reflections (Light Path "Is Camera Ray" mix); when
+    # ``camera_backdrop_top`` is given the camera sees a smooth vertical gradient.
+    camera_backdrop_colour: tuple[float, float, float] = (0.18, 0.18, 0.18)
+    camera_backdrop_top: tuple[float, float, float] | None = None
 
     @property
     def collection_name(self) -> str:
@@ -229,7 +238,7 @@ def _rect(
     kelvin: float = TEMPERATURE_DEFAULT,
     spread_deg: float = 120.0,
     aspect: float = 1.0,
-    reflections_only: bool = False,
+    reflections_only: bool = True,
     description: str = "",
 ) -> SoftboxSpec:
     return SoftboxSpec(
@@ -258,7 +267,7 @@ def _disk(
     *,
     kelvin: float = TEMPERATURE_DEFAULT,
     spread_deg: float = 120.0,
-    reflections_only: bool = False,
+    reflections_only: bool = True,
     description: str = "",
 ) -> SoftboxSpec:
     return SoftboxSpec(
@@ -288,7 +297,7 @@ def _strip(
     kelvin: float = TEMPERATURE_DEFAULT,
     spread_deg: float = 60.0,
     aspect: float = STRIP_ASPECT,
-    reflections_only: bool = False,
+    reflections_only: bool = True,
     description: str = "",
 ) -> SoftboxSpec:
     return SoftboxSpec(
@@ -312,185 +321,202 @@ PRESETS: tuple[StudioPreset, ...] = (
         id="clean_white",
         name="Clean white",
         category="Bright",
-        description="Bright white studio: big key and fill with a soft top light",
+        description="Bright white seamless studio: big soft key and fill with a soft shadow",
         backdrop="studio.exr",
-        backdrop_strength=0.45,
+        backdrop_strength=0.32,
         softboxes=(
             _rect(
                 "key",
                 "Key",
-                620.0,
-                (-0.46, -0.56, 0.54),
+                760.0,
+                (-0.48, -0.56, 0.58),
                 (0.0, 0.0, 0.03),
-                4.15,
-                kelvin=5600.0,
-                spread_deg=120.0,
+                4.05,
+                kelvin=5700.0,
+                spread_deg=140.0,
+                aspect=1.15,
                 description="Large soft key from the front left",
             ),
             _rect(
                 "fill",
                 "Fill",
-                820.0,
-                (0.56, -0.46, 0.26),
+                950.0,
+                (0.58, -0.44, 0.30),
                 (0.0, 0.0, 0.02),
-                3.25,
+                3.55,
                 kelvin=6000.0,
-                spread_deg=140.0,
+                spread_deg=150.0,
                 description="Soft fill from the front right",
             ),
             _rect(
                 "top",
                 "Top",
-                900.0,
-                (0.0, 0.06, 0.78),
+                1100.0,
+                (0.0, 0.08, 0.85),
                 (0.0, 0.0, 0.02),
-                3.85,
-                kelvin=5800.0,
-                spread_deg=120.0,
+                3.95,
+                kelvin=5900.0,
+                spread_deg=140.0,
                 description="Broad overhead light for clean top surfaces",
             ),
         ),
         ground=GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.82, 0.82, 0.82),
-            roughness=0.45,
-            reflections=0.22,
+            colour=(0.82, 0.82, 0.83),
+            roughness=0.72,
+            reflections=0.06,
             shadows=True,
-            shadow_strength=0.9,
+            shadow_strength=0.55,
+            cyclorama=True,
         ),
-        exposure_ev=-0.4,
+        exposure_ev=-0.25,
+        camera_backdrop_colour=(0.88, 0.88, 0.89),
     ),
     StudioPreset(
         id="soft_grey",
         name="Soft grey",
         category="Studio",
-        description="Gentle grey studio with a warm key and subtle rim",
+        description="Mid-grey seamless studio with softer contrast and a subtle rim",
         backdrop="studio.exr",
-        backdrop_strength=0.315,
+        backdrop_strength=0.28,
         softboxes=(
             _disk(
                 "key",
                 "Key",
-                700.0,
-                (-0.50, -0.50, 0.48),
+                850.0,
+                (-0.50, -0.52, 0.50),
                 (0.0, 0.0, 0.03),
-                3.60,
-                kelvin=5600.0,
-                spread_deg=100.0,
+                3.45,
+                kelvin=5400.0,
+                spread_deg=120.0,
                 description="Round key softbox from the front left",
             ),
             _rect(
                 "fill",
                 "Fill",
-                880.0,
-                (0.55, -0.32, 0.25),
+                1000.0,
+                (0.56, -0.34, 0.28),
                 (0.0, 0.0, 0.02),
-                2.55,
-                kelvin=5900.0,
-                spread_deg=130.0,
+                2.95,
+                kelvin=6000.0,
+                spread_deg=140.0,
                 description="Low fill from the right",
-                aspect=0.78,
+                aspect=0.8,
             ),
             _strip(
                 "rim",
                 "Rim",
-                300.0,
-                (0.16, 0.56, 0.45),
+                320.0,
+                (0.16, 0.56, 0.48),
                 (0.0, 0.0, 0.04),
-                2.75,
-                kelvin=6200.0,
+                2.55,
+                kelvin=6400.0,
                 spread_deg=70.0,
                 description="Strip rim light along the back edge",
                 aspect=5.0,
+            ),
+            _rect(
+                "back",
+                "Back",
+                950.0,
+                (0.0, 0.66, 0.48),
+                (0.0, 0.10, 0.16),
+                4.00,
+                kelvin=6000.0,
+                spread_deg=150.0,
+                description="Gentle background wash for the mid-grey sweep",
+                aspect=0.8,
             ),
         ),
         ground=GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.34, 0.35, 0.36),
-            roughness=0.6,
-            reflections=0.14,
+            colour=(0.33, 0.335, 0.35),
+            roughness=0.80,
+            reflections=0.05,
             shadows=True,
-            shadow_strength=0.85,
+            shadow_strength=0.60,
+            cyclorama=True,
         ),
-        exposure_ev=-0.1,
+        exposure_ev=0.10,
+        camera_backdrop_colour=(0.35, 0.36, 0.38),
     ),
     StudioPreset(
         id="dark_dramatic",
         name="Dark dramatic",
         category="Moody",
-        description="Dark moody studio: narrow warm key and a cool rim strip",
+        description="Near-black studio: one strong warm key and a cool rim, deep shadows",
         backdrop="night.exr",
-        backdrop_strength=0.12,
+        backdrop_strength=0.10,
         softboxes=(
             _rect(
                 "key",
                 "Key",
-                360.0,
-                (-0.55, -0.35, 0.55),
+                340.0,
+                (-0.55, -0.35, 0.56),
                 (0.0, 0.0, 0.04),
-                4.85,
-                kelvin=4700.0,
-                spread_deg=60.0,
-                description="Narrow dramatic key from the left",
+                4.90,
+                kelvin=4500.0,
+                spread_deg=55.0,
+                description="Narrow dramatic warm key from the left",
                 aspect=1.6,
             ),
             _strip(
                 "rim",
                 "Rim",
-                220.0,
-                (0.46, 0.50, 0.50),
+                200.0,
+                (0.46, 0.50, 0.52),
                 (0.0, 0.0, 0.05),
-                4.55,
-                kelvin=7200.0,
-                spread_deg=50.0,
+                5.10,
+                kelvin=7600.0,
+                spread_deg=45.0,
                 description="Cool strip rim light from behind",
                 aspect=6.0,
-                reflections_only=True,
             ),
         ),
         ground=GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.032, 0.033, 0.038),
-            roughness=0.28,
-            reflections=0.5,
+            colour=(0.014, 0.015, 0.019),
+            roughness=0.30,
+            reflections=0.38,
             shadows=True,
             shadow_strength=1.0,
         ),
         exposure_ev=-0.15,
+        camera_backdrop_colour=(0.0009, 0.0010, 0.0016),
     ),
     StudioPreset(
         id="gradient_sweep",
         name="Gradient sweep",
         category="Studio",
-        description="Warm-to-cool gradient backdrop with a soft key and fill",
+        description="Smooth light-to-dark gradient sweep backdrop with a warm key and cool fill",
         backdrop="sunrise.exr",
-        backdrop_strength=0.38,
+        backdrop_strength=0.12,
         backdrop_rotation_deg=35.0,
         softboxes=(
             _rect(
                 "key",
                 "Key",
-                700.0,
-                (-0.42, -0.60, 0.50),
+                760.0,
+                (-0.42, -0.60, 0.52),
                 (0.0, 0.0, 0.03),
-                3.95,
-                kelvin=5000.0,
-                spread_deg=110.0,
+                4.00,
+                kelvin=4900.0,
+                spread_deg=120.0,
                 description="Soft warm key from the front left",
                 aspect=0.75,
             ),
             _rect(
                 "fill",
                 "Fill",
-                800.0,
-                (0.50, -0.45, 0.35),
+                900.0,
+                (0.52, -0.44, 0.36),
                 (0.0, 0.0, 0.02),
-                2.95,
-                kelvin=6500.0,
-                spread_deg=130.0,
+                3.10,
+                kelvin=6800.0,
+                spread_deg=140.0,
                 description="Cool fill balancing the warm key",
                 aspect=0.65,
             ),
@@ -498,120 +524,126 @@ PRESETS: tuple[StudioPreset, ...] = (
         ground=GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.58, 0.58, 0.60),
-            roughness=0.5,
-            reflections=0.25,
+            colour=(0.55, 0.56, 0.58),
+            roughness=0.78,
+            reflections=0.06,
             shadows=True,
-            shadow_strength=0.8,
+            shadow_strength=0.65,
+            cyclorama=True,
+            gradient_colours=((0.66, 0.67, 0.70), (0.018, 0.022, 0.034)),
         ),
-        exposure_ev=0.05,
+        exposure_ev=-0.20,
+        camera_backdrop_colour=(0.66, 0.67, 0.70),
+        camera_backdrop_top=(0.018, 0.022, 0.034),
     ),
     StudioPreset(
         id="high_key_ecommerce",
         name="High-key e-commerce",
         category="Bright",
-        description="Even high-key e-commerce lighting on a seamless white floor",
+        description="Even high-key e-commerce lighting on a seamless near-white sweep",
         backdrop="studio.exr",
-        backdrop_strength=0.45,
+        backdrop_strength=0.40,
         softboxes=(
             _rect(
                 "key",
                 "Key",
-                900.0,
-                (-0.36, -0.56, 0.54),
+                1100.0,
+                (-0.38, -0.58, 0.56),
                 (0.0, 0.0, 0.03),
-                4.30,
+                4.35,
                 kelvin=5800.0,
-                spread_deg=140.0,
+                spread_deg=155.0,
                 description="Broad even key",
             ),
             _rect(
                 "fill",
                 "Fill",
-                900.0,
-                (0.46, -0.50, 0.40),
+                1100.0,
+                (0.48, -0.50, 0.42),
                 (0.0, 0.0, 0.02),
-                4.15,
+                4.30,
                 kelvin=5800.0,
-                spread_deg=140.0,
+                spread_deg=155.0,
                 description="Matching fill from the right",
             ),
             _rect(
                 "top",
                 "Top",
-                1100.0,
-                (0.0, 0.0, 0.80),
+                1300.0,
+                (0.0, 0.0, 0.85),
                 (0.0, 0.0, 0.02),
-                4.10,
+                4.25,
                 kelvin=6000.0,
-                spread_deg=150.0,
+                spread_deg=160.0,
                 description="Overhead bank",
             ),
             _rect(
                 "back",
                 "Back",
-                900.0,
-                (0.0, 0.66, 0.36),
+                1100.0,
+                (0.0, 0.66, 0.40),
                 (0.0, 0.0, 0.03),
-                3.95,
+                4.30,
                 kelvin=6000.0,
-                spread_deg=150.0,
-                description="Background wash for the seamless floor",
+                spread_deg=160.0,
+                description="Background wash for the seamless sweep",
                 aspect=0.75,
             ),
         ),
         ground=GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.74, 0.74, 0.74),
-            roughness=0.55,
-            reflections=0.10,
+            colour=(0.90, 0.90, 0.91),
+            roughness=0.82,
+            reflections=0.03,
             shadows=True,
-            shadow_strength=0.65,
+            shadow_strength=0.45,
+            cyclorama=True,
         ),
-        exposure_ev=-0.15,
+        exposure_ev=-0.30,
+        camera_backdrop_colour=(0.97, 0.97, 0.97),
     ),
     StudioPreset(
         id="glossy_product",
         name="Glossy product (strip lights)",
         category="Moody",
-        description="Dark reflective floor with long strip lights for glossy products",
+        description="Near-black studio with long strip lights for crisp glossy reflections",
         backdrop="studio.exr",
-        backdrop_strength=0.15,
+        backdrop_strength=0.14,
         softboxes=(
             _strip(
                 "strip_left",
                 "Strip left",
-                160.0,
-                (-0.46, -0.26, 0.44),
+                150.0,
+                (-0.46, -0.26, 0.46),
                 (0.0, 0.0, 0.03),
-                4.65,
+                4.52,
                 kelvin=6500.0,
-                spread_deg=45.0,
+                spread_deg=40.0,
                 description="Tall strip light on the left for crisp reflections",
                 aspect=8.75,
             ),
             _strip(
                 "strip_right",
                 "Strip right",
-                160.0,
-                (0.46, -0.26, 0.44),
+                150.0,
+                (0.46, -0.26, 0.46),
                 (0.0, 0.0, 0.03),
-                4.65,
+                4.57,
                 kelvin=6500.0,
-                spread_deg=45.0,
+                spread_deg=40.0,
                 description="Tall strip light on the right",
                 aspect=8.75,
             ),
             _strip(
                 "strip_top",
                 "Strip top",
-                180.0,
-                (0.0, 0.26, 0.72),
+                170.0,
+                (0.0, 0.26, 0.74),
                 (0.0, 0.0, 0.02),
-                4.15,
+                4.05,
                 kelvin=6500.0,
-                spread_deg=60.0,
+                spread_deg=55.0,
                 description="Overhead strip for a long top reflection",
                 aspect=6.5,
             ),
@@ -619,13 +651,14 @@ PRESETS: tuple[StudioPreset, ...] = (
         ground=GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.030, 0.031, 0.036),
-            roughness=0.20,
-            reflections=0.50,
+            colour=(0.011, 0.012, 0.016),
+            roughness=0.10,
+            reflections=0.65,
             shadows=True,
             shadow_strength=1.0,
         ),
-        exposure_ev=-0.4,
+        exposure_ev=-0.45,
+        camera_backdrop_colour=(0.0030, 0.0033, 0.0045),
     ),
 )
 
@@ -653,6 +686,12 @@ def preset_summary() -> dict[str, Any]:
                 "name": item.name,
                 "category": item.category,
                 "backdrop": item.backdrop,
+                "camera_backdrop_colour": list(item.camera_backdrop_colour),
+                "camera_backdrop_top": (
+                    list(item.camera_backdrop_top)
+                    if item.camera_backdrop_top is not None
+                    else None
+                ),
                 "exposure_ev": item.exposure_ev,
                 "softboxes": [
                     {
@@ -677,6 +716,12 @@ def preset_summary() -> dict[str, Any]:
                     "reflections": item.ground.reflections,
                     "shadows": item.ground.shadows,
                     "shadow_strength": item.ground.shadow_strength,
+                    "cyclorama": item.ground.cyclorama,
+                    "gradient_colours": (
+                        [list(c) for c in item.ground.gradient_colours]
+                        if item.ground.gradient_colours is not None
+                        else None
+                    ),
                 },
                 "groups": list(item.groups),
             }
@@ -789,9 +834,15 @@ def ev_from_energy(energy: float, scale: float) -> float:
 
 
 def ground_plane_size_m(bbox_dims: tuple[float, float, float]) -> float:
-    """Return the auto-placed Ground plane edge length in metres."""
+    """Return the auto-placed Ground plane edge length in metres.
+
+    Scales strictly with the model's longest dimension (12x) so the Ground and
+    cyclorama stay self-similar for a 30 mm earbud and a 2 m chair alike.
+    """
     largest = max((float(value) for value in bbox_dims), default=DESIGN_SIZE)
-    return max(0.6, largest * 12.0)
+    if largest <= 0.0:
+        return DESIGN_SIZE * 12.0
+    return largest * 12.0
 
 
 def ground_plane_design_size() -> float:

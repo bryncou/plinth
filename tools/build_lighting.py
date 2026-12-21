@@ -85,6 +85,8 @@ def build_library(bpy, output_dir: Path) -> dict:
                 name=f"Softbox {spec.label}",
             )
         ground = builder.ensure_ground_object(scene, preset)
+        ground.data = ground.data.copy()
+        ground.data.name = f"{ground.data.name.split(' – ')[0]} – {preset.name}"
         ground.name = f"Ground – {preset.name}"
         ground[core.KEY_PRESET_ID] = preset.id
         ground[core.KEY_GROUND] = True
@@ -94,8 +96,16 @@ def build_library(bpy, output_dir: Path) -> dict:
         ground[core.KEY_GROUND_REFLECTIONS] = float(preset.ground.reflections)
         ground[core.KEY_GROUND_SHADOWS] = bool(preset.ground.shadows)
         ground[core.KEY_GROUND_SHADOW_STRENGTH] = float(preset.ground.shadow_strength)
+        ground[core.KEY_GROUND_CYCLORAMA] = bool(preset.ground.cyclorama)
+        ground[core.KEY_GROUND_GRADIENT] = (
+            [float(c) for pair in preset.ground.gradient_colours for c in pair]
+            if preset.ground.gradient_colours is not None
+            else []
+        )
         ground.data.materials.clear()
-        ground.data.materials.append(builder._ground_material(preset.ground))
+        ground.data.materials.append(
+            builder._ground_material(preset.ground, name=f"Ground – {preset.name}")
+        )
         mark_preset_asset(collection, preset)
         collections.append(collection)
     # Remove ground objects from the scene master collection: they belong to the presets.

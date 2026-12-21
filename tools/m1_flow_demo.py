@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Drive the real GUI Blender through the Stage 05 milestone M1 flow and capture screenshots.
 
-Run with the extension installed in a throw-away ``BLENDER_USER_RESOURCES`` directory::
+Run with the extension installed in a throw-away ``BLENDER_USER_RESOURCES`` directory
+whose saved ``userpref.blend`` has ``show_splash = False`` (do not pass
+``--factory-startup``, which would ignore those preferences)::
 
     BLENDER_USER_RESOURCES=<temp user dir> PLINTH_WORKER_PYTHON=<worker python> \\
-        blender --factory-startup --python tools/m1_flow_demo.py
+        blender --python tools/m1_flow_demo.py
 
 The script enables Plinth, opens Studio, imports ``assembly_colours.step`` and gives every
 part a library Finish (the Stage 04 Finish Rules are not in this worktree), applies the
@@ -318,6 +320,11 @@ def s_render():
     win = window()
     scene = win.scene
     scene.render.filepath = str(SHOTS / "m1_render.png")
+    scene.cycles.use_denoising = True
+    try:
+        scene.cycles.denoiser = "OPENIMAGEDENOISE"
+    except Exception:  # noqa: BLE001
+        pass
     tree = scene.compositing_node_group
     writer = tree.nodes.get("LightMix passes") if tree is not None else None
     if writer is not None:
@@ -380,6 +387,37 @@ def _tick():
 
 LOG.write_text("", encoding="utf-8")
 SHOTS.mkdir(parents=True, exist_ok=True)
+# Splash / Quick Setup off: saved preferences already disable the splash, and we
+# make sure the live session does too before any screenshot is taken.
+try:
+    bpy.context.preferences.view.show_splash = False
+except Exception as exc:  # noqa: BLE001
+    log("SPLASH_PREF_FAILED", repr(exc))
+try:
+    bpy.ops.wm.splash_close()
+except Exception:  # noqa: BLE001
+    pass
+
+
+def _close_splash() -> None:
+    try:
+        bpy.context.preferences.view.show_splash = False
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        bpy.ops.wm.splash_close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 log("ENABLE", bpy.ops.preferences.addon_enable(module=MODULE))
 log("OPEN_STUDIO", bpy.ops.plinth.open_studio())
+_close_splash()
+log(
+    "WINDOWS",
+    len(bpy.context.window_manager.windows),
+    [win.screen.name for win in bpy.context.window_manager.windows],
+    "show_splash",
+    bpy.context.preferences.view.show_splash,
+)
 bpy.app.timers.register(_tick, first_interval=5.0)

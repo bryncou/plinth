@@ -99,7 +99,7 @@ def _softbox_model(context, obj) -> inspector_core.InspectorModel:
                 core.EV_STEP, f"{ev:.2f} EV"),
         _slider(f"light:{name}:size", "Size", size_mm, core.SIZE_MM_MIN, core.SIZE_MM_MAX,
                 5.0, f"{size_mm:.0f} mm"),
-        _slider(f"light:{name}:kelvin", "Colour temperature", kelvin, core.TEMPERATURE_MIN,
+        _slider(f"light:{name}:kelvin", "Kelvin", kelvin, core.TEMPERATURE_MIN,
                 core.TEMPERATURE_MAX, core.TEMPERATURE_STEP, f"{kelvin:.0f} K"),
         _slider(f"light:{name}:spread", "Spread", spread_deg, core.SPREAD_MIN,
                 core.SPREAD_MAX, 1.0, f"{spread_deg:.0f}\u00b0"),

@@ -38,6 +38,18 @@ LIGHTMIX_TREE_NAME = "PLINTH LightMix"
 GROUND_MATERIAL_NAME = "Ground"
 GROUND_OBJECT_NAME = "Ground"
 GROUND_MESH_NAME = "Ground Plane"
+CYCLORAMA_MESH_NAME = "Cyclorama"
+# Script-generated cyclorama profile at design scale (metres): flat floor out to
+# the cove radius, a quarter-circle cove, then a vertical wall. A full 360°
+# revolve gives a seamless infinity backdrop from any horizontal camera angle.
+CYCLORAMA_FLOOR_RADIUS = 0.72
+CYCLORAMA_COVE_RADIUS = 0.30
+CYCLORAMA_WALL_HEIGHT = 0.90
+CYCLORAMA_SEGMENTS = 96
+CYCLORAMA_COVE_STEPS = 10
+# Ground gradient (light -> dark on the cyclorama) ends at this fraction of the
+# cyclorama's generated Z height, so the visible cove carries the full gradient.
+GROUND_GRADIENT_TOP = 0.30
 LIGHTMIX_OUTPUT_DIR = "//lightmix/"
 
 
@@ -149,7 +161,12 @@ def _backdrop_world_name(preset: core.StudioPreset) -> str:
 
 
 def ensure_preset_world(preset: core.StudioPreset, *, pack: bool = True):
-    """Create or reuse the Backdrop world for ``preset`` (native world node tree)."""
+    """Create or reuse the Backdrop world for ``preset`` (native world node tree).
+
+    The camera sees the preset's designed backdrop (a camera-visible colour or
+    smooth vertical gradient) while the low-resolution HDRI only lights the scene
+    and appears in reflections (mixed with Light Path "Is Camera Ray").
+    """
     name = _backdrop_world_name(preset)
     world = bpy.data.worlds.get(name)
     if world is None:
@@ -160,33 +177,70 @@ def ensure_preset_world(preset: core.StudioPreset, *, pack: bool = True):
         return world
     tree.nodes.clear()
     output = tree.nodes.new("ShaderNodeOutputWorld")
-    output.location = (420.0, 0.0)
+    output.location = (620.0, 0.0)
     background = tree.nodes.new("ShaderNodeBackground")
     background.name = "Backdrop Background"
     background.label = "Backdrop"
-    background.location = (140.0, 0.0)
+    background.location = (140.0, 140.0)
     background.inputs["Strength"].default_value = float(preset.backdrop_strength)
-    tree.links.new(background.outputs["Background"], output.inputs["Surface"])
     image = load_hdri_image(preset.backdrop, pack=pack)
+    coords = tree.nodes.new("ShaderNodeTexCoord")
+    coords.name = "Backdrop Coordinates"
+    coords.location = (-900.0, 160.0)
     if image is not None:
         environment = tree.nodes.new("ShaderNodeTexEnvironment")
         environment.name = "Backdrop HDRI"
         environment.label = "Backdrop"
         environment.image = image
-        environment.location = (-260.0, 0.0)
+        environment.location = (-260.0, 140.0)
         mapping = tree.nodes.new("ShaderNodeMapping")
         mapping.name = "Backdrop Rotation"
-        mapping.location = (-520.0, 0.0)
+        mapping.location = (-580.0, 160.0)
         mapping.inputs["Rotation"].default_value = (
             0.0,
             0.0,
             math.radians(float(preset.backdrop_rotation_deg)),
         )
-        coords = tree.nodes.new("ShaderNodeTexCoord")
-        coords.location = (-760.0, 0.0)
         tree.links.new(coords.outputs["Generated"], mapping.inputs["Vector"])
         tree.links.new(mapping.outputs["Vector"], environment.inputs["Vector"])
         tree.links.new(environment.outputs["Color"], background.inputs["Color"])
+    designed = tree.nodes.new("ShaderNodeBackground")
+    designed.name = "Designed Backdrop"
+    designed.label = "Designed backdrop (camera)"
+    designed.location = (140.0, -180.0)
+    designed.inputs["Strength"].default_value = 1.0
+    if preset.camera_backdrop_top is not None:
+        # Smooth vertical gradient in screen space (Window Y: 0 bottom, 1 top).
+        separate = tree.nodes.new("ShaderNodeSeparateXYZ")
+        separate.name = "Backdrop Window"
+        separate.location = (-620.0, -320.0)
+        ramp = tree.nodes.new("ShaderNodeValToRGB")
+        ramp.name = "Backdrop Gradient"
+        ramp.location = (-360.0, -320.0)
+        elements = ramp.color_ramp.elements
+        elements[0].position = 0.0
+        elements[0].color = (*[float(c) for c in preset.camera_backdrop_colour], 1.0)
+        elements[1].position = 1.0
+        elements[1].color = (*[float(c) for c in preset.camera_backdrop_top], 1.0)
+        tree.links.new(coords.outputs["Window"], separate.inputs["Vector"])
+        tree.links.new(separate.outputs["Y"], ramp.inputs["Fac"])
+        tree.links.new(ramp.outputs["Color"], designed.inputs["Color"])
+    else:
+        designed.inputs["Color"].default_value = (
+            *[float(c) for c in preset.camera_backdrop_colour],
+            1.0,
+        )
+    light_path = tree.nodes.new("ShaderNodeLightPath")
+    light_path.name = "Camera Ray"
+    light_path.location = (-360.0, -620.0)
+    mix = tree.nodes.new("ShaderNodeMixShader")
+    mix.name = "Camera Backdrop Mix"
+    mix.label = "Camera rays see the designed backdrop"
+    mix.location = (380.0, 0.0)
+    tree.links.new(light_path.outputs["Is Camera Ray"], mix.inputs["Fac"])
+    tree.links.new(background.outputs["Background"], mix.inputs[1])
+    tree.links.new(designed.outputs["Background"], mix.inputs[2])
+    tree.links.new(mix.outputs["Shader"], output.inputs["Surface"])
     try:
         world.lightgroup = core.BACKDROP_GROUP
     except Exception:  # noqa: BLE001
@@ -204,11 +258,15 @@ def ensure_preset_world(preset: core.StudioPreset, *, pack: bool = True):
 # Ground
 
 
-def _ground_material(ground: core.GroundSpec):
-    """Build the ordinary Principled ground material with shadow strength control."""
-    material = bpy.data.materials.get(GROUND_MATERIAL_NAME)
+def _ground_material(ground: core.GroundSpec, name: str = GROUND_MATERIAL_NAME):
+    """Build the ordinary Principled ground material with shadow strength control.
+
+    A presets with ``gradient_colours`` gets a smooth vertical gradient on the
+    cyclorama (generated Z: floor light -> cove/wall dark) instead of a flat colour.
+    """
+    material = bpy.data.materials.get(name)
     if material is None:
-        material = bpy.data.materials.new(GROUND_MATERIAL_NAME)
+        material = bpy.data.materials.new(name)
     material.use_nodes = True
     tree = material.node_tree
     if tree is None:
@@ -221,6 +279,24 @@ def _ground_material(ground: core.GroundSpec):
     principled.location = (0.0, 0.0)
     red, green, blue = (float(component) for component in ground.colour[:3])
     principled.inputs["Base Color"].default_value = (red, green, blue, 1.0)
+    if ground.gradient_colours is not None:
+        bottom, top = ground.gradient_colours
+        coords = tree.nodes.new("ShaderNodeTexCoord")
+        coords.name = "Ground Coordinates"
+        coords.location = (-740.0, 220.0)
+        separate = tree.nodes.new("ShaderNodeSeparateXYZ")
+        separate.location = (-520.0, 220.0)
+        ramp = tree.nodes.new("ShaderNodeValToRGB")
+        ramp.name = "Ground Gradient"
+        ramp.location = (-300.0, 220.0)
+        elements = ramp.color_ramp.elements
+        elements[0].position = 0.0
+        elements[0].color = (*[float(c) for c in bottom], 1.0)
+        elements[1].position = float(GROUND_GRADIENT_TOP)
+        elements[1].color = (*[float(c) for c in top], 1.0)
+        tree.links.new(coords.outputs["Generated"], separate.inputs["Vector"])
+        tree.links.new(separate.outputs["Z"], ramp.inputs["Fac"])
+        tree.links.new(ramp.outputs["Color"], principled.inputs["Base Color"])
     principled.inputs["Roughness"].default_value = max(0.0, min(1.0, float(ground.roughness)))
     principled.inputs["Specular IOR Level"].default_value = max(
         0.0, min(1.0, float(ground.reflections))
@@ -250,28 +326,94 @@ def _ground_material(ground: core.GroundSpec):
     return material
 
 
-def ensure_ground_object(scene, preset: core.StudioPreset | None = None):
-    """Create the auto-placed Ground plane mesh object and link it to ``scene``."""
+def _cyclorama_mesh():
+    """Build the script-generated 360° cyclorama (floor + cove + wall) mesh."""
+    mesh = bpy.data.meshes.get(CYCLORAMA_MESH_NAME)
+    if mesh is not None:
+        return mesh
+    profile: list[tuple[float, float]] = [(CYCLORAMA_FLOOR_RADIUS, 0.0)]
+    for step in range(1, CYCLORAMA_COVE_STEPS + 1):
+        angle = (math.pi * 0.5) * step / CYCLORAMA_COVE_STEPS
+        profile.append(
+            (
+                CYCLORAMA_FLOOR_RADIUS + CYCLORAMA_COVE_RADIUS * math.sin(angle),
+                CYCLORAMA_COVE_RADIUS * (1.0 - math.cos(angle)),
+            )
+        )
+    if CYCLORAMA_WALL_HEIGHT > CYCLORAMA_COVE_RADIUS:
+        profile.append(
+            (CYCLORAMA_FLOOR_RADIUS + CYCLORAMA_COVE_RADIUS, CYCLORAMA_WALL_HEIGHT)
+        )
+    segments = CYCLORAMA_SEGMENTS
+    vertices: list[tuple[float, float, float]] = [(0.0, 0.0, 0.0)]
+    for radius, height in profile:
+        for index in range(segments):
+            angle = 2.0 * math.pi * index / segments
+            vertices.append((radius * math.cos(angle), radius * math.sin(angle), height))
+    faces: list[tuple[int, ...]] = []
+
+    def ring(ring_index: int, segment: int) -> int:
+        return 1 + ring_index * segments + (segment % segments)
+
+    for index in range(segments):
+        faces.append((0, ring(0, index), ring(0, index + 1)))
+    for ring_index in range(len(profile) - 1):
+        for index in range(segments):
+            faces.append(
+                (
+                    ring(ring_index, index),
+                    ring(ring_index + 1, index),
+                    ring(ring_index + 1, index + 1),
+                    ring(ring_index, index + 1),
+                )
+            )
+    mesh = bpy.data.meshes.new(CYCLORAMA_MESH_NAME)
+    mesh.from_pydata(vertices, [], faces)
+    for polygon in mesh.polygons:
+        polygon.use_smooth = True
+    mesh.validate()
+    mesh.update()
+    return mesh
+
+
+def _ground_mesh(cyclorama: bool):
+    """Return the Ground mesh: the script-generated cyclorama or a flat plane."""
+    if cyclorama:
+        return _cyclorama_mesh()
+    mesh = bpy.data.meshes.get(GROUND_MESH_NAME)
+    if mesh is None:
+        mesh = bpy.data.meshes.new(GROUND_MESH_NAME)
+        half = core.ground_plane_design_size() * 0.5
+        mesh.from_pydata(
+            [
+                (-half, -half, 0.0),
+                (half, -half, 0.0),
+                (half, half, 0.0),
+                (-half, half, 0.0),
+            ],
+            [],
+            [(0, 1, 2, 3)],
+        )
+        mesh.update()
+    return mesh
+
+
+def ensure_ground_object(
+    scene, preset: core.StudioPreset | None = None, *, cyclorama: bool | None = None
+):
+    """Create or reuse the auto-placed Ground object and link it to ``scene``."""
     obj = bpy.data.objects.get(GROUND_OBJECT_NAME)
     if obj is not None and not _is_rig_object(obj):
         obj = None
+    if cyclorama is None and preset is not None:
+        cyclorama = bool(preset.ground.cyclorama)
+    if cyclorama is None:
+        cyclorama = bool(obj.get(core.KEY_GROUND_CYCLORAMA, False)) if obj else False
+    mesh = _ground_mesh(bool(cyclorama))
     if obj is None:
-        mesh = bpy.data.meshes.get(GROUND_MESH_NAME)
-        if mesh is None:
-            mesh = bpy.data.meshes.new(GROUND_MESH_NAME)
-            half = core.ground_plane_design_size() * 0.5
-            mesh.from_pydata(
-                [
-                    (-half, -half, 0.0),
-                    (half, -half, 0.0),
-                    (half, half, 0.0),
-                    (-half, half, 0.0),
-                ],
-                [],
-                [(0, 1, 2, 3)],
-            )
-            mesh.update()
         obj = bpy.data.objects.new(GROUND_OBJECT_NAME, mesh)
+    else:
+        obj.data = mesh
     collection = None
     if preset is not None:
         collection = bpy.data.collections.get(preset.collection_name)
@@ -282,18 +424,29 @@ def ensure_ground_object(scene, preset: core.StudioPreset | None = None):
         scene.collection.objects.link(obj)
     obj[core.KEY_RIG_OBJECT] = True
     obj[core.KEY_GROUND] = True
+    obj[core.KEY_GROUND_CYCLORAMA] = bool(cyclorama)
     return obj
 
 
 def apply_ground_settings(scene, ground: core.GroundSpec) -> Any:
-    """Write Ground settings onto the Ground plane, its material and the scene."""
-    obj = ensure_ground_object(scene)
+    """Write Ground settings onto the Ground, its material and the scene."""
+    # Transparent ground is the flat Shadow Catcher plane; the cyclorama sweep is
+    # used for the opaque ground material.
+    obj = ensure_ground_object(
+        scene, cyclorama=bool(ground.cyclorama) and not bool(ground.transparent)
+    )
     obj[core.KEY_GROUND_TRANSPARENT] = bool(ground.transparent)
     obj[core.KEY_GROUND_COLOUR] = [float(c) for c in ground.colour[:3]]
     obj[core.KEY_GROUND_ROUGHNESS] = float(ground.roughness)
     obj[core.KEY_GROUND_REFLECTIONS] = float(ground.reflections)
     obj[core.KEY_GROUND_SHADOWS] = bool(ground.shadows)
     obj[core.KEY_GROUND_SHADOW_STRENGTH] = float(ground.shadow_strength)
+    obj[core.KEY_GROUND_CYCLORAMA] = bool(ground.cyclorama)
+    obj[core.KEY_GROUND_GRADIENT] = (
+        [float(c) for pair in ground.gradient_colours for c in pair]
+        if ground.gradient_colours is not None
+        else []
+    )
     obj.hide_render = not bool(ground.enabled)
     obj.hide_viewport = not bool(ground.enabled)
     if ground.transparent:
@@ -323,6 +476,14 @@ def ground_spec_from_object(obj) -> core.GroundSpec:
     while len(raw_colour) < 3:
         raw_colour.append(0.8)
     colour = (float(raw_colour[0]), float(raw_colour[1]), float(raw_colour[2]))
+    raw_gradient = list(obj.get(core.KEY_GROUND_GRADIENT) or [])
+    gradient_colours = None
+    if len(raw_gradient) >= 6:
+        values = [float(value) for value in raw_gradient[:6]]
+        gradient_colours = (
+            (values[0], values[1], values[2]),
+            (values[3], values[4], values[5]),
+        )
     return core.GroundSpec(
         enabled=not bool(obj.hide_render),
         transparent=bool(obj.get(core.KEY_GROUND_TRANSPARENT, False)),
@@ -331,6 +492,8 @@ def ground_spec_from_object(obj) -> core.GroundSpec:
         reflections=float(obj.get(core.KEY_GROUND_REFLECTIONS, 0.35)),
         shadows=bool(obj.get(core.KEY_GROUND_SHADOWS, True)),
         shadow_strength=float(obj.get(core.KEY_GROUND_SHADOW_STRENGTH, 1.0)),
+        cyclorama=bool(obj.get(core.KEY_GROUND_CYCLORAMA, False)),
+        gradient_colours=gradient_colours,
     )
 
 
@@ -919,7 +1082,8 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
         elif obj.get(core.KEY_GROUND):
             ground_factor = core.ground_plane_size_m(dims) / core.ground_plane_design_size()
             obj.location = (centre[0], centre[1], bounds["min_z"])
-            obj.scale = (ground_factor, ground_factor, 1.0)
+            # Uniform scale keeps the cyclorama cove and wall self-similar too.
+            obj.scale = (ground_factor, ground_factor, ground_factor)
             obj.rotation_euler = (0.0, 0.0, 0.0)
             obj.parent = None
             obj.name = GROUND_OBJECT_NAME

@@ -9,6 +9,7 @@ import json
 import shutil
 import sys
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 from bl_helpers import (
@@ -26,6 +27,7 @@ if _TESTS_DIR not in sys.path:
 from compat import harness as compat  # noqa: E402
 
 
+@lru_cache(maxsize=1)
 def _run_probe() -> tuple[dict, str]:
     script = scripts_dir() / "probe_lighting.py"
     result = run_blender_script(
@@ -119,6 +121,51 @@ def test_lighting_probe_assets_apply_scale_ground_lightmix_tone_highlight() -> N
         f"{highlight['sphere']['rendered_peak']['median_percent']:.2f}% median, coarse sphere "
         f"{coarse['interpolated']['median_percent']:.2f}% interpolated vs "
         f"{coarse['face_normal_baseline']['median_percent']:.2f}% face-normal baseline"
+    )
+
+
+def test_camera_sees_the_designed_backdrop_not_the_hdri() -> None:
+    """The camera-ray background matches each preset's designed colour/gradient.
+
+    probe_lighting.py::check_camera_backdrop renders the world alone (no geometry) and
+    asserts that turning the HDRI strength to 0 or 50x leaves every camera pixel
+    identical, that the Light Path "Is Camera Ray" mix feeds the world output, and that
+    the rendered sRGB pixels match the preset's camera backdrop colour (solid) or
+    screen-space vertical gradient within tolerance.
+    """
+    metrics, _output = _run_probe()
+    backdrops = metrics["camera_backdrop"]
+    assert set(backdrops) == set(metrics["ground_geometry"]), backdrops
+    for preset_id, result in backdrops.items():
+        if result["kind"] == "solid":
+            assert result["max_srgb_error"] <= 0.03, (preset_id, result)
+        else:
+            assert result["max_srgb_error"] <= 0.06, (preset_id, result)
+            assert result["bottom_luma"] - result["top_luma"] > 0.30, (preset_id, result)
+    assert backdrops["gradient_sweep"]["kind"] == "gradient", backdrops["gradient_sweep"]
+    print(
+        "[lighting] camera backdrop: max sRGB error "
+        f"{max(item['max_srgb_error'] for item in backdrops.values()):.4f}"
+    )
+
+
+def test_dark_dramatic_is_dark_and_high_key_is_bright() -> None:
+    """Mean background luminance: Dark dramatic below a low threshold, High-key above."""
+    metrics, _output = _run_probe()
+    looks = metrics["preset_looks"]
+    dark = looks["dark_dramatic"]["background_top_luma"]
+    high = looks["high_key_ecommerce"]["background_top_luma"]
+    assert dark < 0.10, looks["dark_dramatic"]
+    assert high > 0.88, looks["high_key_ecommerce"]
+    assert looks["glossy_product"]["background_top_luma"] < 0.10, looks["glossy_product"]
+    assert looks["clean_white"]["background_top_luma"] > 0.70, looks["clean_white"]
+    assert dark < looks["soft_grey"]["background_top_luma"] < high, looks
+    gradient = looks["gradient_sweep"]
+    assert gradient["background_bottom_luma"] - gradient["background_top_luma"] > 0.15, gradient
+    print(
+        f"[lighting] background luminance: Dark dramatic {dark:.3f} (< 0.10), "
+        f"High-key {high:.3f} (> 0.88), Gradient sweep "
+        f"{gradient['background_bottom_luma']:.3f} -> {gradient['background_top_luma']:.3f}"
     )
 
 
