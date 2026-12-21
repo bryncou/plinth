@@ -265,12 +265,22 @@ def _check_ui_pass_fixes(core, workspaces, shell, module_name: str) -> None:
     assert "Plinth Lighting" in source_names, sorted(source_names)
     plinth = [asset for asset in index.assets if asset.library == "Plinth Finishes"]
     assert len(plinth) == 66, len(plinth)
-    assert len(index.assets) == 66, (len(index.assets), [a.library for a in index.assets][:5])
-    assert len({asset.key for asset in index.assets}) == 66, len(index.assets)
     finishes_paths = {str(asset.path) for asset in plinth}
     assert len(finishes_paths) == 1, finishes_paths
+    # Every finish is listed once: Plinth Lighting scans the same bundled assets folder, so
+    # before the fix it listed the finishes.blend materials a second time under its own name.
+    by_path = [asset for asset in index.assets if str(asset.path) in finishes_paths]
+    assert len(by_path) == 66, (len(by_path), [a.library for a in by_path][:5])
+    other_libraries = [a for a in by_path if a.library != "Plinth Finishes"]
+    assert not other_libraries, [a.library for a in other_libraries][:5]
+    assert len({asset.key for asset in index.assets}) == len(index.assets)
     library.focus_tab("Finishes")
-    assert library.all_assets_count() == 66, library.all_assets_count()
+    tab_assets = library.library_core.tab_assets("Finishes", index.assets)
+    assert library.all_assets_count() == len(tab_assets), (
+        library.all_assets_count(),
+        len(tab_assets),
+    )
+    assert library.all_assets_count() < 2 * 66, library.all_assets_count()
     folders = library.folders_for_tab()
     assert any(folder.library == "Plinth Finishes" and folder.count == 66 for folder in folders), (
         [(folder.library, folder.count) for folder in folders]
