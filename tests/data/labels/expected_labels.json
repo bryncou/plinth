@@ -1,0 +1,149 @@
+{
+  "generator": "tests/data/gen_labels.py",
+  "licence": "GPL-3.0-or-later (self-made; CC0-1.0 compatible geometric shapes, no third-party assets)",
+  "stage": "08",
+  "note": "pixel_sha256 hashes decoded RGBA bytes (width*height*4); PNG compressed bytes may vary between zlib builds",
+  "images": {
+    "label_alpha_256.png": {
+      "filename": "label_alpha_256.png",
+      "licence": "GPL-3.0-or-later",
+      "origin": "self-made by tests/data/gen_labels.py",
+      "purpose": "PNG with real alpha: opaque red/white target, semi-transparent halo (alpha 96) and transparent background",
+      "used_by": [
+        "stage08.criterion_1_no_bleed",
+        "stage08.criterion_1_no_bleed_thin_wall",
+        "stage08.criterion_7_file_compat"
+      ],
+      "suggested_label_size_mm": 30.0,
+      "width": 256,
+      "height": 256,
+      "png_color_type": "RGBA",
+      "bit_depth": 8,
+      "has_alpha": true,
+      "alpha_values": [
+        0,
+        96,
+        255
+      ],
+      "opaque_pixels": 33992,
+      "transparent_pixels": 24676,
+      "semi_transparent_pixels": 6868,
+      "unique_rgb_hex": [
+        "#000000",
+        "#C04030",
+        "#EEEEEE"
+      ],
+      "pixel_sha256": "6f6578cee1e83eaadcb46b06b4b68b96ad4b4a234901ed9f30d79609bb282a12"
+    },
+    "label_logo_512.png": {
+      "filename": "label_logo_512.png",
+      "licence": "GPL-3.0-or-later",
+      "origin": "self-made by tests/data/gen_labels.py",
+      "purpose": "Logo-like alpha mark (block P on a teal disc) for drag-drop, gizmo, foil/emboss and copy/paste stack tests",
+      "used_by": [
+        "stage08.criterion_6_foil_emboss",
+        "stage08.criterion_7_file_compat",
+        "stage08.criterion_8_copy_paste"
+      ],
+      "suggested_label_size_mm": 40.0,
+      "width": 512,
+      "height": 512,
+      "png_color_type": "RGBA",
+      "bit_depth": 8,
+      "has_alpha": true,
+      "alpha_values": [
+        0,
+        255
+      ],
+      "opaque_pixels": 138536,
+      "transparent_pixels": 123608,
+      "semi_transparent_pixels": 0,
+      "unique_rgb_hex": [
+        "#000000",
+        "#185A8C",
+        "#F5F5F5"
+      ],
+      "pixel_sha256": "79d911d33455ff3213cfa1314d40059bb5608d34a120694f530bf2a430a2cd83"
+    },
+    "label_text_strip_512x128.png": {
+      "filename": "label_text_strip_512x128.png",
+      "licence": "GPL-3.0-or-later",
+      "origin": "self-made by tests/data/gen_labels.py",
+      "purpose": "Transparent text-like strip (4:1) for cylindrical wrap stretch measurement and wide label placement",
+      "used_by": [
+        "stage08.criterion_2_size_accuracy",
+        "stage08.criterion_3_curved_surfaces"
+      ],
+      "suggested_label_size_mm": 40.0,
+      "width": 512,
+      "height": 128,
+      "png_color_type": "RGBA",
+      "bit_depth": 8,
+      "has_alpha": true,
+      "alpha_values": [
+        0,
+        255
+      ],
+      "opaque_pixels": 8800,
+      "transparent_pixels": 56736,
+      "semi_transparent_pixels": 0,
+      "unique_rgb_hex": [
+        "#000000",
+        "#181818"
+      ],
+      "pixel_sha256": "b3ef677333cb43c1d4be594b9c4b7e973d731553b950140dbaf352f841406be7"
+    },
+    "label_qr_256.png": {
+      "filename": "label_qr_256.png",
+      "licence": "GPL-3.0-or-later",
+      "origin": "self-made by tests/data/gen_labels.py",
+      "purpose": "Opaque QR-like 21-module grid with finder patterns for crisp pattern and two-label stack tests",
+      "used_by": [
+        "stage08.criterion_6_foil_emboss",
+        "stage08.criterion_8_copy_paste"
+      ],
+      "suggested_label_size_mm": 20.0,
+      "width": 256,
+      "height": 256,
+      "png_color_type": "RGBA",
+      "bit_depth": 8,
+      "has_alpha": true,
+      "alpha_values": [
+        255
+      ],
+      "opaque_pixels": 65536,
+      "transparent_pixels": 0,
+      "semi_transparent_pixels": 0,
+      "unique_rgb_hex": [
+        "#101010",
+        "#FAFAFA"
+      ],
+      "pixel_sha256": "bebb36b5a2f718ac11b70d51e1b94b2048cb1fb267351a2ed712e36b7833b6ee"
+    },
+    "label_measure_512.png": {
+      "filename": "label_measure_512.png",
+      "licence": "GPL-3.0-or-later",
+      "origin": "self-made by tests/data/gen_labels.py",
+      "purpose": "Fully opaque solid square for the 40 mm orthographic size measurement",
+      "used_by": [
+        "stage08.criterion_2_size_accuracy"
+      ],
+      "suggested_label_size_mm": 40.0,
+      "width": 512,
+      "height": 512,
+      "png_color_type": "RGBA",
+      "bit_depth": 8,
+      "has_alpha": true,
+      "alpha_values": [
+        255
+      ],
+      "opaque_pixels": 262144,
+      "transparent_pixels": 0,
+      "semi_transparent_pixels": 0,
+      "unique_rgb_hex": [
+        "#2980B9"
+      ],
+      "pixel_sha256": "17c735ca6a25270e5b4e6fbbdbd4946037c3bbb40c36ea9c2936137fc1e9037e"
+    }
+  }
+}
