@@ -118,6 +118,11 @@ def test_cad_import_assembly_creates_parts_metadata_and_face_ids() -> None:
             "CAD #8E44AD",
         }
         assert material_names == expected_face_colors
+        assert len(face_plate.data.materials) == 3
+        slot_polygons = [0] * len(face_plate.data.materials)
+        for polygon in face_plate.data.polygons:
+            slot_polygons[polygon.material_index] += 1
+        assert all(count > 0 for count in slot_polygons), slot_polygons
         attribute = face_plate.data.attributes.get("plinth_brep_face")
         assert attribute is not None
         assert len(attribute.data) == len(face_plate.data.polygons)

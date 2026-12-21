@@ -209,6 +209,12 @@ def test_pipeline_small_fixtures_match_expected(tmp_path: Path) -> None:
     face_plate = next(node for node in nodes if node["name"] == "Face Plate")
     face_definition = assembly_result["metadata"]["definitions"][face_plate["definition_id"]]
     assert len(face_definition["material_slots"]) == 3
+    slot_polygons: dict[tuple[int, ...], int] = {}
+    for face in face_definition["faces"]:
+        key = tuple(int(value) for value in face["rgb"])
+        slot_polygons[key] = slot_polygons.get(key, 0) + int(face["triangle_count"])
+    assert len(slot_polygons) == 3
+    assert all(count > 0 for count in slot_polygons.values()), slot_polygons
 
 
 def _only_definition(result: dict[str, Any]) -> dict[str, Any]:
