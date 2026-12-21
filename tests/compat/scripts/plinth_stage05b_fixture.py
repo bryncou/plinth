@@ -307,6 +307,7 @@ def main() -> int:
             "render": {
                 "engine": str(scene.render.engine),
                 "use_compositing": bool(scene.render.use_compositing),
+                "compositor_device": str(scene.render.compositor_device),
             },
         }
     )

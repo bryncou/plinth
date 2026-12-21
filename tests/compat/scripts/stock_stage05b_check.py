@@ -222,6 +222,7 @@ def main() -> int:
             "render": {
                 "engine": str(scene.render.engine),
                 "use_compositing": bool(scene.render.use_compositing),
+                "compositor_device": str(scene.render.compositor_device),
             },
             "denoising_store_passes": bool(
                 scene.view_layers[0].cycles.denoising_store_passes

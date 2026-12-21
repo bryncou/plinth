@@ -302,6 +302,8 @@ def test_stage05b_is_native_and_renders_the_same_in_stock_blender() -> None:
             [tuple(point) for point in view["curve_points"]], expected_points
         ), view["curve_points"]
         assert built["render"]["use_compositing"] is True, built["render"]
+        # CPU compositor: the GPU compositor crashes headless stock Blender on Windows CI.
+        assert built["render"]["compositor_device"] == "CPU", built["render"]
 
         stock_result = compat.run_stock(
             fixture, "stock_stage05b_check.py", blender=blender_binary()
@@ -342,6 +344,7 @@ def test_stage05b_is_native_and_renders_the_same_in_stock_blender() -> None:
         for key in ("transform", "look", "use_curve_mapping", "curve_points"):
             assert stock["view"][key] == view[key], (key, stock["view"], view)
         assert stock["render"]["use_compositing"] is True, stock["render"]
+        assert stock["render"]["compositor_device"] == "CPU", stock["render"]
         assert stock["denoising_store_passes"] is True, stock["denoising_store_passes"]
 
         renders = temp / "renders"

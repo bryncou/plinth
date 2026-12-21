@@ -524,6 +524,13 @@ def ensure_plinth_image(scene, *, rebuild_group: bool = False):
         scene.render.use_compositing = True
     except Exception:  # noqa: BLE001
         pass
+    # Run the image composite on the CPU so a headless machine without a working GPU
+    # compositor (e.g. Windows CI, stock Blender) renders the same result without
+    # crashing; same reason as the LightMix tree in ui/lighting_builder.py.
+    try:
+        scene.render.compositor_device = "CPU"
+    except Exception:  # noqa: BLE001
+        pass
     return node
 
 
