@@ -13,7 +13,13 @@ import bpy
 
 from ..core import compat as compat_core
 from ..core import studio as studio_core
-from . import defaults, finish_inspector, screen_contract, studio_draw
+from . import (
+    defaults,
+    finish_inspector,
+    panel_whitelist,
+    screen_contract,
+    studio_draw,
+)
 
 # Colours for the Stage 01 navigation Gizmo (kept until Step D replaces it with Blender's).
 GIZMO_COLOR = (0.78, 0.80, 0.85, 1.0)
@@ -625,7 +631,7 @@ def _setup_override() -> None:
     from bl_app_override.helpers import AppOverrideState
 
     class _StudioOverrideState(AppOverrideState):
-        class_ignore = None
+        class_ignore = staticmethod(panel_whitelist.ignored_panel_classes)
         ui_ignore_classes = staticmethod(_ui_classes_to_filter)
         ui_ignore_operator = staticmethod(_ignore_any)
         ui_ignore_menu = staticmethod(_ignore_any)
