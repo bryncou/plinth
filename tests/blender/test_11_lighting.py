@@ -78,7 +78,7 @@ def test_lighting_probe_assets_apply_scale_ground_lightmix_tone_highlight() -> N
     assert metrics["undo"] in {"declared-undo", "restored-clean-white"}, metrics["undo"]
 
     alpha = metrics["ground_alpha"]
-    assert alpha["corner_alpha"] == [0.0, 0.0, 0.0, 0.0], alpha
+    assert alpha["corner_alpha"] == [0.0, 0.0], alpha
     assert alpha["transparent_pixels"] > 0.3 * 96 * 96, alpha
     assert alpha["semi_transparent_shadow_pixels"] > 30, alpha
     assert alpha["opaque_pixels"] > 20, alpha
