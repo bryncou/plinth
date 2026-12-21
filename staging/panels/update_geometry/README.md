@@ -41,7 +41,7 @@ dialog `draw()` and bind the PG to the dry-run result of `core/matching.py`.
 | `plinth_keep_removed` | Keep Removed | keep removed parts hidden in `Removed in update` collection |
 | `plinth_preserve` | Keep Finishes | Apply keeps finishes incl. manual locks, Variant mappings re-keyed to new part keys, Shots, part visibility, `plinth_user_*` custom properties |
 | `plinth_quality` | Quality | tessellation quality sent to the worker: Draft / Standard / High / Ultra / Custom (Stage 07 §1) |
-| `plinth_report[*].plinth_status` icons | `_STATUS_ICONS` | built-in Blender icons: CHECKMARK / QUESTION / ADD / TRASH / DECORATE_LOCKED |
+| `plinth_report[*].plinth_status` icons | `_STATUS_ICONS` | built-in Blender icons: CHECKMARK / QUESTION / ADD / TRASH for deleted removed parts / HIDE_OFF for removed parts kept hidden (`kept hidden`) / DECORATE_LOCKED |
 
 ## Operators
 
@@ -58,7 +58,9 @@ dialog `draw()` and bind the PG to the dry-run result of `core/matching.py`.
 - Matching (exact key → product-name path → geometric fingerprint with Hungarian
   assignment, score ≥ 0.9 accept, 0.7–0.9 probable) lives in `core/matching.py`; the
   prototype only displays the resulting counts and review rows.
-- Added parts get Finish Rules (Stage 04); removed parts are hidden in `Removed in update`.
+- Added parts get Finish Rules (Stage 04); removed parts are hidden in `Removed in update`
+  and show the `HIDE_OFF` icon while kept (a trash icon only when they are not kept).
+- Panels set `use_property_decorate = False` so no keyframe decorator dots are drawn.
 - The list fits 4 visible rows; wider dialogs (the real dialog is ~420 px) show full part
   keys and details; the prototype list already shows all detail strings without clipping
   at the default Properties width.

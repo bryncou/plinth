@@ -155,7 +155,11 @@ class PLINTH_UL_update_parts(bpy.types.UIList):
         index: int,
     ) -> None:
         row = layout.row(align=True)
-        row.label(icon=_STATUS_ICONS.get(item.plinth_status, "QUESTION"))
+        status_icon = _STATUS_ICONS.get(item.plinth_status, "QUESTION")
+        if item.plinth_status == "REMOVED" and item.plinth_detail == "kept hidden":
+            # Kept-hidden removed parts are not deleted: show the hidden icon, not a trash can.
+            status_icon = "HIDE_OFF"
+        row.label(icon=status_icon)
         row.label(text=item.plinth_name)
         sub = row.row()
         sub.alignment = "RIGHT"
