@@ -165,6 +165,14 @@ def _check_camera_view(screen, scene, contract) -> None:
         int(centre.width),
         int(centre.height),
     )
+    # Frame margin: after view_center_camera the fit zooms the camera view back so the frame
+    # leaves a visible margin on every side instead of touching the viewport edges.
+    assert contract.CAMERA_FRAME_MARGIN > 0.0, contract.CAMERA_FRAME_MARGIN
+    assert contract.CAMERA_FRAME_ZOOM < 0.0, contract.CAMERA_FRAME_ZOOM
+    margin = contract.camera_frame_margin(contract.CAMERA_FRAME_ZOOM)
+    assert margin > 0.0, margin
+    assert abs(margin - contract.CAMERA_FRAME_MARGIN) < 1e-6, (margin, contract.CAMERA_FRAME_MARGIN)
+    assert contract.camera_frame_margin(0.0) == 0.0
 
 
 def main() -> None:

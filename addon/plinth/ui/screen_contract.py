@@ -95,6 +95,18 @@ _NAV_BAR_HIDDEN: set[str] = set()
 # Camera-frame fits already done, keyed by screen/area/size/resolution/camera (GUI only).
 _CAMERA_FIT: dict[tuple, bool] = {}
 _FRAME_WATCH = False
+# Camera-frame margin: after fitting with view_center_camera the camera view is zoomed back
+# so the frame leaves about 5 % of the viewport on each side (KeyShot-style surround)
+# instead of touching the viewport edges. Blender's view_camera_zoom is a percentage of the
+# fitted frame scale (scale = 1 + zoom / 100): -10 gives a 90 % frame, 5 % margin per side.
+CAMERA_FRAME_MARGIN = 0.05
+CAMERA_FRAME_ZOOM = -100.0 * (2.0 * CAMERA_FRAME_MARGIN)
+
+
+def camera_frame_margin(zoom: float) -> float:
+    """Viewport margin (fraction of each side) left by a camera ``view_camera_zoom``."""
+    scale = 1.0 + float(zoom) / 100.0
+    return max(0.0, (1.0 - scale) / 2.0)
 
 ROLE_TOPBAR = "topbar"
 ROLE_LIBRARY = "library"
@@ -484,7 +496,17 @@ def _fit_camera_frame(screen, area) -> bool:
             result = bpy.ops.view3d.view_center_camera()
     except Exception:  # noqa: BLE001
         return False
-    return result == {"FINISHED"}
+    if result != {"FINISHED"}:
+        return False
+    # Leave a small margin all round so the frame does not touch the viewport edges.
+    space = getattr(area.spaces, "active", None)
+    region_3d = getattr(space, "region_3d", None) if space is not None else None
+    if region_3d is not None:
+        try:
+            region_3d.view_camera_zoom = CAMERA_FRAME_ZOOM
+        except Exception:  # noqa: BLE001
+            pass
+    return True
 
 
 def _apply_camera_frame(screen, area, scene=None) -> bool:
