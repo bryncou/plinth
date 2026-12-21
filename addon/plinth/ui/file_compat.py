@@ -362,6 +362,15 @@ def _handle_scene_schema(scene) -> str:
         plinth_props.set_scene_read_only(scene, False)
         migrated = migrations.migrate_metadata({"schema_version": version})
         plinth_props.set_scene_schema_version(scene, int(migrated["schema_version"]))
+        if migrations.normalize_version(version) < migrations.STAGE05C_SCHEMA_VERSION:
+            # Stage 05c: replace a Stage 05 cyclorama Ground with the world
+            # camera backdrop and three flat Ground planes. Idempotent.
+            try:
+                from . import lighting_builder
+
+                lighting_builder.migrate_stage05_backdrop(scene)
+            except Exception:  # noqa: BLE001 - never block opening a file
+                pass
     elif plinth_props.scene_is_read_only(scene):
         plinth_props.set_scene_read_only(scene, False)
     return state

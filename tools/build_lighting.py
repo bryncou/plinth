@@ -84,27 +84,25 @@ def build_library(bpy, output_dir: Path) -> dict:
                 collection=collection,
                 name=f"Softbox {spec.label}",
             )
-        ground = builder.ensure_ground_object(scene, preset)
-        ground.data = ground.data.copy()
-        ground.data.name = f"{ground.data.name.split(' – ')[0]} – {preset.name}"
-        ground.name = f"Ground – {preset.name}"
-        ground[core.KEY_PRESET_ID] = preset.id
-        ground[core.KEY_GROUND] = True
-        ground[core.KEY_GROUND_TRANSPARENT] = bool(preset.ground.transparent)
-        ground[core.KEY_GROUND_COLOUR] = [float(c) for c in preset.ground.colour[:3]]
-        ground[core.KEY_GROUND_ROUGHNESS] = float(preset.ground.roughness)
-        ground[core.KEY_GROUND_REFLECTIONS] = float(preset.ground.reflections)
-        ground[core.KEY_GROUND_SHADOWS] = bool(preset.ground.shadows)
-        ground[core.KEY_GROUND_SHADOW_STRENGTH] = float(preset.ground.shadow_strength)
-        ground[core.KEY_GROUND_CYCLORAMA] = bool(preset.ground.cyclorama)
-        ground[core.KEY_GROUND_GRADIENT] = (
-            [float(c) for pair in preset.ground.gradient_colours for c in pair]
-            if preset.ground.gradient_colours is not None
-            else []
-        )
-        ground.data.materials.clear()
-        ground.data.materials.append(
-            builder._ground_material(preset.ground, name=f"Ground – {preset.name}")
+        design_bounds = {
+            "centre": (0.0, 0.0, 0.0),
+            "dims": (core.DESIGN_SIZE, core.DESIGN_SIZE, core.DESIGN_SIZE),
+            "min_z": 0.0,
+        }
+        builder.apply_ground_settings(
+            scene,
+            preset.ground,
+            bounds=design_bounds,
+            preset=preset,
+            collection=collection,
+            object_names={
+                role: f"{name} – {preset.name}"
+                for role, name in builder.GROUND_OBJECT_NAMES.items()
+            },
+            material_names={
+                role: f"{name} – {preset.name}"
+                for role, name in builder.GROUND_MATERIAL_NAMES.items()
+            },
         )
         mark_preset_asset(collection, preset)
         collections.append(collection)

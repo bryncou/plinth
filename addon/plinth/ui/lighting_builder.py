@@ -36,21 +36,31 @@ LIGHTING_FILE = "lighting.blend"
 THUMBNAILS_SUBDIR = ("thumbnails", "lighting")
 ASSET_LIBRARY_NAME = "Plinth Lighting"
 LIGHTMIX_TREE_NAME = "PLINTH LightMix"
-GROUND_MATERIAL_NAME = "Ground"
-GROUND_OBJECT_NAME = "Ground"
-GROUND_MESH_NAME = "Ground Plane"
-CYCLORAMA_MESH_NAME = "Cyclorama"
-# Script-generated cyclorama profile at design scale (metres): flat floor out to
-# the cove radius, a quarter-circle cove, then a vertical wall. A full 360°
-# revolve gives a seamless infinity backdrop from any horizontal camera angle.
-CYCLORAMA_FLOOR_RADIUS = 0.72
-CYCLORAMA_COVE_RADIUS = 0.30
-CYCLORAMA_WALL_HEIGHT = 0.90
-CYCLORAMA_SEGMENTS = 96
-CYCLORAMA_COVE_STEPS = 10
-# Ground gradient (light -> dark on the cyclorama) ends at this fraction of the
-# cyclorama's generated Z height, so the visible cove carries the full gradient.
-GROUND_GRADIENT_TOP = 0.30
+GROUND_MATERIAL_NAME = "Plinth Ground"
+GROUND_REFLECTION_MATERIAL_NAME = "Plinth Ground Reflection"
+GROUND_OCCLUSION_MATERIAL_NAME = "Plinth Ground Occlusion"
+GROUND_OBJECT_NAME = "Plinth Ground"
+GROUND_REFLECTION_OBJECT_NAME = "Plinth Ground Reflection"
+GROUND_OCCLUSION_OBJECT_NAME = "Plinth Ground Occlusion"
+GROUND_MESH_NAME = "Plinth Ground Plane"
+GROUND_OBJECT_NAMES: dict[str, str] = {
+    core.GROUND_ROLE_SHADOW: GROUND_OBJECT_NAME,
+    core.GROUND_ROLE_REFLECTION: GROUND_REFLECTION_OBJECT_NAME,
+    core.GROUND_ROLE_OCCLUSION: GROUND_OCCLUSION_OBJECT_NAME,
+}
+GROUND_MATERIAL_NAMES: dict[str, str] = {
+    core.GROUND_ROLE_SHADOW: GROUND_MATERIAL_NAME,
+    core.GROUND_ROLE_REFLECTION: GROUND_REFLECTION_MATERIAL_NAME,
+    core.GROUND_ROLE_OCCLUSION: GROUND_OCCLUSION_MATERIAL_NAME,
+}
+FLOOR_REFLECTION_MASK_NODE = "Plinth Floor Reflection Mask"
+GROUND_SHADOW_LIFT_NODE = "Plinth Shadow Lift"
+GROUND_OCCLUSION_STRENGTH_NODE = "Plinth Occlusion Strength"
+LEGACY_CYCLORAMA_MESH_NAME = "Cyclorama"
+LEGACY_GROUND_OBJECT_NAME = "Ground"
+# Legacy Stage 05 keys the migration reads once to carry ground settings over.
+LEGACY_GROUND_CYCLORAMA_KEY = "plinth_ground_cyclorama"
+LEGACY_GROUND_COLOUR_KEY = "plinth_ground_colour"
 LIGHTMIX_OUTPUT_DIR = "//lightmix/"
 
 
@@ -167,7 +177,7 @@ def _frame_viewport_area(areas):
 def frame_model_in_viewports(context=None) -> dict[str, Any]:
     """Frame the product in the Studio viewport so it fills a sensible part of the view.
 
-    Called after a studio preset is applied: the new rig (large cyclorama, softboxes) must
+    Called after a studio preset is applied: the new rig (softboxes and flat Ground planes) must
     not shrink the product to a speck. Uses the model's own bounds, not every scene object,
     and is a no-op headlessly (background Blender has no windows).
     """
@@ -217,6 +227,69 @@ def frame_model_in_viewports(context=None) -> dict[str, Any]:
 
 def _backdrop_world_name(preset: core.StudioPreset) -> str:
     return f"Backdrop – {preset.name}"
+
+
+def ensure_floor_reflection_mask(world) -> bool:
+    """Append the floor reflection mask just before the World Output (idempotent).
+
+    A Mix Shader outputs a black Background when ``Is Glossy Ray x
+    (Transparent Depth > 0.5)``. The reflection overlay's Transparent BSDF adds a
+    transparent bounce before its mirror ray leaves the floor, so floor
+    reflections see only the product (black world), while the product's own
+    reflections and all lighting still see the HDRI.
+    """
+    if world is None or getattr(world, "node_tree", None) is None:
+        return False
+    tree = world.node_tree
+    if tree.nodes.get(FLOOR_REFLECTION_MASK_NODE) is not None:
+        return False
+    output = next(
+        (node for node in tree.nodes if node.bl_idname == "ShaderNodeOutputWorld"), None
+    )
+    if output is None:
+        return False
+    surface = [
+        link
+        for link in tree.links
+        if link.to_node == output and link.to_socket.name == "Surface"
+    ]
+    if not surface:
+        return False
+    source_socket = surface[0].from_socket
+    tree.links.remove(surface[0])
+    light_path = tree.nodes.get("Camera Ray")
+    if light_path is None:
+        light_path = tree.nodes.new("ShaderNodeLightPath")
+        light_path.name = "Camera Ray"
+        light_path.location = (-360.0, -620.0)
+    black = tree.nodes.new("ShaderNodeBackground")
+    black.name = "Plinth Floor Reflection Black"
+    black.label = "Floor reflection black"
+    black.location = (380.0, -360.0)
+    black.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    black.inputs["Strength"].default_value = 1.0
+    depth_greater = tree.nodes.new("ShaderNodeMath")
+    depth_greater.operation = "GREATER_THAN"
+    depth_greater.name = "Plinth Floor Glossy Depth"
+    depth_greater.location = (-160.0, -460.0)
+    depth_greater.inputs[1].default_value = 0.5
+    tree.links.new(light_path.outputs["Transparent Depth"], depth_greater.inputs[0])
+    multiply = tree.nodes.new("ShaderNodeMath")
+    multiply.operation = "MULTIPLY"
+    multiply.name = "Plinth Floor Glossy Mask"
+    multiply.location = (100.0, -460.0)
+    tree.links.new(light_path.outputs["Is Glossy Ray"], multiply.inputs[0])
+    tree.links.new(depth_greater.outputs[0], multiply.inputs[1])
+    mask = tree.nodes.new("ShaderNodeMixShader")
+    mask.name = FLOOR_REFLECTION_MASK_NODE
+    mask.label = "Floor reflections see only the product"
+    mask.location = (620.0, 0.0)
+    output.location = (880.0, 0.0)
+    tree.links.new(multiply.outputs[0], mask.inputs[0])
+    tree.links.new(source_socket, mask.inputs[1])
+    tree.links.new(black.outputs["Background"], mask.inputs[2])
+    tree.links.new(mask.outputs["Shader"], output.inputs["Surface"])
+    return True
 
 
 def ensure_preset_world(preset: core.StudioPreset, *, pack: bool = True):
@@ -300,6 +373,7 @@ def ensure_preset_world(preset: core.StudioPreset, *, pack: bool = True):
     tree.links.new(background.outputs["Background"], mix.inputs[1])
     tree.links.new(designed.outputs["Background"], mix.inputs[2])
     tree.links.new(mix.outputs["Shader"], output.inputs["Surface"])
+    ensure_floor_reflection_mask(world)
     try:
         world.lightgroup = core.BACKDROP_GROUP
     except Exception:  # noqa: BLE001
@@ -314,134 +388,14 @@ def ensure_preset_world(preset: core.StudioPreset, *, pack: bool = True):
 
 
 # ---------------------------------------------------------------------------
-# Ground
+# Ground: three flat planes (shadow catcher, reflection overlay, occlusion overlay)
 
 
-def _ground_material(ground: core.GroundSpec, name: str = GROUND_MATERIAL_NAME):
-    """Build the ordinary Principled ground material with shadow strength control.
-
-    A presets with ``gradient_colours`` gets a smooth vertical gradient on the
-    cyclorama (generated Z: floor light -> cove/wall dark) instead of a flat colour.
-    """
-    material = bpy.data.materials.get(name)
-    if material is None:
-        material = bpy.data.materials.new(name)
-    material.use_nodes = True
-    tree = material.node_tree
-    if tree is None:
-        return material
-    tree.nodes.clear()
-    output = tree.nodes.new("ShaderNodeOutputMaterial")
-    output.location = (520.0, 0.0)
-    principled = tree.nodes.new("ShaderNodeBsdfPrincipled")
-    principled.name = "Ground Principled"
-    principled.location = (0.0, 0.0)
-    red, green, blue = (float(component) for component in ground.colour[:3])
-    principled.inputs["Base Color"].default_value = (red, green, blue, 1.0)
-    if ground.gradient_colours is not None:
-        bottom, top = ground.gradient_colours
-        coords = tree.nodes.new("ShaderNodeTexCoord")
-        coords.name = "Ground Coordinates"
-        coords.location = (-740.0, 220.0)
-        separate = tree.nodes.new("ShaderNodeSeparateXYZ")
-        separate.location = (-520.0, 220.0)
-        ramp = tree.nodes.new("ShaderNodeValToRGB")
-        ramp.name = "Ground Gradient"
-        ramp.location = (-300.0, 220.0)
-        elements = ramp.color_ramp.elements
-        elements[0].position = 0.0
-        elements[0].color = (*[float(c) for c in bottom], 1.0)
-        elements[1].position = float(GROUND_GRADIENT_TOP)
-        elements[1].color = (*[float(c) for c in top], 1.0)
-        tree.links.new(coords.outputs["Generated"], separate.inputs["Vector"])
-        tree.links.new(separate.outputs["Z"], ramp.inputs["Fac"])
-        tree.links.new(ramp.outputs["Color"], principled.inputs["Base Color"])
-    principled.inputs["Roughness"].default_value = max(0.0, min(1.0, float(ground.roughness)))
-    principled.inputs["Specular IOR Level"].default_value = max(
-        0.0, min(1.0, float(ground.reflections))
-    )
-    strength = float(ground.shadow_strength) if ground.shadows else 0.0
-    if strength >= 0.999:
-        tree.links.new(principled.outputs["BSDF"], output.inputs["Surface"])
-        return material
-    # Shadow strength: shadow rays pass through the ground by (1 - strength), so
-    # the ground receives proportionally lighter shadows (0 = no shadows).
-    transparent = tree.nodes.new("ShaderNodeBsdfTransparent")
-    transparent.location = (0.0, -260.0)
-    light_path = tree.nodes.new("ShaderNodeLightPath")
-    light_path.location = (-420.0, -300.0)
-    multiply = tree.nodes.new("ShaderNodeMath")
-    multiply.operation = "MULTIPLY"
-    multiply.name = "Shadow strength"
-    multiply.location = (-160.0, -320.0)
-    multiply.inputs[1].default_value = max(0.0, min(1.0, 1.0 - strength))
-    tree.links.new(light_path.outputs["Is Shadow Ray"], multiply.inputs[0])
-    mix = tree.nodes.new("ShaderNodeMixShader")
-    mix.location = (260.0, -80.0)
-    tree.links.new(multiply.outputs[0], mix.inputs["Fac"])
-    tree.links.new(principled.outputs["BSDF"], mix.inputs[1])
-    tree.links.new(transparent.outputs["BSDF"], mix.inputs[2])
-    tree.links.new(mix.outputs["Shader"], output.inputs["Surface"])
-    return material
-
-
-def _cyclorama_mesh():
-    """Build the script-generated 360° cyclorama (floor + cove + wall) mesh."""
-    mesh = bpy.data.meshes.get(CYCLORAMA_MESH_NAME)
-    if mesh is not None:
-        return mesh
-    profile: list[tuple[float, float]] = [(CYCLORAMA_FLOOR_RADIUS, 0.0)]
-    for step in range(1, CYCLORAMA_COVE_STEPS + 1):
-        angle = (math.pi * 0.5) * step / CYCLORAMA_COVE_STEPS
-        profile.append(
-            (
-                CYCLORAMA_FLOOR_RADIUS + CYCLORAMA_COVE_RADIUS * math.sin(angle),
-                CYCLORAMA_COVE_RADIUS * (1.0 - math.cos(angle)),
-            )
-        )
-    if CYCLORAMA_WALL_HEIGHT > CYCLORAMA_COVE_RADIUS:
-        profile.append(
-            (CYCLORAMA_FLOOR_RADIUS + CYCLORAMA_COVE_RADIUS, CYCLORAMA_WALL_HEIGHT)
-        )
-    segments = CYCLORAMA_SEGMENTS
-    vertices: list[tuple[float, float, float]] = [(0.0, 0.0, 0.0)]
-    for radius, height in profile:
-        for index in range(segments):
-            angle = 2.0 * math.pi * index / segments
-            vertices.append((radius * math.cos(angle), radius * math.sin(angle), height))
-    faces: list[tuple[int, ...]] = []
-
-    def ring(ring_index: int, segment: int) -> int:
-        return 1 + ring_index * segments + (segment % segments)
-
-    for index in range(segments):
-        faces.append((0, ring(0, index), ring(0, index + 1)))
-    for ring_index in range(len(profile) - 1):
-        for index in range(segments):
-            faces.append(
-                (
-                    ring(ring_index, index),
-                    ring(ring_index + 1, index),
-                    ring(ring_index + 1, index + 1),
-                    ring(ring_index, index + 1),
-                )
-            )
-    mesh = bpy.data.meshes.new(CYCLORAMA_MESH_NAME)
-    mesh.from_pydata(vertices, [], faces)
-    for polygon in mesh.polygons:
-        polygon.use_smooth = True
-    mesh.validate()
-    mesh.update()
-    return mesh
-
-
-def _ground_mesh(cyclorama: bool):
-    """Return the Ground mesh: the script-generated cyclorama or a flat plane."""
-    if cyclorama:
-        return _cyclorama_mesh()
-    mesh = bpy.data.meshes.get(GROUND_MESH_NAME)
+def _ground_plane_mesh(name: str):
+    """Return a flat design-size quad mesh (4 vertices, 1 face)."""
+    mesh = bpy.data.meshes.get(name)
     if mesh is None:
-        mesh = bpy.data.meshes.new(GROUND_MESH_NAME)
+        mesh = bpy.data.meshes.new(name)
         half = core.ground_plane_design_size() * 0.5
         mesh.from_pydata(
             [
@@ -457,103 +411,457 @@ def _ground_mesh(cyclorama: bool):
     return mesh
 
 
-def ensure_ground_object(
-    scene, preset: core.StudioPreset | None = None, *, cyclorama: bool | None = None
-):
-    """Create or reuse the auto-placed Ground object and link it to ``scene``."""
-    obj = bpy.data.objects.get(GROUND_OBJECT_NAME)
-    if obj is not None and not _is_rig_object(obj):
-        obj = None
-    if cyclorama is None and preset is not None:
-        cyclorama = bool(preset.ground.cyclorama)
-    if cyclorama is None:
-        cyclorama = bool(obj.get(core.KEY_GROUND_CYCLORAMA, False)) if obj else False
-    mesh = _ground_mesh(bool(cyclorama))
-    if obj is None:
-        obj = bpy.data.objects.new(GROUND_OBJECT_NAME, mesh)
-    else:
-        obj.data = mesh
-    collection = None
-    if preset is not None:
-        collection = bpy.data.collections.get(preset.collection_name)
-    if collection is not None:
-        if obj.name not in collection.objects:
-            collection.objects.link(obj)
-    elif scene is not None and obj.name not in scene.collection.objects:
-        scene.collection.objects.link(obj)
-    obj[core.KEY_RIG_OBJECT] = True
-    obj[core.KEY_GROUND] = True
-    obj[core.KEY_GROUND_CYCLORAMA] = bool(cyclorama)
-    return obj
+def _shadow_catcher_material(ground: core.GroundSpec, name: str):
+    """White Principled + Emission(lift x Is Camera Ray) via an Add Shader."""
+    material = bpy.data.materials.get(name)
+    if material is None:
+        material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    tree = material.node_tree
+    if tree is None:
+        return material
+    tree.nodes.clear()
+    output = tree.nodes.new("ShaderNodeOutputMaterial")
+    output.name = "Plinth Ground Output"
+    output.location = (620.0, 0.0)
+    principled = tree.nodes.new("ShaderNodeBsdfPrincipled")
+    principled.name = "Plinth Ground Principled"
+    principled.location = (-160.0, 80.0)
+    principled.inputs["Base Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    principled.inputs["Roughness"].default_value = 0.5
+    emission = tree.nodes.new("ShaderNodeEmission")
+    emission.name = "Plinth Ground Emission"
+    emission.location = (-160.0, -240.0)
+    emission.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    emission.inputs["Strength"].default_value = 0.0
+    light_path = tree.nodes.new("ShaderNodeLightPath")
+    light_path.name = "Plinth Ground Camera Ray"
+    light_path.location = (-680.0, -240.0)
+    lift = tree.nodes.new("ShaderNodeMath")
+    lift.operation = "MULTIPLY"
+    lift.name = GROUND_SHADOW_LIFT_NODE
+    lift.label = "Shadow lift x Is Camera Ray"
+    lift.location = (-440.0, -240.0)
+    lift.inputs[1].default_value = core.shadow_lift(ground.shadow_strength)
+    tree.links.new(light_path.outputs["Is Camera Ray"], lift.inputs[0])
+    tree.links.new(lift.outputs[0], emission.inputs["Strength"])
+    add = tree.nodes.new("ShaderNodeAddShader")
+    add.name = "Plinth Ground Add"
+    add.location = (240.0, 0.0)
+    tree.links.new(principled.outputs["BSDF"], add.inputs[0])
+    tree.links.new(emission.outputs["Emission"], add.inputs[1])
+    tree.links.new(add.outputs["Shader"], output.inputs["Surface"])
+    return material
 
 
-def apply_ground_settings(scene, ground: core.GroundSpec) -> Any:
-    """Write Ground settings onto the Ground, its material and the scene."""
-    # Transparent ground is the flat Shadow Catcher plane; the cyclorama sweep is
-    # used for the opaque ground material.
-    obj = ensure_ground_object(
-        scene, cyclorama=bool(ground.cyclorama) and not bool(ground.transparent)
+def _reflection_overlay_material(ground: core.GroundSpec, name: str):
+    """Add Shader(Transparent BSDF, Glossy BSDF colour=amount, roughness)."""
+    material = bpy.data.materials.get(name)
+    if material is None:
+        material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    tree = material.node_tree
+    if tree is None:
+        return material
+    tree.nodes.clear()
+    output = tree.nodes.new("ShaderNodeOutputMaterial")
+    output.name = "Plinth Ground Reflection Output"
+    output.location = (420.0, 0.0)
+    transparent = tree.nodes.new("ShaderNodeBsdfTransparent")
+    transparent.name = "Plinth Ground Reflection Transparent"
+    transparent.location = (-160.0, 120.0)
+    glossy = tree.nodes.new("ShaderNodeBsdfGlossy")
+    glossy.name = "Plinth Ground Glossy"
+    glossy.location = (-160.0, -120.0)
+    amount = max(0.0, min(1.0, float(ground.reflections)))
+    glossy.inputs["Color"].default_value = (amount, amount, amount, 1.0)
+    glossy.inputs["Roughness"].default_value = max(0.0, min(1.0, float(ground.roughness)))
+    add = tree.nodes.new("ShaderNodeAddShader")
+    add.name = "Plinth Ground Reflection Add"
+    add.location = (160.0, 0.0)
+    tree.links.new(transparent.outputs["BSDF"], add.inputs[0])
+    tree.links.new(glossy.outputs["BSDF"], add.inputs[1])
+    tree.links.new(add.outputs["Shader"], output.inputs["Surface"])
+    return material
+
+
+def _occlusion_overlay_material(ground: core.GroundSpec, model_height: float, name: str):
+    """Mix Shader(Transparent, black Emission) with factor = strength x (1 - AO)."""
+    material = bpy.data.materials.get(name)
+    if material is None:
+        material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    tree = material.node_tree
+    if tree is None:
+        return material
+    tree.nodes.clear()
+    output = tree.nodes.new("ShaderNodeOutputMaterial")
+    output.name = "Plinth Ground Occlusion Output"
+    output.location = (560.0, 0.0)
+    transparent = tree.nodes.new("ShaderNodeBsdfTransparent")
+    transparent.name = "Plinth Ground Occlusion Transparent"
+    transparent.location = (60.0, 140.0)
+    emission = tree.nodes.new("ShaderNodeEmission")
+    emission.name = "Plinth Ground Occlusion Black"
+    emission.location = (60.0, -120.0)
+    emission.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    emission.inputs["Strength"].default_value = 0.0
+    ao = tree.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.name = "Plinth Ground AO"
+    ao.location = (-680.0, -100.0)
+    ao.inputs["Distance"].default_value = core.ground_occlusion_distance(model_height)
+    try:
+        ao.samples = core.GROUND_OCCLUSION_SAMPLES
+    except Exception:  # noqa: BLE001
+        pass
+    invert = tree.nodes.new("ShaderNodeMath")
+    invert.operation = "SUBTRACT"
+    invert.name = "Plinth Ground 1 - AO"
+    invert.location = (-420.0, -100.0)
+    invert.inputs[0].default_value = 1.0
+    tree.links.new(ao.outputs["AO"], invert.inputs[1])
+    strength = tree.nodes.new("ShaderNodeMath")
+    strength.operation = "MULTIPLY"
+    strength.name = GROUND_OCCLUSION_STRENGTH_NODE
+    strength.label = "Occlusion strength x (1 - AO)"
+    strength.location = (-180.0, -100.0)
+    # With occlusion off the plane may still stay in the render as a fully
+    # transparent pass above the reflection overlay (see apply_ground_settings),
+    # so the mix factor itself has to be zero.
+    strength.inputs[1].default_value = (
+        max(0.0, min(1.0, float(ground.occlusion_strength))) if ground.occlusion else 0.0
     )
-    obj[core.KEY_GROUND_TRANSPARENT] = bool(ground.transparent)
-    obj[core.KEY_GROUND_COLOUR] = [float(c) for c in ground.colour[:3]]
-    obj[core.KEY_GROUND_ROUGHNESS] = float(ground.roughness)
-    obj[core.KEY_GROUND_REFLECTIONS] = float(ground.reflections)
-    obj[core.KEY_GROUND_SHADOWS] = bool(ground.shadows)
-    obj[core.KEY_GROUND_SHADOW_STRENGTH] = float(ground.shadow_strength)
-    obj[core.KEY_GROUND_CYCLORAMA] = bool(ground.cyclorama)
-    obj[core.KEY_GROUND_GRADIENT] = (
-        [float(c) for pair in ground.gradient_colours for c in pair]
-        if ground.gradient_colours is not None
-        else []
-    )
-    obj.hide_render = not bool(ground.enabled)
-    obj.hide_viewport = not bool(ground.enabled)
-    if ground.transparent:
-        obj.is_shadow_catcher = True
-        obj.data.materials.clear()
-        scene.render.film_transparent = True
-    else:
-        obj.is_shadow_catcher = False
-        scene.render.film_transparent = False
-        material = _ground_material(ground)
-        if not obj.data.materials:
-            obj.data.materials.append(material)
+    tree.links.new(invert.outputs[0], strength.inputs[0])
+    mix = tree.nodes.new("ShaderNodeMixShader")
+    mix.name = "Plinth Ground Occlusion Mix"
+    mix.location = (300.0, 0.0)
+    tree.links.new(strength.outputs[0], mix.inputs[0])
+    tree.links.new(transparent.outputs["BSDF"], mix.inputs[1])
+    tree.links.new(emission.outputs["Emission"], mix.inputs[2])
+    tree.links.new(mix.outputs["Shader"], output.inputs["Surface"])
+    return material
+
+
+def _ground_camera_only(obj) -> None:
+    """Make an overlay plane visible to camera rays only."""
+    obj.visible_camera = True
+    obj.visible_diffuse = False
+    obj.visible_glossy = False
+    obj.visible_transmission = False
+    obj.visible_volume_scatter = False
+    obj.visible_shadow = False
+
+
+def ground_size_m(ground: core.GroundSpec, bounds: dict[str, Any]) -> float:
+    """Return the Ground edge length: the stored size or 12x the model bbox."""
+    if ground.size_m is not None:
+        return max(float(ground.size_m), 1.0e-4)
+    return core.ground_plane_size_m(tuple(bounds["dims"]))
+
+
+def ensure_ground_objects(
+    scene,
+    ground: core.GroundSpec,
+    bounds: dict[str, Any],
+    *,
+    collection=None,
+    preset_id: str = "",
+    object_names: dict[str, str] | None = None,
+    material_names: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Create or update the three flat Ground planes and link them to ``collection``."""
+    names = {**GROUND_OBJECT_NAMES, **(object_names or {})}
+    mat_names = {**GROUND_MATERIAL_NAMES, **(material_names or {})}
+    size = ground_size_m(ground, bounds)
+    factor = size / core.ground_plane_design_size()
+    centre = bounds["centre"]
+    min_z = float(bounds["min_z"])
+    height = max(float(bounds["dims"][2]), 1.0e-4)
+    offsets = {
+        core.GROUND_ROLE_SHADOW: 0.0,
+        core.GROUND_ROLE_REFLECTION: core.GROUND_REFLECTION_OFFSET * size,
+        core.GROUND_ROLE_OCCLUSION: core.GROUND_OCCLUSION_OFFSET * size,
+    }
+    result: dict[str, Any] = {}
+    for role in core.GROUND_ROLES:
+        name = names[role]
+        mesh_name = f"{name} {GROUND_MESH_NAME}"
+        obj = bpy.data.objects.get(name)
+        if obj is not None and not _is_rig_object(obj):
+            obj = None
+        mesh = _ground_plane_mesh(mesh_name)
+        if obj is None:
+            obj = bpy.data.objects.new(name, mesh)
         else:
-            obj.data.materials[0] = material
+            obj.data = mesh
+        if collection is not None:
+            if obj.name not in collection.objects:
+                collection.objects.link(obj)
+        elif scene is not None and obj.name not in scene.collection.objects:
+            scene.collection.objects.link(obj)
+        obj.location = (float(centre[0]), float(centre[1]), min_z + offsets[role])
+        obj.scale = (factor, factor, factor)
+        obj.rotation_euler = (0.0, 0.0, 0.0)
+        obj.parent = None
+        obj[core.KEY_RIG_OBJECT] = True
+        obj[core.KEY_GROUND] = True
+        obj[core.KEY_GROUND_ROLE] = role
+        obj[core.KEY_RIG_SCALE] = factor
+        if preset_id:
+            obj[core.KEY_PRESET_ID] = preset_id
+        if role == core.GROUND_ROLE_SHADOW:
+            material = _shadow_catcher_material(ground, mat_names[role])
+            obj.is_shadow_catcher = True
+        elif role == core.GROUND_ROLE_REFLECTION:
+            material = _reflection_overlay_material(ground, mat_names[role])
+            obj.is_shadow_catcher = False
+            _ground_camera_only(obj)
+        else:
+            material = _occlusion_overlay_material(ground, height, mat_names[role])
+            obj.is_shadow_catcher = False
+            _ground_camera_only(obj)
+        obj.data.materials.clear()
+        obj.data.materials.append(material)
+        result[role] = obj
+    return result
+
+
+def ground_objects(scene) -> dict[str, Any]:
+    """Return the three Ground planes of the scene keyed by role (missing ones omitted)."""
+    found: dict[str, Any] = {}
+    try:
+        objects = list(scene.objects)
+    except Exception:  # noqa: BLE001
+        objects = list(bpy.data.objects)
+    for obj in objects:
+        role = obj.get(core.KEY_GROUND_ROLE)
+        if obj.get(core.KEY_GROUND) and role in core.GROUND_ROLES:
+            found[str(role)] = obj
+    return found
+
+
+def apply_ground_settings(
+    scene,
+    ground: core.GroundSpec,
+    *,
+    bounds: dict[str, Any] | None = None,
+    preset: core.StudioPreset | None = None,
+    collection=None,
+    object_names: dict[str, str] | None = None,
+    material_names: dict[str, str] | None = None,
+) -> Any:
+    """Write Ground settings onto the three Ground planes, their materials and the scene."""
+    if bounds is None:
+        bounds = model_bounds(scene)
+    if collection is None and preset is not None:
+        candidate = bpy.data.collections.get(preset.collection_name)
+        if candidate is not None:
+            collection = candidate
+    objects = ensure_ground_objects(
+        scene,
+        ground,
+        bounds,
+        collection=collection,
+        preset_id=preset.id if preset is not None else "",
+        object_names=object_names,
+        material_names=material_names,
+    )
+    shadow = objects[core.GROUND_ROLE_SHADOW]
+    reflection = objects[core.GROUND_ROLE_REFLECTION]
+    occlusion = objects[core.GROUND_ROLE_OCCLUSION]
+    size = ground_size_m(ground, bounds)
+    shadow[core.KEY_GROUND_TRANSPARENT] = bool(ground.transparent)
+    shadow[core.KEY_GROUND_ROUGHNESS] = float(ground.roughness)
+    shadow[core.KEY_GROUND_REFLECTIONS] = float(ground.reflections)
+    shadow[core.KEY_GROUND_SHADOWS] = bool(ground.shadows)
+    shadow[core.KEY_GROUND_SHADOW_STRENGTH] = float(ground.shadow_strength)
+    shadow[core.KEY_GROUND_OCCLUSION] = bool(ground.occlusion)
+    shadow[core.KEY_GROUND_OCCLUSION_STRENGTH] = float(ground.occlusion_strength)
+    shadow[core.KEY_GROUND_SIZE] = float(size)
+    if preset is not None:
+        shadow[core.KEY_PRESET_ID] = preset.id
+    # Shadow catcher: visible to the camera unless Ground shadows is off; when off
+    # the product still reflects and bounces off the white floor.
+    shadow.visible_camera = bool(ground.shadows)
+    shadow.hide_render = not bool(ground.enabled)
+    shadow.hide_viewport = not bool(ground.enabled)
+    reflection.hide_render = (not bool(ground.enabled)) or bool(ground.transparent)
+    reflection.hide_viewport = False
+    # The floor reflection mask needs one transparent bounce above the reflection
+    # overlay: the occlusion overlay supplies it. With Ground occlusion off but
+    # reflections on, keep the occlusion overlay in the render as a pure
+    # transparent pass (its strength is written as 0), so the floor still hides
+    # the HDRI; with reflections off there is nothing to mask, so hide it.
+    needs_transparent_pass = bool(ground.reflections) > 0.0
+    occlusion.hide_render = (
+        (not bool(ground.enabled))
+        or bool(ground.transparent)
+        or ((not bool(ground.occlusion)) and not needs_transparent_pass)
+    )
+    occlusion.hide_viewport = False
+    scene.render.film_transparent = bool(ground.transparent)
     try:
         scene[core.KEY_SHADOW_STRENGTH_APPLIED] = (
             float(ground.shadow_strength) if ground.transparent else 1.0
         )
     except Exception:  # noqa: BLE001
         pass
-    return obj
+    return shadow
 
 
 def ground_spec_from_object(obj) -> core.GroundSpec:
-    """Read the Ground settings stored on the Ground plane object."""
-    raw_colour = list(obj.get(core.KEY_GROUND_COLOUR) or [0.8, 0.8, 0.8])
-    while len(raw_colour) < 3:
-        raw_colour.append(0.8)
-    colour = (float(raw_colour[0]), float(raw_colour[1]), float(raw_colour[2]))
-    raw_gradient = list(obj.get(core.KEY_GROUND_GRADIENT) or [])
-    gradient_colours = None
-    if len(raw_gradient) >= 6:
-        values = [float(value) for value in raw_gradient[:6]]
-        gradient_colours = (
-            (values[0], values[1], values[2]),
-            (values[3], values[4], values[5]),
-        )
+    """Read the Ground settings stored on the shadow-catcher Ground plane."""
+    size_value = obj.get(core.KEY_GROUND_SIZE)
+    size_m = float(size_value) if size_value is not None else None
     return core.GroundSpec(
         enabled=not bool(obj.hide_render),
         transparent=bool(obj.get(core.KEY_GROUND_TRANSPARENT, False)),
-        colour=colour,
-        roughness=float(obj.get(core.KEY_GROUND_ROUGHNESS, 0.35)),
-        reflections=float(obj.get(core.KEY_GROUND_REFLECTIONS, 0.35)),
         shadows=bool(obj.get(core.KEY_GROUND_SHADOWS, True)),
         shadow_strength=float(obj.get(core.KEY_GROUND_SHADOW_STRENGTH, 1.0)),
-        cyclorama=bool(obj.get(core.KEY_GROUND_CYCLORAMA, False)),
-        gradient_colours=gradient_colours,
+        occlusion=bool(obj.get(core.KEY_GROUND_OCCLUSION, True)),
+        occlusion_strength=float(obj.get(core.KEY_GROUND_OCCLUSION_STRENGTH, 0.5)),
+        roughness=float(obj.get(core.KEY_GROUND_ROUGHNESS, 0.35)),
+        reflections=float(obj.get(core.KEY_GROUND_REFLECTIONS, 0.35)),
+        size_m=size_m,
     )
+
+
+def migrate_stage05_backdrop(scene) -> dict[str, Any]:
+    """Upgrade a Stage 05 cyclorama file to the Stage 05c world + flat Ground.
+
+    Deletes the ``Cyclorama`` mesh when only the old rig uses it, replaces the old
+    Ground object with the three flat Ground planes, adds the world floor
+    reflection mask, and leaves the preset's designed backdrop colours untouched.
+    Idempotent: a file without legacy ground/cyclorama is left alone.
+    """
+    result: dict[str, Any] = {"migrated": False, "preset_id": ""}
+    old_objects = [
+        obj
+        for obj in bpy.data.objects
+        if _is_rig_object(obj)
+        and (
+            (
+                obj.get(core.KEY_GROUND)
+                and obj.get(core.KEY_GROUND_ROLE) not in core.GROUND_ROLES
+            )
+            or obj.name == LEGACY_GROUND_OBJECT_NAME
+            or bool(obj.get(LEGACY_GROUND_CYCLORAMA_KEY))
+        )
+    ]
+    legacy_mesh = bpy.data.meshes.get(LEGACY_CYCLORAMA_MESH_NAME)
+    world = getattr(scene, "world", None)
+    if not old_objects and (legacy_mesh is None or int(legacy_mesh.users) > 0):
+        # Nothing legacy is left: a remaining Cyclorama mesh belongs to a stock object,
+        # and already role-tagged Ground planes are the current Stage 05c rig.
+        if world is not None and world.get(core.KEY_BACKDROP):
+            ensure_floor_reflection_mask(world)
+        return result
+    old_shadow = None
+    for obj in old_objects:
+        if obj.get(core.KEY_GROUND) and obj.get(core.KEY_GROUND_ROLE) not in core.GROUND_ROLES:
+            old_shadow = obj
+            break
+    if old_shadow is None and old_objects:
+        old_shadow = old_objects[0]
+    preset_id = ""
+    for obj in old_objects:
+        value = str(obj.get(core.KEY_PRESET_ID, "") or "")
+        if value:
+            preset_id = value
+            break
+    if not preset_id and world is not None:
+        preset_id = str(world.get(core.KEY_BACKDROP_PRESET, "") or "")
+    if not preset_id:
+        for collection in bpy.data.collections:
+            if collection.get("plinth_rig_collection") and collection.get(core.KEY_PRESET_ID):
+                preset_id = str(collection.get(core.KEY_PRESET_ID))
+                break
+    preset = core.PRESETS_BY_ID.get(preset_id)
+    legacy_spec = None
+    if old_shadow is not None:
+        legacy_spec = type(
+            "LegacyGround",
+            (),
+            {
+                "enabled": not bool(old_shadow.hide_render),
+                "transparent": bool(old_shadow.get(core.KEY_GROUND_TRANSPARENT, False)),
+                "shadows": bool(old_shadow.get(core.KEY_GROUND_SHADOWS, True)),
+                "shadow_strength": float(
+                    old_shadow.get(core.KEY_GROUND_SHADOW_STRENGTH, 1.0)
+                ),
+                "roughness": float(old_shadow.get(core.KEY_GROUND_ROUGHNESS, 0.35)),
+                "reflections": float(old_shadow.get(core.KEY_GROUND_REFLECTIONS, 0.35)),
+            },
+        )()
+    old_meshes = []
+    for obj in old_objects:
+        data = getattr(obj, "data", None)
+        if isinstance(data, bpy.types.Mesh) and data is not legacy_mesh:
+            old_meshes.append(data)
+    for obj in old_objects:
+        try:
+            bpy.data.objects.remove(obj, do_unlink=True)
+        except Exception:  # noqa: BLE001
+            pass
+    if legacy_mesh is not None:
+        users = [
+            obj
+            for obj in bpy.data.objects
+            if getattr(obj, "data", None) is legacy_mesh
+        ]
+        if not users:
+            try:
+                bpy.data.meshes.remove(legacy_mesh)
+            except Exception:  # noqa: BLE001
+                pass
+    for mesh in old_meshes:
+        try:
+            if mesh.users == 0:
+                bpy.data.meshes.remove(mesh)
+        except Exception:  # noqa: BLE001
+            pass
+    base_ground = preset.ground if preset is not None else core.GroundSpec()
+    if legacy_spec is not None:
+        ground = core.GroundSpec(
+            enabled=legacy_spec.enabled,
+            transparent=legacy_spec.transparent,
+            shadows=legacy_spec.shadows,
+            shadow_strength=legacy_spec.shadow_strength,
+            occlusion=base_ground.occlusion,
+            occlusion_strength=base_ground.occlusion_strength,
+            roughness=legacy_spec.roughness,
+            reflections=legacy_spec.reflections,
+            size_m=None,
+        )
+    else:
+        ground = base_ground
+    collection = None
+    if preset is not None:
+        collection = bpy.data.collections.get(preset.collection_name)
+    if collection is None:
+        for candidate in bpy.data.collections:
+            if candidate.get("plinth_rig_collection") and (
+                not preset_id or candidate.get(core.KEY_PRESET_ID) == preset_id
+            ):
+                collection = candidate
+                break
+    apply_ground_settings(
+        scene,
+        ground,
+        bounds=model_bounds(scene),
+        preset=preset,
+        collection=collection,
+    )
+    if world is not None and world.get(core.KEY_BACKDROP):
+        ensure_floor_reflection_mask(world)
+    legacy_material = bpy.data.materials.get("Ground")
+    if legacy_material is not None and legacy_material.users == 0:
+        try:
+            bpy.data.materials.remove(legacy_material)
+        except Exception:  # noqa: BLE001
+            pass
+    result.update({"migrated": True, "preset_id": preset_id})
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -807,10 +1115,22 @@ def build_lightmix_tree(
             except Exception:  # noqa: BLE001
                 pass
     accumulator = None
+    raw_accumulator = None
+    image_socket = render_layers.outputs.get("Image")
     for index, group in enumerate(groups):
         pass_socket = _light_group_pass_socket(render_layers, group)
         if pass_socket is None:
             continue
+        if image_socket is not None:
+            if raw_accumulator is None:
+                raw_accumulator = pass_socket
+            else:
+                node, raw_accumulator = _rgba_mix(
+                    tree, "ADD", raw_accumulator, pass_socket, factor=1.0
+                )
+                node.name = f"Raw {group}"
+                node.label = f"Raw {group}"
+                node.location = (-440.0 + index * 150.0, -220.0)
         gain = float(gains.get(group, 1.0))
         scaled = pass_socket
         if abs(gain - 1.0) > 1.0e-9:
@@ -833,6 +1153,26 @@ def build_lightmix_tree(
             node.name = f"Add {group}"
             node.label = f"Add {group}"
             node.location = (-140.0 + index * 150.0, 0.0)
+    # The light-group passes carry the softboxes and HDRI lighting, while the
+    # combined Image output also holds what Cycles composites outside the light
+    # groups: the designed camera backdrop and the shadow-catcher floor over it.
+    # Keep that residual from Image so the LightMix mix equals a direct render at
+    # zero gain, and only the group contributions change when a gain changes.
+    if (
+        accumulator is not None
+        and raw_accumulator is not None
+        and image_socket is not None
+    ):
+        node, residual = _rgba_mix(
+            tree, "SUBTRACT", image_socket, raw_accumulator, factor=1.0
+        )
+        node.name = "Image minus light groups"
+        node.label = "Image minus light groups"
+        node.location = (-140.0, -360.0)
+        node, accumulator = _rgba_mix(tree, "ADD", residual, accumulator, factor=1.0)
+        node.name = "Add image residual"
+        node.label = "Add image residual"
+        node.location = (140.0, 0.0)
     alpha_socket = render_layers.outputs.get("Alpha")
     if alpha_socket is not None and shadow_strength < 0.999:
         math_node = tree.nodes.new("ShaderNodeMath")
@@ -1071,9 +1411,6 @@ def _build_preset_collection_in_scene(scene, preset: core.StudioPreset):
             collection=collection,
             name=f"Softbox {spec.label}",
         )
-    ground = ensure_ground_object(scene, preset)
-    if ground.name not in collection.objects:
-        collection.objects.link(ground)
     return collection
 
 
@@ -1138,18 +1475,20 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
                 centre=centre,
                 name=f"Softbox {spec.label}",
             )
-        elif obj.get(core.KEY_GROUND):
-            ground_factor = core.ground_plane_size_m(dims) / core.ground_plane_design_size()
-            obj.location = (centre[0], centre[1], bounds["min_z"])
-            # Uniform scale keeps the cyclorama cove and wall self-similar too.
-            obj.scale = (ground_factor, ground_factor, ground_factor)
-            obj.rotation_euler = (0.0, 0.0, 0.0)
-            obj.parent = None
-            obj.name = GROUND_OBJECT_NAME
-            obj[core.KEY_RIG_OBJECT] = True
-            obj[core.KEY_PRESET_ID] = preset.id
-            obj[core.KEY_RIG_SCALE] = float(scale)
-    apply_ground_settings(scene, preset.ground)
+    # The three flat Ground planes are built in place (the library copies exist
+    # only so the preset collection asset is self-contained in Blender).
+    for obj in list(collection.objects):
+        if obj.get(core.KEY_GROUND):
+            data = obj.data
+            bpy.data.objects.remove(obj, do_unlink=True)
+            if data is not None and data.users == 0:
+                try:
+                    bpy.data.meshes.remove(data)
+                except Exception:  # noqa: BLE001
+                    pass
+    apply_ground_settings(
+        scene, preset.ground, bounds=bounds, preset=preset, collection=collection
+    )
     world = ensure_preset_world(preset, pack=True)
     scene.world = world
     apply_tone(scene, preset)
@@ -1365,10 +1704,7 @@ def apply_inspector_key(
         return True
     if key.startswith("ground:"):
         control = key[len("ground:") :]
-        if control == "colour":
-            set_ground_control(scene, "colour", choice=choice)
-        else:
-            set_ground_control(scene, control, value=value)
+        set_ground_control(scene, control, value=value, choice=choice)
         return True
     if key in {"exposure", "white_balance_kelvin", "view_transform"}:
         set_scene_control(scene, key, value=value, choice=choice)
@@ -1383,10 +1719,10 @@ def set_ground_control(
     value: float | None = None,
     choice: str = "",
 ) -> None:
-    """Edit one Ground setting (colour, transparent, roughness, reflections, shadows)."""
+    """Edit one Ground setting (shadows, occlusion, reflections, size, transparent)."""
     obj = bpy.data.objects.get(GROUND_OBJECT_NAME)
     if obj is None or not _is_rig_object(obj):
-        obj = ensure_ground_object(scene)
+        obj = apply_ground_settings(scene, core.GroundSpec())
     ground = ground_spec_from_object(obj)
     changes: dict[str, Any] = {}
     if key == "enabled":
@@ -1397,17 +1733,16 @@ def set_ground_control(
         changes["shadows"] = bool(value)
     elif key == "shadow_strength":
         changes["shadow_strength"] = max(0.0, min(1.0, float(value or 0.0)))
+    elif key == "occlusion":
+        changes["occlusion"] = bool(value)
+    elif key == "occlusion_strength":
+        changes["occlusion_strength"] = max(0.0, min(1.0, float(value or 0.0)))
     elif key == "roughness":
         changes["roughness"] = max(0.0, min(1.0, float(value or 0.0)))
     elif key == "reflections":
         changes["reflections"] = max(0.0, min(1.0, float(value or 0.0) / 100.0))
-    elif key == "colour":
-        from ..core import colour as colour_core
-
-        raw = (choice or "").strip()
-        rgb = colour_core.hex_to_rgb(raw) if raw else (0.5, 0.5, 0.5)
-        changes["colour"] = tuple(colour_core.srgb_to_linear(c) for c in rgb[:3])
-        changes["transparent"] = False
+    elif key == "size":
+        changes["size_m"] = core.units.mm_to_m(core.clamp_ground_size_mm(float(value or 0.0)))
     else:
         raise KeyError(f"unknown Ground control {key!r}")
     updated = core.GroundSpec(**{**ground.__dict__, **changes})

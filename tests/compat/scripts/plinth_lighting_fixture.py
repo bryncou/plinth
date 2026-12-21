@@ -105,8 +105,9 @@ def _place_twice(context, camera, builder) -> list[dict]:
 def main() -> int:
     args = cli_args()
     if len(args) < 1:
-        raise SystemExit("usage: plinth_lighting_fixture.py -- <out.blend>")
+        raise SystemExit("usage: plinth_lighting_fixture.py -- <out.blend> [preset_id]")
     out_path = Path(args[0])
+    preset_id = args[1] if len(args) > 1 else "glossy_product"
 
     import bpy
 
@@ -120,10 +121,18 @@ def main() -> int:
     _build_product()
     camera = _build_camera(scene, (0.0, 0.0, 0.1))
 
-    preset_id = "glossy_product"
     result = bpy.ops.plinth.apply_studio_preset(preset_id=preset_id)
     if result != {"FINISHED"}:
         raise RuntimeError(f"apply_studio_preset failed: {result}")
+    # A full-feature Stage 05c ground: shadows + occlusion + reflections on.
+    for key, value in (
+        ("shadows", 1.0),
+        ("shadow_strength", 1.0),
+        ("occlusion", 1.0),
+        ("occlusion_strength", 0.5),
+        ("reflections", 65.0),
+    ):
+        builder.set_ground_control(scene, key, value=value)
     placed = _place_twice(bpy.context, camera, builder)
 
     tree = scene.compositing_node_group
@@ -175,7 +184,38 @@ def main() -> int:
         for image in sorted(bpy.data.images, key=lambda item: item.name)
         if image.type not in {"RENDER_RESULT", "COMPOSITING"}
     ]
-    ground = bpy.data.objects.get("Ground")
+    ground = bpy.data.objects.get(builder.GROUND_OBJECT_NAME)
+    grounds = []
+    for obj in sorted(
+        (item for item in bpy.data.objects if item.get(core.KEY_GROUND)),
+        key=lambda item: str(item.get(core.KEY_GROUND_ROLE, "")),
+    ):
+        grounds.append(
+            {
+                "name": obj.name,
+                "role": str(obj.get(core.KEY_GROUND_ROLE, "")),
+                "location": [round(float(value), 6) for value in obj.location],
+                "scale": [round(float(value), 6) for value in obj.scale],
+                "shadow_catcher": bool(obj.is_shadow_catcher),
+                "hide_render": bool(obj.hide_render),
+                "visible_camera": bool(obj.visible_camera),
+                "visible_diffuse": bool(obj.visible_diffuse),
+                "visible_glossy": bool(obj.visible_glossy),
+                "visible_transmission": bool(obj.visible_transmission),
+                "visible_volume_scatter": bool(obj.visible_volume_scatter),
+                "visible_shadow": bool(obj.visible_shadow),
+                "vertices": len(obj.data.vertices),
+                "polygons": len(obj.data.polygons),
+                "materials": [
+                    slot.material.name for slot in obj.material_slots if slot.material
+                ],
+                "material_nodes": (
+                    sorted(node.name for node in obj.material_slots[0].material.node_tree.nodes)
+                    if obj.material_slots and obj.material_slots[0].material is not None
+                    else []
+                ),
+            }
+        )
     emit(
         {
             "file": str(out_path),
@@ -228,6 +268,12 @@ def main() -> int:
                     else []
                 ),
             },
+            "grounds": grounds,
+            "world_mask": bool(
+                world is not None
+                and world.node_tree is not None
+                and world.node_tree.nodes.get("Plinth Floor Reflection Mask") is not None
+            ),
             "view": {
                 "transform": str(scene.view_settings.view_transform),
                 "look": str(scene.view_settings.look),
