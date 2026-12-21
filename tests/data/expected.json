@@ -387,7 +387,7 @@
         "Clamp A",
         "Bearing Cap"
       ],
-      "unique_colors": 15,
+      "unique_colors": 14,
       "color_hexes": [
         "#16A085",
         "#1ABC9C",
@@ -401,7 +401,6 @@
         "#C0392B",
         "#D35400",
         "#E67E22",
-        "#ECF0F1",
         "#F1C40F",
         "#F39C12"
       ],
@@ -1323,7 +1322,7 @@
         "Sensor Housing",
         "Cable Gland"
       ],
-      "unique_colors": 16,
+      "unique_colors": 15,
       "color_hexes": [
         "#16A085",
         "#1ABC9C",
@@ -1338,7 +1337,6 @@
         "#D35400",
         "#E67E22",
         "#E74C3C",
-        "#ECF0F1",
         "#F1C40F",
         "#F39C12"
       ],

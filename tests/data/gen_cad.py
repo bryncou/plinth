@@ -1089,8 +1089,7 @@ def _build_revision_version(
     part_count = len(entries)
     empty_count = 1 + len(REVISION_SUBASSEMBLY_ORDER[version])
     color_hexes = sorted(
-        {entry["colour_hex"] for entry in entries}
-        | {value for entry in entries for value in entry["face_colours_hex"]}
+        {value for entry in entries for value in entry["face_colours_hex"]}
     )
     face_entry = next(
         (entry for entry in entries if "face_colour_slots" in entry), None
