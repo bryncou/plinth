@@ -24,10 +24,12 @@ def set_staging_swatch_icons(icons: dict[str, int]) -> None:
 
 
 def _draw_swatch(layout: Any, finish_ref: str) -> None:
-    """Draw one finish swatch: a preview icon, or Blender's own material icon."""
+    """Draw one finish swatch at a fixed icon size: preview icon or material icon."""
     icon_id = _STAGING_SWATCH_ICONS.get(finish_ref)
     if icon_id:
-        layout.template_icon(icon_value=icon_id, scale=1.0)
+        # ``label(icon_value=...)`` keeps a fixed icon size per row; ``template_icon``
+        # stretches or shrinks depending on the number of swatches in the row.
+        layout.label(text="", icon_value=icon_id)
     else:
         layout.label(icon="MATERIAL")
 
@@ -114,7 +116,7 @@ class PLINTH_UL_variants(bpy.types.UIList):
 
 
 class PLINTH_UL_variant_assignments(bpy.types.UIList):
-    """Changes list rows: finish swatch, part key and a hidden indicator."""
+    """Changes list rows: finish swatch and part key."""
 
     def draw_item(
         self,
@@ -130,10 +132,6 @@ class PLINTH_UL_variant_assignments(bpy.types.UIList):
         row = layout.row(align=True)
         _draw_swatch(row, item.plinth_finish_ref)
         row.label(text=item.plinth_part_key or "(part)")
-        if item.plinth_hidden:
-            sub = row.row()
-            sub.alignment = "RIGHT"
-            sub.label(icon="HIDE_ON")
 
 
 def _copy_variant(source: Any, target: Any) -> None:

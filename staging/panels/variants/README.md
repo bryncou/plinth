@@ -6,9 +6,9 @@
 Spec: **Stage 06 §3** (Variants / colourways), layout spec §2.4 / §5.5.
 
 - `variants.py` — `PLINTH_PT_variants` (`bl_context="material"`, `bl_order=-10`),
-  `PLINTH_UL_variants` (swatch + name), `PLINTH_UL_variant_assignments` ("Changes" part key
-  → finish ref, hidden flag), operators add / duplicate / delete / move / colourway builder
-  / add or remove assignment.
+  `PLINTH_UL_variants` (fixed-size swatches + name), `PLINTH_UL_variant_assignments`
+  ("Changes" swatch + part key), operators add / duplicate / delete / move / colourway
+  builder / add or remove assignment.
 - `shot.py` — three example colourways (`Black / Sand`, `Sage / Orange`, `Black / Grey`),
   generated swatch PNGs via the preview-icon cache.
 - `screenshot.png` — Material tab with the swatch list, Changes section and variant names.
@@ -44,9 +44,11 @@ name).
 
 - Variants key on `plinth_part_key`, so they survive Update Geometry (Stage 07 §2); the
   prototype stores plain strings.
-- Swatch colours are example data in `shot.py` only; panel code uses `template_icon` or
-  `MATERIAL` icons and theme colours.
+- Swatch colours are example data in `shot.py` only; panel code uses `label(icon_value=...)`
+  (a fixed 1× icon size in every row) or the `MATERIAL` icon and theme colours.
 - "Changes" shows part key → finish reference (not object/material names), matching the
-  two-way rule: finishes resolve to native material assignments in the .blend.
+  two-way rule: finishes resolve to native material assignments in the .blend. The hidden
+  flag is edited by the `Hidden` checkbox for the active Change; rows add no extra glyph.
+- Panels set `use_property_decorate = False` so no keyframe decorator dots are drawn.
 
 Run: `Blender --factory-startup --python staging/panels/variants/shot.py`.
