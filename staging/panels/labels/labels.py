@@ -83,6 +83,7 @@ class PLINTH_PG_staging_label(bpy.types.PropertyGroup):
         name="Opacity",
         description="Label alpha multiplier mixed into base colour, roughness and normal",
         subtype="PERCENTAGE",
+        precision=0,
         min=0.0,
         max=100.0,
         default=100.0,
@@ -91,6 +92,7 @@ class PLINTH_PG_staging_label(bpy.types.PropertyGroup):
         name="Gloss",
         description="Label gloss (remaps the finish roughness under the label alpha)",
         subtype="PERCENTAGE",
+        precision=0,
         min=0.0,
         max=100.0,
         default=60.0,
@@ -99,13 +101,14 @@ class PLINTH_PG_staging_label(bpy.types.PropertyGroup):
         name="Metallic",
         description="Metallic foil amount (blends Principled metallic under the label)",
         subtype="PERCENTAGE",
+        precision=0,
         min=0.0,
         max=100.0,
         default=0.0,
     )
     plinth_emboss: bpy.props.FloatProperty(  # type: ignore[valid-type]
-        name="Emboss",
-        description="Bump / emboss strength fed into the finish normal chain",
+        name="Emboss (mm)",
+        description="Bump / emboss height in millimetres (0-1 mm), fed into the finish normal chain",
         subtype="FACTOR",
         min=0.0,
         max=1.0,
@@ -124,10 +127,18 @@ class PLINTH_PG_staging_label(bpy.types.PropertyGroup):
         name="Face Mask",
         description=(
             "Restrict to picked B-rep face IDs (object attribute plinth_face_id); "
-            "comma-separated, empty = no mask"
+            "comma-separated, empty = no mask. Edited with Pick Faces, shown as a count"
         ),
         default="",
     )
+
+
+def _face_mask_count_text(mask: str) -> str:
+    """Format the number of picked face IDs stored in the mask for the UI."""
+    count = len([part for part in mask.split(",") if part.strip()])
+    if count == 0:
+        return "All faces"
+    return f"{count} face" if count == 1 else f"{count} faces"
 
 
 class PLINTH_PG_staging_labels(bpy.types.PropertyGroup):
@@ -352,10 +363,12 @@ class PLINTH_PT_labels(bpy.types.Panel):
         layout.prop(label, "plinth_metallic")
         layout.prop(label, "plinth_emboss")
         layout.prop(label, "plinth_tint")
-        row = layout.row(align=True)
-        row.prop(label, "plinth_face_mask", text="Face Mask")
+        row = layout.row()
+        row.label(text="Face Mask")
+        row.label(text=_face_mask_count_text(label.plinth_face_mask))
+        row = layout.row()
         row.operator(
-            PLINTH_OT_staging_labels_restrict_faces.bl_idname, text="", icon="FACESEL"
+            PLINTH_OT_staging_labels_restrict_faces.bl_idname, text="Pick Faces", icon="FACESEL"
         )
 
 

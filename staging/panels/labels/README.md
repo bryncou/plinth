@@ -27,12 +27,12 @@ Geometry).
 | `plinth_placement` | Placement | projection mode: Planar (default), Box, Cylindrical, Spherical, UV (from Stage 02) → Mapping node type / Texture Coordinate output |
 | `plinth_size_mm` | Size | label width in mm stored in metres (`unit="LENGTH"`, 0.038 = 38 mm) → Mapping node scale derived from image pixel size |
 | `plinth_aspect_lock` | Lock Aspect | keeps image pixel aspect when resizing in mm |
-| `plinth_opacity` | Opacity | alpha multiplier mixed into base colour / roughness / normal by label alpha × masks (`subtype="PERCENTAGE"`) |
-| `plinth_gloss` | Gloss | remaps finish roughness under the label alpha |
-| `plinth_metallic` | Metallic | metallic foil amount blended into Principled metallic under the label |
+| `plinth_opacity` | Opacity | alpha multiplier mixed into base colour / roughness / normal by label alpha × masks (`subtype="PERCENTAGE"`, `precision=0` → whole percent) |
+| `plinth_gloss` | Gloss | remaps finish roughness under the label alpha (`precision=0` → whole percent) |
+| `plinth_metallic` | Metallic | metallic foil amount blended into Principled metallic under the label (`precision=0` → whole percent) |
 | `plinth_tint` | Tint | colour multiplied into the label image colour (`FloatVectorProperty`, `subtype="COLOR"`) |
-| `plinth_emboss` | Emboss | bump/emboss strength fed into the finish normal chain (Bump node strength) |
-| `plinth_face_mask` | Face Mask | comma-separated B-rep face IDs → Attribute node on `plinth_face_id` (≤ 8 IDs compared in-node; above that bake `plinth_label_<n>_mask` per-face boolean) |
+| `plinth_emboss` | Emboss (mm) | bump/emboss height in mm (prototype 0–1 mm) fed into the finish normal chain (Bump node distance / strength) |
+| `plinth_face_mask` | Face Mask count + `Pick Faces` button | comma-separated B-rep face IDs → Attribute node on `plinth_face_id` (≤ 8 IDs compared in-node; above that bake `plinth_label_<n>_mask` per-face boolean); the panel never shows the raw ID list — `Pick Faces` edits it and the row reads e.g. `3 faces` |
 | thumbnail icon | list thumbnail | shared image preview cache (`bpy.utils.previews` + `template_icon`) |
 | `plinth_active_index` | selection | UI selection only |
 
@@ -61,5 +61,9 @@ Geometry).
 - When a face ID disappears after Update Geometry, flag the label in the review dialog
   (Stage 07 §2) — hook to be added with the real label store.
 - `FloatVectorProperty` tint has no colour literal in panel code; example tint in `shot.py`.
+- Panels set `use_property_decorate = False` so no keyframe decorator dots are drawn.
+- Percentage rows use `precision=0` (whole percent, no `100.00%`); Emboss is labelled
+  `Emboss (mm)`; Face Mask is edited only through the `Pick Faces` operator with a face
+  count readout (no raw text field).
 
 Run: `Blender --factory-startup --python staging/panels/labels/shot.py`.
