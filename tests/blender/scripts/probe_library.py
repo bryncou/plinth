@@ -128,8 +128,12 @@ def check_registration(module: str) -> None:
     prefs = bpy.context.preferences.filepaths.asset_libraries
     entries = {entry.name: entry.path for entry in prefs}
     assert "Plinth Finishes" in entries, sorted(entries)
-    plinth_path = entries["Plinth Finishes"].replace("\\", "/")
-    assert plinth_path.endswith("assets/finishes.blend"), entries["Plinth Finishes"]
+    plinth_path = entries["Plinth Finishes"].replace("\\", "/").rstrip("/")
+    assets_dir = str(library.plinth_library_dir()).replace("\\", "/").rstrip("/")
+    assert plinth_path == assets_dir, (entries["Plinth Finishes"], assets_dir)
+    assert Path(plinth_path).is_dir(), entries["Plinth Finishes"]
+    assert (Path(plinth_path) / "finishes.blend").is_file(), plinth_path
+    assert (Path(plinth_path) / "blender_assets.cats.txt").is_file(), plinth_path
     assert entries["My Finishes"] == str(library.my_finishes_dir()), entries["My Finishes"]
     count = len(prefs)
     assert library.register_asset_libraries() == [], "registering twice must not duplicate"
@@ -147,7 +151,7 @@ def check_registration(module: str) -> None:
     for asset in plinth:
         spec = finishes.FINISH_LIBRARY_BY_ID.get(asset.finish_id)
         assert spec is not None and spec.name == asset.name, (asset.name, asset.finish_id)
-        assert asset.catalog.startswith("Finishes/"), asset.catalog
+        assert asset.catalog.startswith("Materials/"), asset.catalog
         assert asset.kind == library.library_core.KIND_PLINTH
         preview = library.preview_for(asset.key)
         assert preview.valid, f"no preview for {asset.name}"
@@ -187,7 +191,7 @@ def check_registration(module: str) -> None:
     assert time.perf_counter() - started < 1.0
     folders = library.folders_for_tab()
     assert any(
-        folder.library == "Plinth Finishes" and folder.catalog == "Finishes/Plastics"
+        folder.library == "Plinth Finishes" and folder.catalog == "Materials/Plastics"
         for folder in folders
     )
     print("LIBRARY_REGISTERED", len(plinth), "finishes;", "search", round(elapsed_ms, 2), "ms")

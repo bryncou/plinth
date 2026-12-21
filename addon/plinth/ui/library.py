@@ -2,11 +2,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Blender asset-system integration for the Stage 04 Library panel.
 
-Blender's asset system is the library: Plinth registers the bundled ``finishes.blend`` as the
+Blender's asset system is the library: Plinth registers the bundled ``assets/`` folder (which
+holds ``finishes.blend``, ``lighting.blend`` and ``blender_assets.cats.txt``) as the
 "Plinth Finishes" asset library and a plain "My Finishes" folder in the user's datafiles on
 enable, and lists material assets from every asset library the user already has in Blender
 (``preferences.filepaths.asset_libraries``) plus the bundled Essentials library. Nothing is
 copied or moved.
+
+The registered library is the **folder**, not ``finishes.blend``: Blender only loads
+``blender_assets.cats.txt`` from a library directory, so a .blend-file library shows no
+catalog tree (Stage 01b Step B item 1).
 
 Asset discovery appends each library's materials into the running session, reads their
 ``AssetMetaData`` (catalog, description) and stored preview, and removes exactly the
@@ -161,6 +166,11 @@ def favourites_path() -> Path:
     return config_dir() / FAVOURITES_FILENAME
 
 
+def plinth_library_dir() -> Path:
+    """Return the bundled ``assets/`` folder registered as the Plinth asset library."""
+    return finish_builder.assets_dir()
+
+
 def finishes_library_file() -> Path:
     return finish_builder.finishes_library_path()
 
@@ -216,7 +226,7 @@ def register_asset_libraries() -> list[str]:
     if libraries is None:
         return []
     my_dir = my_finishes_dir()
-    plinth_path = str(finishes_library_file())
+    plinth_path = str(plinth_library_dir())
     added: list[str] = []
     entries = [(PLINTH_LIBRARY_NAME, plinth_path), (MY_FINISHES_LIBRARY_NAME, str(my_dir))]
     for name, path in entries:
