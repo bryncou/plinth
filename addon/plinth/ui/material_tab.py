@@ -217,7 +217,9 @@ def _control_attr(material: Any, control: Any) -> str | None:
         attr = f"c_{finish.name}_{control.key}"
     else:
         attr = f"p_{control.key}"
-    return attr if hasattr(PLINTH_PG_finish_proxy, attr) else None
+    # RNA-defined PropertyGroup properties are not class attributes (``hasattr`` is
+    # always False on the class); they are listed in ``bl_rna.properties``.
+    return attr if attr in PLINTH_PG_finish_proxy.bl_rna.properties else None
 
 
 def _sync_proxy(proxy: Any, material: Any, model: Any) -> None:
@@ -613,21 +615,22 @@ class PLINTH_PT_finish(bpy.types.Panel):
         if material is None:
             layout.label(text=model.note or "No finish on this part", icon=icons.INFO)
             return
-        if model.type_choices:
-            row = layout.row(align=True)
-            row.label(text="Type")
-            row.menu(PLINTH_MT_finish_type.bl_idname, text=model.type_label or "Choose")
-        proxy = context.window_manager.plinth_ui.finish_proxy
-        _sync_proxy(proxy, material, model)
-        _draw_controls(layout, proxy, material, model.controls)
+        if model.has_finish:
+            # A Plinth finish: type dropdown and the real finish controls (each proxy
+            # property writes straight into the finish group input and is re-read from it).
+            if model.type_choices:
+                row = layout.row(align=True)
+                row.label(text="Type")
+                row.menu(PLINTH_MT_finish_type.bl_idname, text=model.type_label or "Choose")
+            proxy = context.window_manager.plinth_ui.finish_proxy
+            _sync_proxy(proxy, material, model)
+            _draw_controls(layout, proxy, material, model.controls)
+        # A custom finish (no Plinth group) has no finish controls: only the note line.
         if model.note:
             layout.label(text=model.note, icon=icons.INFO)
         row = layout.row(align=True)
-        if model.open_graph:
-            row.operator("plinth.open_graph", text="Open graph", icon=icons.OPEN_GRAPH)
-        else:
-            row.enabled = False
-            row.operator("plinth.open_graph", text="Open graph", icon=icons.OPEN_GRAPH)
+        row.active = bool(model.open_graph)
+        row.operator("plinth.open_graph", text="Open graph", icon=icons.OPEN_GRAPH)
         if model.can_make_unique:
             row.operator("plinth.finish_make_unique", text="Make unique", icon=icons.MAKE_UNIQUE)
         row = layout.row(align=True)
