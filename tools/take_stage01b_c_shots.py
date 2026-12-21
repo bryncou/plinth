@@ -12,9 +12,21 @@ Run with the extension installed in a throw-away ``BLENDER_USER_RESOURCES`` fold
 Turns the splash off, opens the Plinth Studio template, selects the sample part
 ``Speaker Body``, then for each of the Scene, Material and Camera tabs sets
 ``wm.plinth_ui.project_tab``, waits for redraws and saves
-``handback/img/STAGE-01b/C-tab-<tab>.png``. Logs the Properties ``space.context`` and
-``pin_id`` for every tab and ends with ``STAGE01B_C_SHOTS_OK`` in
+``handback/img/STAGE-01b/C-tab-<tab>.png``. For the Material tab it applies the
+``Anodised Black`` library finish (a real Plinth finish) so the Finish panel shows its
+real controls. Logs the Properties ``space.context``, ``pin_id``, panel labels/orders and
+the Finish control proxy rows for every tab and ends with ``STAGE01B_C_SHOTS_OK`` in
 ``/tmp/stage01b_c_shots.log``.
+
+Screenshot-only panel collapse (to fit the whole tab content in the 829 pt window):
+
+    PLINTH_C_COLLAPSE="SCENE:OBJECT_PT_transform,\
+MATERIAL:PLINTH_PT_material_part,MATERIAL:PLINTH_PT_finish_settings,\
+MATERIAL:PLINTH_PT_in_this_scene,\
+CAMERA:DATA_PT_lens,CAMERA:CYCLES_CAMERA_PT_dof,CAMERA:CYCLES_CAMERA_PT_dof_aperture,\
+CAMERA:PLINTH_PT_camera_position"
+
+Each panel class is re-registered with ``DEFAULT_CLOSED`` for the run only.
 """
 
 from __future__ import annotations
@@ -42,6 +54,14 @@ SHOTS_TO_TAKE = (
 _ONLY = os.environ.get("PLINTH_C_ONLY", "").strip()
 if _ONLY:
     SHOTS_TO_TAKE = tuple(item for item in SHOTS_TO_TAKE if item[0] in _ONLY.split(","))
+
+# Screenshot-only panel collapse, e.g. "SCENE:OBJECT_PT_transform,CAMERA:DATA_PT_lens".
+# The gate requires the whole tab content to fit; Blender panels are collapsed for the shot.
+COLLAPSE: dict[str, list[str]] = {}
+for _item in os.environ.get("PLINTH_C_COLLAPSE", "").split(","):
+    if ":" in _item:
+        _tab, _cls_name = _item.split(":", 1)
+        COLLAPSE.setdefault(_tab.strip(), []).append(_cls_name.strip())
 
 
 def log(*args) -> None:
@@ -149,6 +169,108 @@ def log_space(tab: str) -> None:
         area.width,
     )
     log("PANELS", tab, ",".join(visible_panels(space)))
+    for name in (
+        "PLINTH_PT_scene_part",
+        "PLINTH_PT_scene_info",
+        "OBJECT_PT_transform",
+        "OBJECT_PT_visibility",
+        "PLINTH_PT_cameras",
+        "PLINTH_PT_camera_position",
+        "DATA_PT_lens",
+        "DATA_PT_camera_dof",
+        "DATA_PT_camera",
+        "DATA_PT_camera_safe_areas",
+    ):
+        cls = getattr(bpy.types, name, None)
+        if cls is not None:
+            log(
+                "PANELCLS",
+                name,
+                "label",
+                getattr(cls, "bl_label", None),
+                "order",
+                getattr(cls, "bl_order", None),
+            )
+
+
+def collapse_panels(tab: str) -> None:
+    """Mark the tab's Blender panels DEFAULT_CLOSED for the screenshot (re-registered)."""
+    for name in COLLAPSE.get(tab, []):
+        cls = getattr(bpy.types, name, None)
+        if cls is None or not getattr(cls, "is_registered", False):
+            log("COLLAPSE", name, "unavailable")
+            continue
+        options = set(getattr(cls, "bl_options", set()) or set())
+        if "DEFAULT_CLOSED" in options:
+            continue
+        try:
+            bpy.utils.unregister_class(cls)
+            cls.bl_options = options | {"DEFAULT_CLOSED"}
+            bpy.utils.register_class(cls)
+            log("COLLAPSE", name, sorted(cls.bl_options))
+        except Exception as exc:  # noqa: BLE001
+            log("COLLAPSE_ERR", name, repr(exc))
+
+
+def apply_library_finish() -> None:
+    """Give Speaker Body a real Plinth finish so the Material tab shows its controls."""
+    import importlib
+
+    finishes = importlib.import_module(MODULE + ".core.finishes")
+    builder = importlib.import_module(MODULE + ".ui.finish_builder")
+    spec = finishes.library_spec("anodised_black")
+    scene = bpy.context.scene
+    obj = scene.objects.get("Speaker Body")
+    if spec is None or obj is None or not obj.material_slots:
+        log("FINISH", "unavailable", spec, obj)
+        return
+    material = None
+    for item in bpy.data.materials:
+        if str(item.get(finishes.KEY_FINISH_ID, "") or "") == spec.id:
+            material = item
+            break
+    if material is None:
+        material = builder.create_finish_material(spec)
+    obj.material_slots[0].material = material
+    log(
+        "FINISH",
+        material.name,
+        spec.id,
+        "finish_type",
+        getattr(builder.finish_type_of_material(material), "name", None),
+    )
+
+
+def log_finish_controls() -> None:
+    """Log the active finish model and the proxy property each row draws."""
+    import importlib
+
+    finish_inspector = importlib.import_module(MODULE + ".ui.finish_inspector")
+    material_tab = importlib.import_module(MODULE + ".ui.material_tab")
+    material = finish_inspector.active_material(bpy.context)
+    model = finish_inspector.build_model(bpy.context, material)
+    proxy = bpy.context.window_manager.plinth_ui.finish_proxy
+    material_tab._sync_proxy(proxy, material, model)
+    rows = []
+    for control in (*model.controls, *model.advanced):
+        attr = material_tab._control_attr(material, control)
+        value = getattr(proxy, attr) if attr else None
+        if isinstance(value, bool):
+            pass
+        elif isinstance(value, (int, float)):
+            value = round(float(value), 3)
+        elif value is not None:
+            value = tuple(round(float(item), 3) for item in value)
+        rows.append((control.label, control.kind, attr, value))
+    log(
+        "CONTROLS",
+        getattr(material, "name", None),
+        "has_finish",
+        model.has_finish,
+        "note",
+        model.note,
+        rows,
+    )
 
 
 def select_part() -> None:
@@ -184,9 +306,14 @@ def take_next(index: int = 0) -> None:
         import importlib
 
         project_tabs = importlib.import_module(MODULE + ".ui.project_tabs")
+        if tab == "MATERIAL":
+            apply_library_finish()
+        collapse_panels(tab)
         project_tabs.set_tab(bpy.context, tab)
         project_tabs.apply(bpy.context, tab)
         log("TAB", bpy.context.window_manager.plinth_ui.project_tab)
+        if tab == "MATERIAL":
+            log_finish_controls()
 
         def finish_round() -> None:
             try:
