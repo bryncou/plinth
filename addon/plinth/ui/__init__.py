@@ -24,6 +24,7 @@ from . import (
     lighting_ops,
     plinth_props,
     preferences,
+    screen_contract,
 )
 from .studio_ops import studio_operator_classes
 
@@ -70,12 +71,14 @@ def register() -> None:
     drops.register_keymaps()
     lighting_ops.register()
     lighting_inspector.register()
+    screen_contract.register()
 
 
 def unregister() -> None:
     """Unregister UI classes and restore stock Blender UI if Studio is active."""
     import sys
 
+    screen_contract.unregister()
     drops.unregister_keymaps()
     library.unregister_asset_libraries()
     library.invalidate_index()

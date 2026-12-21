@@ -13,7 +13,7 @@ import bpy
 
 from ..core import compat as compat_core
 from ..core import studio as studio_core
-from . import defaults, finish_inspector, studio_draw
+from . import defaults, finish_inspector, screen_contract, studio_draw
 
 # Colours for the Stage 01 navigation Gizmo (kept until Step D replaces it with Blender's).
 GIZMO_COLOR = (0.78, 0.80, 0.85, 1.0)
@@ -873,6 +873,8 @@ def _activate_active_window() -> None:
     # A Shader Editor dock opened by Open graph turns back into its Studio viewport.
     finish_inspector.restore_studio_areas()
     apply_studio_viewports()
+    for studio_screen in _studio_screens():
+        screen_contract.apply(studio_screen)
     try:
         for screen in _all_screens():
             for area in screen.areas:
