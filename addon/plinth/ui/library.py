@@ -1234,6 +1234,16 @@ def _material_asset_poll(asset) -> bool:
         return True
 
 
+def _studio_shelf_blocked() -> bool:
+    """True while Plinth Studio is active: the Studio shelf is hidden (layout-spec §2.1)."""
+    try:
+        from . import studio_shell
+
+        return bool(studio_shell.is_studio_mode())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class PLINTH_AS_plinth_finishes(bpy.types.AssetShelf):
     """Asset Shelf showing the bundled Plinth Finishes library; drags use our drop semantics."""
 
@@ -1247,6 +1257,8 @@ class PLINTH_AS_plinth_finishes(bpy.types.AssetShelf):
 
     @classmethod
     def poll(cls, context):
+        if _studio_shelf_blocked():
+            return False
         return getattr(context, "mode", "OBJECT") in {"OBJECT", "EDIT", "POSE"}
 
     @classmethod
@@ -1267,6 +1279,8 @@ class PLINTH_AS_my_finishes(bpy.types.AssetShelf):
 
     @classmethod
     def poll(cls, context):
+        if _studio_shelf_blocked():
+            return False
         return getattr(context, "mode", "OBJECT") in {"OBJECT", "EDIT", "POSE"}
 
     @classmethod

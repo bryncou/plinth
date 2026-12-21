@@ -752,10 +752,17 @@ def _register_keymaps() -> None:
             keymap.keymap_items.new(
                 "plinth.light_scroll_size_down", "WHEELDOWNMOUSE", "PRESS", ctrl=True
             ),
-            # Keep mode switching, the toolbar and the N-panel hidden while in Studio.
+            # Keep mode switching, the toolbar, the N-panel and the region toggles hidden
+            # while in Studio. Ctrl-Space (maximise area) stays available.
             keymap.keymap_items.new("plinth.studio_locked", "TAB", "PRESS"),
             keymap.keymap_items.new("plinth.studio_locked", "N", "PRESS"),
             keymap.keymap_items.new("plinth.studio_locked", "T", "PRESS"),
+            keymap.keymap_items.new(
+                "plinth.studio_locked", "RIGHT_BRACKET", "PRESS", ctrl=True
+            ),
+            keymap.keymap_items.new(
+                "plinth.studio_locked", "SPACE", "PRESS", ctrl=True, alt=True
+            ),
         ]
         _KEYMAP = keymap
         _KEYMAP_ITEMS = items
