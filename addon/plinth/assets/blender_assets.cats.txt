@@ -17,3 +17,6 @@ VERSION 1
 5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e05:Finishes/Glass:Glass
 5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e06:Finishes/Emissive:Emissive
 5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e07:Finishes/Textured:Textured
+7f3a1c20-5b6d-4e8a-9c01-2d4e6f8a0001:Lighting/Bright:Bright
+7f3a1c20-5b6d-4e8a-9c01-2d4e6f8a0002:Lighting/Studio:Studio
+7f3a1c20-5b6d-4e8a-9c01-2d4e6f8a0003:Lighting/Moody:Moody
