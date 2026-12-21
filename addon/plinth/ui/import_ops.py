@@ -630,6 +630,8 @@ def _import_glb_and_finalize(
     quality: str,
     before_objects: set[Any],
     before_materials: list[Any],
+    apply_rules: bool = False,
+    rule_set: str = "",
 ) -> dict[str, Any]:
     glb_path = str(response.get("glb_path") or "")
     if not glb_path or not Path(glb_path).is_file():
@@ -660,7 +662,42 @@ def _import_glb_and_finalize(
     except Exception:  # noqa: BLE001
         pass
     response["placed_offset"] = [float(offset.x), float(offset.y), float(offset.z)]
+    _record_cad_colours(mesh_objects)
+    if apply_rules:
+        response["finish_rules"] = _apply_finish_rules_after_import(
+            context, mesh_objects, rule_set_name=rule_set
+        )
     return response
+
+
+def _record_cad_colours(objects) -> None:
+    """Remember each imported part's CAD colour per slot for Finish Rules; never fatal."""
+    try:
+        from . import finish_rules
+
+        finish_rules.record_cad_colours(objects)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _apply_finish_rules_after_import(
+    context, objects, *, rule_set_name: str = ""
+) -> dict[str, Any]:
+    """Apply Finish Rules to freshly imported mesh objects; never fails the import."""
+    try:
+        from . import finish_rules
+
+        return finish_rules.apply_rules_after_import(context, objects, rule_set_name=rule_set_name)
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "rule_set": rule_set_name or "Default",
+            "assigned": 0,
+            "assignments": [],
+            "skipped_locked": [],
+            "unlocked": [],
+            "unmatched": [],
+            "warnings": [f"Finish Rules could not run: {exc}"],
+        }
 
 
 def _worker_python_or_none() -> str | None:
@@ -698,8 +735,14 @@ def import_cad_into_scene(
     timeout: float | None = None,
     python: str | None = None,
     memory_limit_mb: int | None = None,
+    apply_rules: bool = False,
+    rule_set: str = "",
 ) -> dict[str, Any]:
-    """Synchronous import helper for scripts and tests (runs the worker to completion)."""
+    """Synchronous import helper for scripts and tests (runs the worker to completion).
+
+    ``apply_rules`` turns on Finish Rules after the import (the import dialog does this by
+    default); the helper defaults to off so Stage 02 CAD tests keep raw ``CAD #RRGGBB``.
+    """
     source = str(Path(filepath).expanduser())
     if not Path(source).is_file():
         raise FileNotFoundError(f"CAD file not found: {source}")
@@ -728,6 +771,8 @@ def import_cad_into_scene(
         quality=quality,
         before_objects=before_objects,
         before_materials=before_materials,
+        apply_rules=apply_rules,
+        rule_set=rule_set,
     )
 
 
@@ -752,8 +797,12 @@ class ModalImportSession:
         memory_limit_mb: int | None = None,
         env: dict[str, str] | None = None,
         allow_worker_download: bool = False,
+        apply_rules: bool = False,
+        rule_set: str = "",
     ) -> None:
         self.context = context
+        self.apply_rules = bool(apply_rules)
+        self.rule_set = str(rule_set or "")
         self.filepath = str(Path(filepath).expanduser())
         self.quality = quality
         self.linear_mm = linear_mm
@@ -860,6 +909,8 @@ class ModalImportSession:
             quality=self.quality,
             before_objects=self.before_objects,
             before_materials=self.before_materials,
+            apply_rules=self.apply_rules,
+            rule_set=self.rule_set,
         )
         self.done = True
         self._finish_progress("Import complete")
@@ -988,6 +1039,43 @@ def _quality_items():
     ]
 
 
+def _rule_set_choices() -> list[str]:
+    """Names of the Finish Rule sets offered in the import dialog (Default first)."""
+    try:
+        from . import finish_rules
+
+        names = finish_rules.rule_set_names()
+    except Exception:  # noqa: BLE001
+        names = []
+    if "Default" not in names:
+        names = ["Default"] + list(names)
+    return names
+
+
+def _rule_set_items(self, context):
+    names = _rule_set_choices()
+    return [
+        (f"RULESET_{index}", name, f"Apply the {name} Finish Rule set")
+        for index, name in enumerate(names)
+    ]
+
+
+def _rule_set_name(identifier: str) -> str:
+    """Map an import dialog rule-set identifier back to the rule set name."""
+    names = _rule_set_choices()
+    text = str(identifier or "")
+    if text.startswith("RULESET_"):
+        try:
+            index = int(text.split("_", 1)[1])
+        except ValueError:
+            index = 0
+        if 0 <= index < len(names):
+            return names[index]
+    if text in names:
+        return text
+    return names[0] if names else "Default"
+
+
 class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
     """Import a STEP or IGES CAD model through the out-of-process importer worker."""
 
@@ -1038,6 +1126,17 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
         description="Allow downloading the hash-locked OCP runtime from PyPI",
         default=False,
     )
+    apply_finish_rules: bpy.props.BoolProperty(  # type: ignore[valid-type]
+        name="Apply Finish Rules",
+        description="Assign finishes to the imported parts with the chosen Finish Rule set",
+        default=True,
+    )
+    rule_set: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Rule Set",
+        description="Finish Rule set applied to the imported parts",
+        items=_rule_set_items,
+        default=0,
+    )
 
     def draw(self, context):
         layout = self.layout
@@ -1050,6 +1149,12 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
         row = col.row(align=True)
         for label in QUALITY_LABELS:
             row.label(text=label)
+        rules_row = layout.row(align=True)
+        rules_row.prop(self, "apply_finish_rules", text="Apply Finish Rules")
+        rules_row.enabled = True
+        sub = rules_row.row(align=True)
+        sub.enabled = bool(self.apply_finish_rules)
+        sub.prop(self, "rule_set", text="")
         layout.prop(self, "advanced", icon="PREFERENCES")
         if self.advanced:
             box = layout.box()
@@ -1104,17 +1209,25 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
                     quality=quality,
                     linear_mm=linear,
                     angular_deg=angular,
+                    apply_rules=bool(self.apply_finish_rules),
+                    rule_set=_rule_set_name(self.rule_set),
                 )
             except Exception as exc:  # noqa: BLE001
                 show_import_error(context, exc)
                 self.report({"ERROR"}, f"CAD import failed: {exc}")
                 return {"CANCELLED"}
             counts = response.get("counts") or {}
-            self.report(
-                {"INFO"},
+            message = (
                 f"Imported {Path(filepath).name}: {counts.get('part_count', 0)} parts, "
-                f"{counts.get('empty_count', 0)} assemblies",
+                f"{counts.get('empty_count', 0)} assemblies"
             )
+            rules_summary = response.get("finish_rules")
+            if isinstance(rules_summary, dict):
+                from . import finish_rules
+
+                self._rules_line = finish_rules.rule_summary_text(rules_summary)
+                message += f"; {self._rules_line}"
+            self.report({"INFO"}, message)
             return {"FINISHED"}
         try:
             session = ModalImportSession(
@@ -1124,6 +1237,8 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
                 linear_mm=linear,
                 angular_deg=angular,
                 allow_worker_download=bool(self.allow_worker_download),
+                apply_rules=bool(self.apply_finish_rules),
+                rule_set=_rule_set_name(self.rule_set),
             )
         except Exception as exc:  # noqa: BLE001
             show_import_error(context, exc)

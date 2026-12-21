@@ -787,8 +787,9 @@ def panel_hit(context, mouse_x: float, mouse_y: float) -> dict[str, Any] | None:
     region = next((item for item in right.regions if item.type == "WINDOW"), None)
     if region is None or region.width <= 1 or region.height <= 1:
         return None
-    local_x = float(mouse_x) - (right.x + region.x)
-    local_y = float(mouse_y) - (right.y + region.y)
+    # Region.x / Region.y are already window coordinates (the region's winrct origin).
+    local_x = float(mouse_x) - region.x
+    local_y = float(mouse_y) - region.y
     return {
         "x": local_x,
         "y_top": float(region.height) - local_y,
@@ -827,6 +828,10 @@ class PLINTH_OT_inspector_input(bpy.types.Operator):
         return inspector_core.item_at(items, panel["x"], panel["y_top"])
 
     def _handle(self, context, event) -> bool:
+        from . import library_panel
+
+        if library_panel.handle_event(context, event):
+            return True
         panel = panel_hit(context, event.mouse_x, event.mouse_y)
         if panel is None:
             self._drag = None

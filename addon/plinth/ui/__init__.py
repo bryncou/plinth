@@ -12,7 +12,17 @@ from typing import Any
 
 import bpy
 
-from . import file_compat, file_ops, finish_inspector, import_ops, plinth_props, preferences
+from . import (
+    drops,
+    file_compat,
+    file_ops,
+    finish_inspector,
+    finish_rules,
+    import_ops,
+    library,
+    plinth_props,
+    preferences,
+)
 from .studio_ops import studio_operator_classes
 
 
@@ -47,6 +57,9 @@ classes: tuple[type[Any], ...] = (
     PLINTH_PT_hello,
     *studio_operator_classes,
     *finish_inspector.inspector_operator_classes,
+    *finish_rules.finish_rules_operator_classes,
+    *drops.drops_operator_classes,
+    *library.asset_shelf_classes,
     *file_ops.file_operator_classes,
     *import_ops.import_operator_classes,
     *preferences.preferences_classes,
@@ -56,18 +69,25 @@ classes: tuple[type[Any], ...] = (
 def register() -> None:
     """Register UI classes and file-compat hooks. Idempotent."""
     plinth_props.register()
+    finish_rules.register()
     for cls in classes:
         if not cls.is_registered:
             bpy.utils.register_class(cls)
     file_compat.register_hooks()
     file_ops.register_menu()
     import_ops.register_menu()
+    library.register_asset_libraries()
+    library.invalidate_index()
+    drops.register_keymaps()
 
 
 def unregister() -> None:
     """Unregister UI classes and restore stock Blender UI if Studio is active."""
     import sys
 
+    drops.unregister_keymaps()
+    library.unregister_asset_libraries()
+    library.invalidate_index()
     import_ops.unregister_menu()
     file_ops.unregister_menu()
     file_compat.unregister_hooks()
@@ -80,4 +100,5 @@ def unregister() -> None:
     for cls in reversed(classes):
         if cls.is_registered:
             bpy.utils.unregister_class(cls)
+    finish_rules.unregister()
     plinth_props.unregister()

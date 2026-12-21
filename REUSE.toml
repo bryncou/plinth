@@ -30,6 +30,7 @@ path = [
     "tests/data/*.step",
     "tests/data/*.igs",
     "tests/data/expected.json",
+    "tests/data/expected_rules.json",
     "handback/.gitkeep",
     "handback/img/STAGE-00/startup-gui.png",
     "handback/img/STAGE-01/fresh.png",
@@ -40,6 +41,7 @@ path = [
     "handback/img/STAGE-01c/stock_studio_tab.png",
     "handback/img/STAGE-02/*.png",
     "handback/img/STAGE-03/*.png",
+    "handback/img/STAGE-04/*.png",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Plinth contributors"

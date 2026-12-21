@@ -111,6 +111,18 @@ def scene_tree_objects(scene) -> list:
 
 
 def _draw_left_panel(context, width: float, height: float, scale: float) -> None:
+    """Left dock: the Stage 04 Library panel (Stage 01 simple list as a fallback)."""
+    try:
+        from . import library_panel
+
+        library_panel.draw_panel(context, width, height, scale)
+        return
+    except Exception:  # noqa: BLE001 - never break viewport drawing
+        pass
+    _draw_left_panel_simple(context, width, height, scale)
+
+
+def _draw_left_panel_simple(context, width: float, height: float, scale: float) -> None:
     _draw_panel_frame(width, height)
     pad = 16.0 * scale
     _text("Library", pad, height - pad - 12.0 * scale, 15.0 * scale, theme.PANEL_HEADING)
