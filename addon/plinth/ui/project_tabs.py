@@ -28,6 +28,7 @@ from . import (
     camera_tab,
     environment_tab,
     icons,
+    lighting_tab,
     material_tab,
 )
 
@@ -574,6 +575,19 @@ class PLINTH_PG_window(bpy.types.PropertyGroup):
         get=environment_tab._get_brightness,
         set=environment_tab._set_brightness,
     )
+    lighting_preset: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Studio Preset",
+        description="Stage 05 studio preset to apply to the lighting rig",
+        items=lighting_tab.PRESET_ITEMS,
+        default=lighting_tab.DEFAULT_PRESET,
+    )
+    lights_index: bpy.props.IntProperty(  # type: ignore[valid-type]
+        name="Active Light Row",
+        description="Selected row of the Lights list (index in scene.objects)",
+        default=0,
+        min=0,
+    )
+    lightmix_proxy: bpy.props.CollectionProperty(type=lighting_tab.PLINTH_PG_lightmix_item)  # type: ignore[valid-type]
 
 
 def _backing_scale(context) -> float:

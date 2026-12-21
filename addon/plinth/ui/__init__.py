@@ -26,6 +26,7 @@ from . import (
     library,
     lighting_inspector,
     lighting_ops,
+    lighting_tab,
     material_tab,
     plinth_props,
     preferences,
@@ -86,6 +87,7 @@ def register() -> None:
     camera_tab.register()
     scene_tab.register()
     environment_tab.register()
+    lighting_tab.register()
     project_tabs.register()
     screen_contract.register()
 
@@ -101,6 +103,7 @@ def unregister() -> None:
     camera_tab.unregister()
     material_tab.unregister()
     environment_tab.unregister()
+    lighting_tab.unregister()
     drops.unregister_keymaps()
     library.unregister_asset_libraries()
     library.invalidate_index()
