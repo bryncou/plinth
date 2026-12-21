@@ -129,28 +129,89 @@ def _windows_rss_bytes(pid: int) -> int:
                 ("PeakWorkingSetSize", ctypes.c_size_t),
                 ("WorkingSetSize", ctypes.c_size_t),
                 ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
                 ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-                ("QuotaNonPagedPoolUsage2", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
                 ("PagefileUsage", ctypes.c_size_t),
                 ("PeakPagefileUsage", ctypes.c_size_t),
             ]
 
+        process_query_information = 0x0400
         process_query_limited_information = 0x1000
         process_vm_read = 0x0010
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        psapi = ctypes.windll.psapi  # type: ignore[attr-defined]
-        access = process_query_limited_information | process_vm_read
-        handle = kernel32.OpenProcess(access, False, pid)
+        windll_cls: Any = getattr(ctypes, "WinDLL", None)
+        if windll_cls is None:
+            return 0
+        kernel32 = windll_cls("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        get_info: Any
+        if hasattr(kernel32, "K32GetProcessMemoryInfo"):
+            get_info = kernel32.K32GetProcessMemoryInfo
+        else:
+            psapi = windll_cls("psapi", use_last_error=True)
+            get_info = psapi.GetProcessMemoryInfo
+        get_info.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(PROCESS_MEMORY_COUNTERS),
+            wintypes.DWORD,
+        ]
+        get_info.restype = wintypes.BOOL
+        access = (
+            process_query_information
+            | process_query_limited_information
+            | process_vm_read
+        )
+        handle = kernel32.OpenProcess(access, False, int(pid))
+        if not handle:
+            handle = kernel32.OpenProcess(
+                process_query_limited_information, False, int(pid)
+            )
         if not handle:
             return 0
         try:
             counters = PROCESS_MEMORY_COUNTERS()
             counters.cb = ctypes.sizeof(counters)
-            if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            if get_info(handle, ctypes.byref(counters), counters.cb):
                 return int(counters.WorkingSetSize)
         finally:
             kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
+def _parse_tasklist_rss_kb(text: str) -> int:
+    """Parse the memory column (``12,345 K``) of ``tasklist /FO CSV`` output."""
+    try:
+        import csv
+
+        for row in csv.reader(text.splitlines()):
+            if len(row) < 5:
+                continue
+            raw = row[4].replace(",", "").replace("K", "").strip()
+            if raw.isdigit():
+                return int(raw)
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
+def _windows_tasklist_rss_bytes(pid: int) -> int:
+    """Fallback RSS lookup for Windows when GetProcessMemoryInfo is unavailable."""
+    try:
+        result = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {int(pid)}", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        kb = _parse_tasklist_rss_kb(result.stdout or "")
+        if kb > 0:
+            return kb * 1024
     except Exception:  # noqa: BLE001
         pass
     return 0
@@ -170,7 +231,10 @@ def rss_bytes(pid: int) -> int:
     except Exception:  # noqa: BLE001
         pass
     if os.name == "nt":
-        return _windows_rss_bytes(pid)
+        value = _windows_rss_bytes(pid)
+        if value > 0:
+            return value
+        return _windows_tasklist_rss_bytes(pid)
     try:
         status = Path(f"/proc/{pid}/status")
         if status.is_file():

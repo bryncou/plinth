@@ -300,6 +300,8 @@ def test_client_memory_failure_classification() -> None:
 
 
 def test_memory_limit_helpers() -> None:
+    import os
+
     from plinth.importers import process_limit
 
     assert process_limit.memory_limit_mb() == 8000
@@ -309,3 +311,7 @@ def test_memory_limit_helpers() -> None:
     else:
         assert kwargs.get("start_new_session") is True
     assert process_limit.rss_bytes(0) == 0
+    assert process_limit.rss_bytes(os.getpid()) > 0
+    sample = '"python.exe","1234","Console","1","12,345 K"'
+    assert process_limit._parse_tasklist_rss_kb(sample) == 12345
+    assert process_limit._parse_tasklist_rss_kb("INFO: No tasks are running") == 0
