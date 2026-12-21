@@ -19,6 +19,10 @@ WHITELIST: dict[str, tuple[str, ...]] = {
         "DATA_PT_lens",
         "DATA_PT_camera_dof",
         "DATA_PT_camera_dof_aperture",
+        # Under Cycles Blender's own Depth of Field panel is CYCLES_CAMERA_PT_dof
+        # (DATA_PT_camera_dof polls false for the CYCLES engine).
+        "CYCLES_CAMERA_PT_dof",
+        "CYCLES_CAMERA_PT_dof_aperture",
         "DATA_PT_camera",
         "DATA_PT_camera_safe_areas",
         "DATA_PT_camera_stereoscopy",

@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Plinth icon map: every built-in Blender icon name used by the Studio UI.
+
+Layout-spec §2.4 / §3 rule 4: icons are Blender's own built-ins, referenced through this
+one module so the icon audit (criterion 10) has a single place to check. Stage 01b Step C
+adds the six Project tab icons and the icons used by the Scene, Material and Camera tabs.
+"""
+
+from __future__ import annotations
+
+# The six Project tabs (layout-spec §2.4 table, "Tab (icon)" column).
+TAB_SCENE = "SCENE_DATA"
+TAB_MATERIAL = "MATERIAL"
+TAB_CAMERA = "CAMERA_DATA"
+TAB_ENVIRONMENT = "WORLD"
+TAB_LIGHTING = "LIGHT"
+TAB_IMAGE = "IMAGE_DATA"
+
+# Scene tab.
+PART = "MESH_DATA"
+FINISH = "MATERIAL"
+MATERIAL = "MATERIAL"
+EDIT = "GREASEPENCIL"
+UNLINK = "UNLINKED"
+LINKED = "LINKED"
+INFO = "INFO"
+SCENE_INFO = "SCENE_DATA"
+
+# Material tab.
+SAVE_TO_LIBRARY = "ASSET_MANAGER"
+OPEN_GRAPH = "NODETREE"
+MAKE_UNIQUE = "DUPLICATE"
+IN_THIS_SCENE = "MATERIAL"
+USE_MATERIAL = "CHECKMARK"
+
+# Camera tab.
+FREE_CAMERA = "CAMERA_DATA"
+ADD = "ADD"
+FROM_VIEW = "VIEW_CAMERA"
+LOCK = "LOCKED"
+POSITION = "ORIENTATION_GLOBAL"

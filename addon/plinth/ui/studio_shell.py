@@ -19,6 +19,7 @@ from . import (
     finish_inspector,
     lighting_gizmo,
     panel_whitelist,
+    project_tabs,
     screen_contract,
     studio_draw,
     surround,
@@ -377,6 +378,136 @@ _UISTUDIO_CLASSES: tuple[type[Any], ...] = (
 _PATCHED_HEADERS: list[tuple[type, Any]] = []
 
 
+def _make_properties_header_draw(original_draw):
+    def draw(self, context):
+        project_tabs.draw_properties_header(self, context, original_draw)
+
+    return draw
+
+
+# Blender's own whitelisted Properties panels, relabelled / ordered while Studio is active.
+# Blender copies ``bl_label`` and ``bl_order`` into the C panel type when a class is
+# registered, so an already-registered stock panel is unregistered and registered again with
+# the Studio values (and restored the same way on teardown). ``bl_order``: Plinth's own
+# panels are 0, the Scene tab's Blender panels are 10 (Position) and 20 (Visibility), the
+# Camera tab's are 10..50 (Lens, DOF + Aperture, Camera, Safe areas, Stereoscopy) and the
+# Camera tab's "Position and orientation" is 100.
+_STOCK_PANEL_TUNING: tuple[tuple[str, str | None, int], ...] = (
+    ("OBJECT_PT_transform", "Position", 10),
+    ("OBJECT_PT_visibility", None, 20),
+    ("DATA_PT_lens", None, 10),
+    ("DATA_PT_camera_dof", None, 20),
+    ("DATA_PT_camera_dof_aperture", None, 21),
+    ("CYCLES_CAMERA_PT_dof", None, 20),
+    ("CYCLES_CAMERA_PT_dof_aperture", None, 21),
+    ("DATA_PT_camera", None, 30),
+    ("DATA_PT_camera_safe_areas", None, 40),
+    ("DATA_PT_camera_stereoscopy", None, 50),
+)
+
+# (original registration index, class, original bl_label, had bl_order, original bl_order)
+_RETUNED_PANELS: list[tuple[int, Any, str, bool, Any]] = []
+
+
+def _registered_panel_order() -> dict[Any, int]:
+    """Registration order of the registered Panel classes (the Properties draw order tie)."""
+    try:
+        import bl_app_override
+    except Exception:  # noqa: BLE001
+        return {}
+    order: dict[Any, int] = {}
+    try:
+        for index, cls in enumerate(bl_app_override.class_filter(bpy.types.Panel)):
+            order.setdefault(cls, index)
+    except Exception:  # noqa: BLE001
+        return {}
+    return order
+
+
+def _retune_stock_panels() -> None:
+    """Show ``OBJECT_PT_transform`` as "Position" and order Blender's panels in Studio."""
+    if _RETUNED_PANELS:
+        return
+    order = _registered_panel_order()
+    entries: list[tuple[int, Any, str | None, int, str, bool, Any, bool]] = []
+    for name, label, panel_order in _STOCK_PANEL_TUNING:
+        cls = getattr(bpy.types, name, None)
+        if cls is None or not getattr(cls, "is_registered", False):
+            continue
+        entries.append(
+            (
+                order.get(cls, 1 << 30),
+                cls,
+                label,
+                panel_order,
+                str(getattr(cls, "bl_label", "") or ""),
+                "bl_order" in cls.__dict__,
+                cls.__dict__.get("bl_order"),
+                True,
+            )
+        )
+    if not entries:
+        return
+    entries.sort(key=lambda item: item[0])
+    # Unregister children before parents, then register parents before children.
+    for entry in reversed(entries):
+        try:
+            bpy.utils.unregister_class(entry[1])
+        except Exception:  # noqa: BLE001
+            pass
+    for index, cls, label, panel_order, original_label, had_order, original_order, _was in entries:
+        try:
+            if label is not None:
+                cls.bl_label = label
+            cls.bl_order = int(panel_order)
+            bpy.utils.register_class(cls)
+            _RETUNED_PANELS.append((index, cls, original_label, had_order, original_order))
+        except Exception:  # noqa: BLE001
+            # Never leave a stock panel unregistered: put the original back.
+            try:
+                cls.bl_label = original_label
+                if had_order:
+                    cls.bl_order = original_order
+                else:
+                    try:
+                        delattr(cls, "bl_order")
+                    except AttributeError:
+                        pass
+                bpy.utils.register_class(cls)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _restore_stock_panels() -> None:
+    """Put Blender's stock panel labels and orders back, in their original order."""
+    if not _RETUNED_PANELS:
+        return
+    entries = sorted(_RETUNED_PANELS, key=lambda item: item[0])
+    _RETUNED_PANELS.clear()
+    for _index, cls, _label, _had, _order in reversed(entries):
+        try:
+            if getattr(cls, "is_registered", False):
+                bpy.utils.unregister_class(cls)
+        except Exception:  # noqa: BLE001
+            pass
+    for _index, cls, original_label, had_order, original_order in entries:
+        try:
+            cls.bl_label = original_label
+            if had_order:
+                cls.bl_order = original_order
+            else:
+                try:
+                    delattr(cls, "bl_order")
+                except AttributeError:
+                    pass
+            bpy.utils.register_class(cls)
+        except Exception:  # noqa: BLE001
+            try:
+                bpy.utils.register_class(cls)
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def _patch_stock_headers() -> None:
     """Replace stock header draw methods while keeping the classes registered.
 
@@ -418,6 +549,14 @@ def _patch_stock_headers() -> None:
     if display_panel is not None:
         _PATCHED_HEADERS.append((display_panel, display_panel.draw))
         display_panel.draw = asset_browser.make_filebrowser_display_draw(display_panel.draw)
+    # Properties header: the six Plinth Project tabs replace Blender's breadcrumb in the
+    # Studio Project column only; every other Properties editor keeps its own header.
+    for cls in bl_app_override.class_filter(bpy.types.Header, bl_space_type="PROPERTIES"):
+        if cls.__name__.startswith("PLINTH_"):
+            continue
+        original_draw = cls.draw
+        _PATCHED_HEADERS.append((cls, original_draw))
+        cls.draw = _make_properties_header_draw(original_draw)
 
 
 def _restore_stock_headers() -> None:
@@ -914,12 +1053,14 @@ def _ensure_exit_teardown_handler() -> None:
 def _setup_studio_ui() -> None:
     _setup_override()
     _patch_stock_headers()
+    _retune_stock_panels()
     _register_studio_classes()
     _register_keymaps()
     _ensure_exit_teardown_handler()
 
 
 def _teardown_studio_ui() -> None:
+    _restore_stock_panels()
     _unregister_keymaps()
     _unregister_studio_classes()
     _restore_stock_headers()

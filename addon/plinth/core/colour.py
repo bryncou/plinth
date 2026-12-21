@@ -17,6 +17,9 @@ from typing import Any
 # This is rendering data, not a UI theme colour.
 NEUTRAL_SRGB: tuple[float, float, float] = (0.5, 0.5, 0.5)
 
+# Default RGBA for a plain Principled colour socket that has no finish spec yet.
+DEFAULT_SOCKET_RGBA: tuple[float, float, float, float] = (0.8, 0.8, 0.8, 1.0)
+
 
 def clamp01(value: float) -> float:
     return max(0.0, min(1.0, float(value)))

@@ -373,6 +373,17 @@ def build_startup(output: Path) -> None:
     if not any(region.type == "HEADER" for region in screen.areas[0].regions):
         raise RuntimeError("seed 3D Viewport must have a visible header")
 
+    # Blender 5.2: SpaceProperties initialises its tab-context table from the active object
+    # when the space is created. Without an active object the converted Properties area only
+    # knows the Scene-level contexts; the saved file then rejects Object, Material and Data
+    # in the GUI. Keep a temporary mesh active while the layout creates the Properties space.
+    view_layer = bpy.context.view_layer
+    anchor_mesh = bpy.data.meshes.new("_PlinthLayoutAnchor")
+    anchor = bpy.data.objects.new("_PlinthLayoutAnchor", anchor_mesh)
+    bpy.context.scene.collection.objects.link(anchor)
+    anchor.select_set(True)
+    view_layer.objects.active = anchor
+
     # Build the Studio screen only by splitting the seed's original viewport.
     _build_studio_layout(bpy)
     screen = bpy.data.screens[0]
@@ -394,6 +405,20 @@ def build_startup(output: Path) -> None:
     _configure_properties_space(properties.spaces.active)
     screen.show_statusbar = False
     _setup_camera_view(center.spaces.active)
+    # Blender 5.2: a Properties area converted from a split viewport keeps the old VIEW_3D
+    # space in ``area.spaces``; a file saved with that stale space reloads with the
+    # Properties ``space.context`` enum restricted to the Scene-level contexts (Object,
+    # Material and Data are rejected). ``screen.spacedata_cleanup`` drops the unused spaces
+    # from every area so each keeps only its active space; run it before saving.
+    if bpy.context.window is not None:
+        for area in screen.areas:
+            with bpy.context.temp_override(
+                window=bpy.context.window, screen=screen, area=area
+            ):
+                bpy.ops.screen.spacedata_cleanup()
+    bpy.data.objects.remove(anchor, do_unlink=True)
+    if anchor_mesh.users == 0:
+        bpy.data.meshes.remove(anchor_mesh)
 
     scene = bpy.context.scene
     defaults = _studio_defaults_module()
@@ -444,6 +469,7 @@ def build_startup(output: Path) -> None:
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(output), check_existing=False)
+
     backup = output.with_suffix(output.suffix + "1")
     if backup.exists():
         backup.unlink()

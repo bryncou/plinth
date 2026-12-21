@@ -14,6 +14,7 @@ import bpy
 
 from . import (
     asset_browser,
+    camera_tab,
     drop_adapter,
     drops,
     file_compat,
@@ -24,8 +25,11 @@ from . import (
     library,
     lighting_inspector,
     lighting_ops,
+    material_tab,
     plinth_props,
     preferences,
+    project_tabs,
+    scene_tab,
     screen_contract,
     surround,
 )
@@ -77,6 +81,10 @@ def register() -> None:
     drop_adapter.register()
     lighting_ops.register()
     lighting_inspector.register()
+    material_tab.register()
+    camera_tab.register()
+    scene_tab.register()
+    project_tabs.register()
     screen_contract.register()
 
 
@@ -86,6 +94,10 @@ def unregister() -> None:
 
     screen_contract.unregister()
     drop_adapter.unregister()
+    project_tabs.unregister()
+    scene_tab.unregister()
+    camera_tab.unregister()
+    material_tab.unregister()
     drops.unregister_keymaps()
     library.unregister_asset_libraries()
     library.invalidate_index()
