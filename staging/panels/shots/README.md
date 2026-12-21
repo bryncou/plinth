@@ -60,5 +60,9 @@ Drop-in: `register()` then bind the list to the real Shot collection (scene Prop
   add-on renders cached camera previews per Shot.
 - Camera lens uses `unit="CAMERA"`; focus distance and orbit distance use `unit="LENGTH"`
   (metres internally, shown in mm because the runner sets `length_unit="MILLIMETERS"`).
+- Signed values — Azimuth, Inclination, Twist, Shift X/Y, Backdrop Rotation and Exposure —
+  are drawn with `slider=False` so they appear as plain signed number fields instead of
+  sliders filling from the left. Panels set `use_property_decorate = False` (no keyframe
+  decorator dots).
 
 Run: `Blender --factory-startup --python staging/panels/shots/shot.py`.

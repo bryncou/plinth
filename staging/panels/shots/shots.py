@@ -453,11 +453,13 @@ class PLINTH_PT_shots(bpy.types.Panel):
             panel.use_property_split = True
             panel.use_property_decorate = False
             panel.prop(shot, "plinth_distance")
-            panel.prop(shot, "plinth_azimuth")
-            panel.prop(shot, "plinth_inclination")
-            panel.prop(shot, "plinth_twist")
-            panel.prop(shot, "plinth_shift_x")
-            panel.prop(shot, "plinth_shift_y")
+            # Signed values use plain number fields (slider=False): a slider from a
+            # negative min fills from the left and misreads e.g. -30 deg as ~45%.
+            panel.prop(shot, "plinth_azimuth", slider=False)
+            panel.prop(shot, "plinth_inclination", slider=False)
+            panel.prop(shot, "plinth_twist", slider=False)
+            panel.prop(shot, "plinth_shift_x", slider=False)
+            panel.prop(shot, "plinth_shift_y", slider=False)
 
         header, panel = layout.panel("plinth_staging_shot_output", default_closed=False)
         header.label(text="Output")
@@ -475,8 +477,8 @@ class PLINTH_PT_shots(bpy.types.Panel):
             panel.use_property_split = True
             panel.use_property_decorate = False
             panel.prop(shot, "plinth_lighting_preset", text="Lighting")
-            panel.prop(shot, "plinth_backdrop_rotation", text="Rotation")
-            panel.prop(shot, "plinth_exposure")
+            panel.prop(shot, "plinth_backdrop_rotation", text="Rotation", slider=False)
+            panel.prop(shot, "plinth_exposure", slider=False)
             panel.prop(shot, "plinth_white_balance_temperature", text="White Bal.")
             panel.prop(shot, "plinth_view_transform", text="View")
             panel.prop(shot, "plinth_image_style")
