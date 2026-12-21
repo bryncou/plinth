@@ -476,6 +476,7 @@ def _warmup_render_layers(scene):
         "rx": render.resolution_x,
         "ry": render.resolution_y,
         "pct": render.resolution_percentage,
+        "compositing": bool(render.use_compositing),
     }
     cycles = getattr(scene, "cycles", None)
     if cycles is not None:
@@ -493,6 +494,10 @@ def _warmup_render_layers(scene):
             created_camera.location = (0.0, -1.0, 0.5)
             scene.camera = created_camera
         render.engine = "CYCLES"
+        # The LightMix tree is only a Render Layers node at this point; never let the
+        # compositor evaluate it semi-built (a GPU compositor on headless Windows crashes).
+        # A Cycles render still populates the dynamic Combined_<group> sockets.
+        render.use_compositing = False
         render.resolution_x = 8
         render.resolution_y = 8
         render.resolution_percentage = 100
@@ -511,6 +516,7 @@ def _warmup_render_layers(scene):
         render.resolution_x = saved["rx"]
         render.resolution_y = saved["ry"]
         render.resolution_percentage = saved["pct"]
+        render.use_compositing = saved["compositing"]
         if cycles is not None:
             cycles.samples = saved.get("samples", cycles.samples)
             cycles.use_denoising = saved.get("denoise", cycles.use_denoising)
@@ -669,6 +675,12 @@ def build_lightmix_tree(
     # compositor runs on F12 even if the project had it switched off.
     try:
         scene.render.use_compositing = True
+    except Exception:  # noqa: BLE001
+        pass
+    # Run the (small) LightMix composite on the CPU so a headless machine without a
+    # working GPU compositor (e.g. Windows CI) renders the same result without crashing.
+    try:
+        scene.render.compositor_device = "CPU"
     except Exception:  # noqa: BLE001
         pass
     if previous_engine and previous_engine != "CYCLES":

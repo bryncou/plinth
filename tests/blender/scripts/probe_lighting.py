@@ -254,6 +254,7 @@ def check_apply_scale_undo(core, builder) -> None:
     tree = snap["tree"]
     assert tree is not None and scene.compositing_node_group is tree
     assert scene.render.use_compositing is True
+    assert scene.render.compositor_device == "CPU", scene.render.compositor_device
     link_names = {(link.from_socket.name, link.to_node.name) for link in tree.links}
     assert ("Combined_Key", "Add Fill") in link_names, link_names
     assert ("Result", "Keep alpha") in link_names, link_names
