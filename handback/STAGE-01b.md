@@ -419,6 +419,95 @@ B fix-up 4 run (21 Dec, commit `7ea7d52` — full-width icon-only category butto
   ```
 
 
+## Polish pass from PM review notes (21 Dec)
+
+Commits on `ui-v3`: `419d347` (Material percent values), `284cc5c` (Scene Part split rows),
+`6ec304a` (Environment Backdrop label), `1c5c88b` (single Ground on preset apply),
+`7ccaa1f` + `8f67641` (camera frame 5 % margin), `dab9da6` (re-taken shots), plus this handback
+commit. All five items are done; nothing was stopped at the 22:20 cut-off.
+
+1. **Material tab Finish percent values** — `ui/material_tab.py`: the finish-control proxy
+   `FloatProperty` rows whose finish spec subtype is `PERCENTAGE` (Gloss, Coat, Clarity,
+   Softness, Clearcoat, …) and the plain Principled `gloss` / `metallic` / `transmission` /
+   `coat` rows now set `subtype="PERCENTAGE", precision=0`; values stay 0–100, so Gloss 70
+   draws as **70 %** instead of `70.00`. `tests/blender/scripts/probe_project_tabs.py` asserts
+   the proxy RNA subtype/precision for every percentage finish control (and the Environment
+   label, item 3). Shot: `C-tab-material.png`.
+2. **Scene tab Part rows** — `ui/scene_tab.py`: Size, Triangles, Finish and Original CAD
+   colour now use the same `col.use_property_split = True` column as Name and Blender's own
+   custom-row pattern (`split = col.split(factor=0.4); row = split.row();
+   row.alignment = "RIGHT"; row.label(...)`, value in `split`), so the right-aligned label
+   column and the value column line up with the Name row. Shot: `C-tab-scene.png`.
+3. **Environment tab panel name** — `ui/environment_tab.py`: `PLINTH_PT_environment_settings`
+   `bl_label` is now **Backdrop** (class idname, `world` context and `bl_order` 10 unchanged),
+   so it is not confused with Blender's own `CYCLES_WORLD_PT_settings` ("Settings").
+   `probe_project_tabs.py` asserts the label; the Environment shot log records
+   `PANELCLS PLINTH_PT_environment_settings label Backdrop order 10`. Shot: `C-tab-environment.png`.
+4. **Outliner showed "Ground" twice** — cause was **preset apply**, not the shot script or the
+   startup file: `startup.blend` has no Ground object and `take_stage01b_c_shots.py` applies
+   the preset once, but `ui/lighting_builder.py::ensure_ground_object` linked the appended
+   preset's Ground into the scene master collection as well as its rig collection (because
+   `apply_ground_settings` calls it without a preset), so the same object appeared twice in
+   the Outliner (under **Clean white** and at the scene root). `ensure_ground_object` now links
+   a Ground to the scene master collection only when it is not already linked in any scene
+   collection (including `children_recursive`); the rig collection link is unchanged, and a
+   preset apply leaves one Ground in its preset collection only. Test:
+   `tests/blender/scripts/probe_lighting.py::check_preset_ground_once` applies `clean_white`
+   twice (asserts one Ground object, linked only in `Clean white`, not in the scene root) then
+   `soft_grey` (one Ground, only in `Soft grey`); its metric `preset_ground_once` is asserted
+   in `tests/blender/test_11_lighting.py` and the probe logs `LIGHTING_GROUND_ONCE_OK`.
+   Verified headless on the Studio startup template as well:
+   `TEMPLATE_AFTER [('Ground', ['Clean white'])]`. Shot re-taken: `C-tab-environment.png`.
+
+
+5. **Camera frame margin** — `ui/screen_contract.py`: `_fit_camera_frame` still runs
+   `view3d.view_center_camera` (and still re-fits on area resize, resolution or camera changes
+   through the existing `_CAMERA_FIT` key and 0.5 s frame-watch timer), then reads the fitted
+   `region_3d.view_camera_zoom` and zooms back with Blender's own
+   `BKE_screen_view3d_zoom_to_fac` mapping `(sqrt(2) + z/50)^2 / 4` so the frame is
+   `1 - 2 * CAMERA_FRAME_MARGIN` (90 %) of the fitted frame: `CAMERA_FRAME_MARGIN = 0.05`.
+   On the 1440×829 pt Mac window the fitted zoom is 28.94584 and the frame zoom is 23.83179;
+   measured on the re-taken `A-screen.png` (2880×1658, centre area x 604–2197, width 1593 px):
+   the frame spans x 683–2116 = 1434 px → **4.99 % margin left and right** (vertical margin
+   24.7 % because the 16:9 frame sits in the taller viewport). Test:
+   `probe_camera_frame.py` asserts `CAMERA_FRAME_MARGIN > 0`, the fitted→frame zoom direction,
+   and `camera_frame_margin(...) > 0` and equal to 0.05 for a 0 fit and for the real 28.9458
+   fit. Shots re-taken: `A-screen.png`, `A-surround-white.png`, `A-surround-black.png`;
+   `A-keys.png` was left at the Step A version (the retake run could not bring Blender
+   frontmost — `NOT_FRONT front=loginwindow` — so its key proof was not replaced; the camera
+   frame is the only visual change).
+
+**Re-taken screenshots** (Blender 5.2.2 GUI, `--factory-startup --window-geometry 20 40 1440 900`,
+splash off, extension installed in a throw-away `BLENDER_USER_RESOURCES`, 2880×1658):
+`C-tab-material.png`, `C-tab-scene.png`, `C-tab-environment.png` via
+`tools/take_stage01b_c_shots.py` (`PLINTH_C_ONLY=SCENE,MATERIAL,ENVIRONMENT`, same
+`PLINTH_C_COLLAPSE` as the Step C shots; log ends `STAGE01B_C_SHOTS_OK`); `A-screen.png`,
+`A-surround-white.png`, `A-surround-black.png` via `tools/take_camera_frame_shots.py` (log
+`/tmp/stage01b_camera_frame_shots.log` ends `CAMERA_FRAME_SHOTS_OK`; the tool now also logs
+the centre area rect). The A shots tool was also run for `A-screen.png`; its `A-keys.png`
+capture from that failed-focus run was discarded and the committed Step A `A-keys.png`
+restored.
+
+**Tests (this pass)**
+
+- `make test-unit`: `140 passed, 1 skipped` (`OCP` not in the default interpreter, same as
+  before); ruff on the changed UI/tests/tools files: all checks passed.
+- `PLINTH_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender PLINTH_WORKER_PYTHON=/tmp/plinth-worker-venv/bin/python make test-blender`
+  (Bryn's Blender 5.2.2): `[plinth-suite] 54 passed, 1 failed` — the only failure is
+  `test_01_environment::test_blender_version_matches_tools_pin` (5.2.2 vs the pinned 5.2.6,
+  expected for this run). All new assertions pass: `test_11_lighting` (including
+  `LIGHTING_GROUND_ONCE_OK`), `test_13_camera_frame` (margin > 0) and `test_13_project_tabs`
+  (Backdrop label, percentage subtype/precision).
+- Plain `PLINTH_BLENDER=… make test-blender` without `PLINTH_WORKER_PYTHON` runs every
+  non-CAD test (the new lighting, camera-frame and tab assertions pass) but the CAD-worker
+  tests and `probe_lighting`'s STEP highlight fixture fail with "Plinth's CAD worker is not
+  installed" — the same environment requirement as earlier passes, hence the worker python
+  in the run above.
+- 5.2.2 vs 5.2.6: no new differences. The camera zoom mapping
+  `BKE_screen_view3d_zoom_to_fac = (sqrt(2) + z/50)^2 / 4` was confirmed against measured
+  frame widths in 5.2.2 (zoom 23.83 → 1434 px of 1593 px).
+- CI (triggered on `ui-v3` after this push): see the run recorded in the final handback commit.
+
 ## Questions for the PM
 
 1. **Resolved in Step B (no answer needed):** the `Plinth Finishes` asset library entry was the `.blend` file
