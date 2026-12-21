@@ -145,12 +145,14 @@ def area_dump(screen) -> None:
             "h", area.height,
             "library", getattr(params, "asset_library_reference", None) if params else None,
             "display", getattr(params, "display_type", None) if params else None,
+            "display_size", getattr(params, "display_size", None) if params else None,
             "show_ui", getattr(space, "show_region_ui", None) if space else None,
             "show_toolbar", getattr(space, "show_region_toolbar", None) if space else None,
             "show_asset_shelf", getattr(space, "show_region_asset_shelf", None) if space else None,
             "shading", getattr(getattr(space, "shading", None), "type", None),
             "perspective", getattr(getattr(space, "region_3d", None), "view_perspective", None),
             "overlays", getattr(getattr(space, "overlay", None), "show_overlays", None),
+            "regions", [(region.type, region.width, region.height) for region in area.regions],
         )
 
 
