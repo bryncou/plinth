@@ -480,7 +480,26 @@ def ensure_ground_object(
         if obj.name not in collection.objects:
             collection.objects.link(obj)
     elif scene is not None and obj.name not in scene.collection.objects:
-        scene.collection.objects.link(obj)
+        # Link a newly created Ground to the scene master collection only. A Ground that
+        # already lives in the preset's rig collection (appended from lighting.blend, or
+        # linked by _build_preset_collection_in_scene) must not be linked a second time:
+        # the same object would otherwise show twice in the Outliner (rig collection and
+        # scene root) after every preset apply.
+        in_scene = False
+        candidates = [scene.collection]
+        try:
+            candidates.extend(scene.collection.children_recursive)
+        except Exception:  # noqa: BLE001
+            pass
+        for candidate in candidates:
+            try:
+                if obj.name in candidate.objects:
+                    in_scene = True
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+        if not in_scene:
+            scene.collection.objects.link(obj)
     obj[core.KEY_RIG_OBJECT] = True
     obj[core.KEY_GROUND] = True
     obj[core.KEY_GROUND_CYCLORAMA] = bool(cyclorama)

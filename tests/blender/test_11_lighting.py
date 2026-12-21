@@ -77,6 +77,14 @@ def test_lighting_probe_assets_apply_scale_ground_lightmix_tone_highlight() -> N
     ] < 0.01, autoscale
     assert metrics["undo"] in {"declared-undo", "restored-clean-white"}, metrics["undo"]
 
+    # Applying a preset twice leaves one Ground, linked into its rig collection only.
+    ground_once = metrics["preset_ground_once"]
+    assert ground_once == {
+        "ground_objects": 1,
+        "clean_white_links": ["Clean white"],
+        "soft_grey_links": ["Soft grey"],
+    }, ground_once
+
     alpha = metrics["ground_alpha"]
     assert alpha["corner_alpha"] == [0.0, 0.0], alpha
     assert alpha["transparent_pixels"] > 0.3 * 96 * 96, alpha

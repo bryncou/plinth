@@ -356,6 +356,41 @@ def check_apply_scale_undo(core, builder) -> None:
         assert ids == {"clean_white"} and len(snap["boxes"]) == 3, ids
         undo = "restored-clean-white"
     METRICS["undo"] = undo
+
+
+def check_preset_ground_once(core, builder) -> None:
+    """Applying a studio preset twice never leaves a second Ground in the Outliner.
+
+    The appended preset collection already holds its Ground; linking that same Ground into
+    the scene root as well showed it twice (rig collection + scene root). Each apply must
+    leave exactly one Ground object, linked into one scene collection (the rig collection).
+    """
+    scene = _reset()
+    _box(scene, 0.2)
+    for _attempt in range(2):
+        assert bpy.ops.plinth.apply_studio_preset(preset_id="clean_white") == {"FINISHED"}
+        grounds = [obj for obj in bpy.data.objects if obj.name.split(".")[0] == "Ground"]
+        assert len(grounds) == 1, [obj.name for obj in grounds]
+        ground = grounds[0]
+        assert ground.get(core.KEY_GROUND) and ground.get(core.KEY_RIG_OBJECT)
+        links = [collection.name for collection in ground.users_collection]
+        scene_collections = [scene.collection, *scene.collection.children_recursive]
+        in_scene = [name for name in links if name in {c.name for c in scene_collections}]
+        assert in_scene == ["Clean white"], links
+        assert ground.name not in scene.collection.objects, links
+    # Switching preset replaces the rig: still one Ground, now only in the new collection.
+    assert bpy.ops.plinth.apply_studio_preset(preset_id="soft_grey") == {"FINISHED"}
+    grounds = [obj for obj in bpy.data.objects if obj.get(core.KEY_GROUND)]
+    assert len(grounds) == 1, [obj.name for obj in grounds]
+    links = [collection.name for collection in grounds[0].users_collection]
+    assert links == ["Soft grey"], links
+    assert grounds[0].name not in scene.collection.objects, links
+    METRICS["preset_ground_once"] = {
+        "ground_objects": 1,
+        "clean_white_links": ["Clean white"],
+        "soft_grey_links": ["Soft grey"],
+    }
+    print("LIGHTING_GROUND_ONCE_OK", flush=True)
     print("LIGHTING_APPLY_OK", flush=True)
 
 def check_ground_alpha(core, builder) -> None:
@@ -1213,6 +1248,7 @@ def main() -> None:
     check_assets(module_name, core, builder)
     check_library_lighting_tab(module_name, core, builder)
     check_apply_scale_undo(core, builder)
+    check_preset_ground_once(core, builder)
     check_ground_alpha(core, builder)
     check_lightmix(core, builder)
     check_tone_and_inspector(core, builder, inspector)
