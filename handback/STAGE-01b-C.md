@@ -487,8 +487,8 @@ Camera pin is the camera Object (see the wording note above); `scene.camera.data
 
 ## Step C items 1–2 (branch `ui-v3`)
 
-Commits: `9dcd87a` (item 2, finish right-click menu) and the item 1 commit that follows
-(Model / Studio / Cameras collections + Outliner). Order per task: item 2 first, then item 1.
+Commits: `9dcd87a` (item 2, finish right-click menu) and `9696841` (item 1: Model / Studio /
+Cameras collections + Outliner). Order per task: item 2 first, then item 1.
 
 ### Item 2 — finish right-click menu (`addon/plinth/ui/finish_menus.py`)
 
