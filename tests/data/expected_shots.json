@@ -1,0 +1,471 @@
+{
+  "generator": "tests/data/gen_shots_scene.py",
+  "stage": "06",
+  "scene": {
+    "name": "Shots Sample",
+    "file": "shots_scene.blend",
+    "engine": "CYCLES",
+    "device": "CPU",
+    "samples": 4,
+    "use_denoising": false,
+    "use_adaptive_sampling": false,
+    "resolution": [
+      160,
+      120
+    ],
+    "resolution_percentage": 100,
+    "film_transparent": false,
+    "view_transform": "AgX",
+    "exposure": 0.0,
+    "gamma": 1.0
+  },
+  "project_name": "shots_sample",
+  "filename_template": "{project}_{shot}_{variant}_{w}x{h}.{ext}",
+  "filename_sanitising": {
+    "rule": "replace runs of characters outside [A-Za-z0-9._-] with '_'",
+    "examples": {
+      "Shot Three Quarter": "Shot_Three_Quarter",
+      "Black / Orange": "Black_Orange"
+    }
+  },
+  "part_key_rule": "sha1(product_path + occurrence_index)",
+  "parts": [
+    {
+      "name": "Product Body",
+      "type": "MESH",
+      "plinth_part_key": "b803bfd5a470695a4b42d9e658ad92093ca273d0",
+      "plinth_product_path": "Shots Sample/Product Body",
+      "location_m": [
+        0.0,
+        0.0,
+        0.03
+      ],
+      "size_m": [
+        0.16,
+        0.1,
+        0.04
+      ],
+      "material": "Black",
+      "variant_driven": true
+    },
+    {
+      "name": "Product Accent",
+      "type": "MESH",
+      "plinth_part_key": "a655709c98f19a9fe415764bc0aff20e3a970b3a",
+      "plinth_product_path": "Shots Sample/Product Accent",
+      "location_m": [
+        0.04,
+        -0.0525,
+        0.03
+      ],
+      "size_m": [
+        0.04,
+        0.005,
+        0.03
+      ],
+      "material": "Orange",
+      "variant_driven": true
+    },
+    {
+      "name": "Product Base",
+      "type": "MESH",
+      "plinth_part_key": "527ecaf90c5746866ae196fbfe198725168dd0ef",
+      "plinth_product_path": "Shots Sample/Product Base",
+      "location_m": [
+        0.0,
+        0.0,
+        0.005
+      ],
+      "size_m": [
+        0.18,
+        0.12,
+        0.01
+      ],
+      "material": "Base Grey",
+      "variant_driven": false
+    }
+  ],
+  "finish_materials": {
+    "Black": {
+      "srgb_hex": "#1A1A1A",
+      "linear_rgb": [
+        0.01033,
+        0.01033,
+        0.01033
+      ],
+      "roughness": 0.45,
+      "metallic": 0.0
+    },
+    "Sand": {
+      "srgb_hex": "#D8C3A5",
+      "linear_rgb": [
+        0.686685,
+        0.545724,
+        0.376262
+      ],
+      "roughness": 0.55,
+      "metallic": 0.0
+    },
+    "Sage": {
+      "srgb_hex": "#9CAF88",
+      "linear_rgb": [
+        0.332452,
+        0.42869,
+        0.246201
+      ],
+      "roughness": 0.55,
+      "metallic": 0.0
+    },
+    "Orange": {
+      "srgb_hex": "#E67E22",
+      "linear_rgb": [
+        0.791298,
+        0.208637,
+        0.015996
+      ],
+      "roughness": 0.35,
+      "metallic": 0.0
+    },
+    "Grey": {
+      "srgb_hex": "#7F8C8D",
+      "linear_rgb": [
+        0.212231,
+        0.262251,
+        0.266356
+      ],
+      "roughness": 0.4,
+      "metallic": 0.0
+    },
+    "Base Grey": {
+      "srgb_hex": "#7F8C8D",
+      "linear_rgb": [
+        0.212231,
+        0.262251,
+        0.266356
+      ],
+      "roughness": 0.6,
+      "metallic": 0.0
+    }
+  },
+  "variants": [
+    {
+      "name": "Black / Orange",
+      "assignments": [
+        {
+          "part": "Product Body",
+          "part_key": "b803bfd5a470695a4b42d9e658ad92093ca273d0",
+          "finish": "Black",
+          "material_slot": 0
+        },
+        {
+          "part": "Product Accent",
+          "part_key": "a655709c98f19a9fe415764bc0aff20e3a970b3a",
+          "finish": "Orange",
+          "material_slot": 0
+        }
+      ]
+    },
+    {
+      "name": "Sand / Grey",
+      "assignments": [
+        {
+          "part": "Product Body",
+          "part_key": "b803bfd5a470695a4b42d9e658ad92093ca273d0",
+          "finish": "Sand",
+          "material_slot": 0
+        },
+        {
+          "part": "Product Accent",
+          "part_key": "a655709c98f19a9fe415764bc0aff20e3a970b3a",
+          "finish": "Grey",
+          "material_slot": 0
+        }
+      ]
+    }
+  ],
+  "colourway_builder": {
+    "rows": [
+      {
+        "label": "Body",
+        "part": "Product Body",
+        "part_key": "b803bfd5a470695a4b42d9e658ad92093ca273d0",
+        "options": [
+          "Black",
+          "Sand",
+          "Sage"
+        ]
+      },
+      {
+        "label": "Accent",
+        "part": "Product Accent",
+        "part_key": "a655709c98f19a9fe415764bc0aff20e3a970b3a",
+        "options": [
+          "Orange",
+          "Grey"
+        ]
+      }
+    ],
+    "expected_count": 6,
+    "expected_variant_names": [
+      "Black / Orange",
+      "Black / Grey",
+      "Sand / Orange",
+      "Sand / Grey",
+      "Sage / Orange",
+      "Sage / Grey"
+    ]
+  },
+  "shots": [
+    {
+      "name": "Shot Front",
+      "camera": "Shot Front",
+      "location_m": [
+        0.0,
+        -0.55,
+        0.1
+      ],
+      "rotation_euler_rad": [
+        1.444204,
+        0.0,
+        0.0
+      ],
+      "lens_mm": 50.0,
+      "sensor_width_mm": 36.0,
+      "resolution": [
+        160,
+        120
+      ],
+      "camera_params_sha256": "ef949670366f81e7aaa79005b1fdc1b01afd250de7c1deee65c2e126dc784a7d",
+      "target_m": [
+        0.0,
+        0.0,
+        0.03
+      ]
+    },
+    {
+      "name": "Shot Three Quarter",
+      "camera": "Shot Three Quarter",
+      "location_m": [
+        0.38,
+        -0.42,
+        0.26
+      ],
+      "rotation_euler_rad": [
+        1.18506,
+        0.0,
+        0.73544
+      ],
+      "lens_mm": 65.0,
+      "sensor_width_mm": 36.0,
+      "resolution": [
+        160,
+        120
+      ],
+      "camera_params_sha256": "63391875b4c572fdfe61b99044a0525569b5bc71e96e755af0ffb9e1e5eb62ce",
+      "target_m": [
+        0.0,
+        0.0,
+        0.03
+      ]
+    },
+    {
+      "name": "Shot Detail",
+      "camera": "Shot Detail",
+      "location_m": [
+        0.1,
+        -0.24,
+        0.075
+      ],
+      "rotation_euler_rad": [
+        1.346075,
+        0.0,
+        0.309703
+      ],
+      "lens_mm": 85.0,
+      "sensor_width_mm": 36.0,
+      "resolution": [
+        120,
+        120
+      ],
+      "camera_params_sha256": "aec1738bebfdfd916c310279bd1d72b92fc1c3f7771b3724b99ddfd0181c4ba5",
+      "target_m": [
+        0.04,
+        -0.0525,
+        0.03
+      ]
+    }
+  ],
+  "lights": [
+    {
+      "name": "Softbox Key",
+      "type": "AREA",
+      "shape": "RECTANGLE",
+      "location_m": [
+        0.35,
+        -0.45,
+        0.55
+      ],
+      "rotation_euler_rad": [
+        0.831314,
+        0.0,
+        0.661043
+      ],
+      "energy_w": 40.0,
+      "size_m": [
+        0.8,
+        0.6
+      ]
+    },
+    {
+      "name": "Softbox Fill",
+      "type": "AREA",
+      "shape": "RECTANGLE",
+      "location_m": [
+        -0.45,
+        -0.3,
+        0.35
+      ],
+      "rotation_euler_rad": [
+        1.036517,
+        0.0,
+        -0.982794
+      ],
+      "energy_w": 15.0,
+      "size_m": [
+        0.6,
+        0.6
+      ]
+    },
+    {
+      "name": "Softbox Rim",
+      "type": "AREA",
+      "shape": "RECTANGLE",
+      "location_m": [
+        0.05,
+        0.5,
+        0.45
+      ],
+      "rotation_euler_rad": [
+        0.886417,
+        0.0,
+        3.041924
+      ],
+      "energy_w": 25.0,
+      "size_m": [
+        0.5,
+        0.3
+      ]
+    }
+  ],
+  "world": {
+    "name": "Shots Sample World",
+    "background_linear_rgb": [
+      0.2,
+      0.2,
+      0.2
+    ],
+    "strength": 0.35
+  },
+  "collections": {
+    "Plinth Shots": [
+      "Shot Front",
+      "Shot Three Quarter",
+      "Shot Detail"
+    ],
+    "Product": [
+      "Product Body",
+      "Product Accent",
+      "Product Base"
+    ],
+    "Lighting": [
+      "Softbox Key",
+      "Softbox Fill",
+      "Softbox Rim"
+    ]
+  },
+  "expected_batch": {
+    "shots": 3,
+    "variants": 2,
+    "combinations": 6,
+    "files": [
+      {
+        "shot": "Shot Front",
+        "variant": "Black / Orange",
+        "width": 160,
+        "height": 120,
+        "camera_params_sha256": "ef949670366f81e7aaa79005b1fdc1b01afd250de7c1deee65c2e126dc784a7d",
+        "finishes": {
+          "Product Body": "Black",
+          "Product Accent": "Orange"
+        },
+        "png": "shots_sample_Shot_Front_Black_Orange_160x120.png",
+        "exr": "shots_sample_Shot_Front_Black_Orange_160x120.exr"
+      },
+      {
+        "shot": "Shot Front",
+        "variant": "Sand / Grey",
+        "width": 160,
+        "height": 120,
+        "camera_params_sha256": "ef949670366f81e7aaa79005b1fdc1b01afd250de7c1deee65c2e126dc784a7d",
+        "finishes": {
+          "Product Body": "Sand",
+          "Product Accent": "Grey"
+        },
+        "png": "shots_sample_Shot_Front_Sand_Grey_160x120.png",
+        "exr": "shots_sample_Shot_Front_Sand_Grey_160x120.exr"
+      },
+      {
+        "shot": "Shot Three Quarter",
+        "variant": "Black / Orange",
+        "width": 160,
+        "height": 120,
+        "camera_params_sha256": "63391875b4c572fdfe61b99044a0525569b5bc71e96e755af0ffb9e1e5eb62ce",
+        "finishes": {
+          "Product Body": "Black",
+          "Product Accent": "Orange"
+        },
+        "png": "shots_sample_Shot_Three_Quarter_Black_Orange_160x120.png",
+        "exr": "shots_sample_Shot_Three_Quarter_Black_Orange_160x120.exr"
+      },
+      {
+        "shot": "Shot Three Quarter",
+        "variant": "Sand / Grey",
+        "width": 160,
+        "height": 120,
+        "camera_params_sha256": "63391875b4c572fdfe61b99044a0525569b5bc71e96e755af0ffb9e1e5eb62ce",
+        "finishes": {
+          "Product Body": "Sand",
+          "Product Accent": "Grey"
+        },
+        "png": "shots_sample_Shot_Three_Quarter_Sand_Grey_160x120.png",
+        "exr": "shots_sample_Shot_Three_Quarter_Sand_Grey_160x120.exr"
+      },
+      {
+        "shot": "Shot Detail",
+        "variant": "Black / Orange",
+        "width": 120,
+        "height": 120,
+        "camera_params_sha256": "aec1738bebfdfd916c310279bd1d72b92fc1c3f7771b3724b99ddfd0181c4ba5",
+        "finishes": {
+          "Product Body": "Black",
+          "Product Accent": "Orange"
+        },
+        "png": "shots_sample_Shot_Detail_Black_Orange_120x120.png",
+        "exr": "shots_sample_Shot_Detail_Black_Orange_120x120.exr"
+      },
+      {
+        "shot": "Shot Detail",
+        "variant": "Sand / Grey",
+        "width": 120,
+        "height": 120,
+        "camera_params_sha256": "aec1738bebfdfd916c310279bd1d72b92fc1c3f7771b3724b99ddfd0181c4ba5",
+        "finishes": {
+          "Product Body": "Sand",
+          "Product Accent": "Grey"
+        },
+        "png": "shots_sample_Shot_Detail_Sand_Grey_120x120.png",
+        "exr": "shots_sample_Shot_Detail_Sand_Grey_120x120.exr"
+      }
+    ]
+  }
+}
