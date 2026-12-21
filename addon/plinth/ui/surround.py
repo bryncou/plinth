@@ -122,8 +122,16 @@ def current_scene(scene=None):
 
 
 def selected_surround(scene) -> str:
-    """The scene's chosen surround ident, falling back to the default."""
+    """The scene's chosen surround ident, falling back to the default.
+
+    Reads ``scene.plinth`` only when the scene already stores Plinth metadata, so applying the
+    Studio contract to an ordinary file never instantiates the ``plinth`` system property.
+    """
     try:
+        from . import plinth_props
+
+        if plinth_props.stored_plinth_group(scene) is None:
+            return DEFAULT_SURROUND
         value = str(scene.plinth.surround)
     except Exception:  # noqa: BLE001
         value = ""
@@ -268,10 +276,14 @@ class PLINTH_PT_surround(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
-        group = getattr(scene, "plinth", None) if scene is not None else None
-        if group is None:
+        if scene is None:
             return
-        layout.prop(group, "surround")
+        from . import plinth_props
+
+        if plinth_props.stored_plinth_group(scene) is None:
+            # Never instantiate scene.plinth just by drawing: ordinary files stay untouched.
+            return
+        layout.prop(scene.plinth, "surround")
 
 
 surround_classes: tuple[type, ...] = (PLINTH_PT_surround,)
