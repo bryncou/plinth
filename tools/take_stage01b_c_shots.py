@@ -10,13 +10,17 @@ Run with the extension installed in a throw-away ``BLENDER_USER_RESOURCES`` fold
         --window-geometry 20 40 1440 900 --python tools/take_stage01b_c_shots.py
 
 Turns the splash off, opens the Plinth Studio template, selects the sample part
-``Speaker Body``, then for each of the Scene, Material and Camera tabs sets
-``wm.plinth_ui.project_tab``, waits for redraws and saves
+``Speaker Body``, then for each of the Scene, Material, Camera, Environment, Lighting
+and Image tabs sets ``wm.plinth_ui.project_tab``, waits for redraws and saves
 ``handback/img/STAGE-01b/C-tab-<tab>.png``. For the Material tab it applies the
 ``Anodised Black`` library finish (a real Plinth finish) so the Finish panel shows its
-real controls. Logs the Properties ``space.context``, ``pin_id``, panel labels/orders and
-the Finish control proxy rows for every tab and ends with ``STAGE01B_C_SHOTS_OK`` in
-``/tmp/stage01b_c_shots.log``.
+real controls. Before the Environment / Lighting / Image tabs it applies the real Stage 05
+``Clean white`` studio preset so those tabs show real lights, LightMix groups, the
+Backdrop world and view settings; the Lighting shot sets the Fill LightMix gain to
+-0.30 EV and the Image shot sets a 25-75% centred render border. Logs the Properties
+``space.context``, ``pin_id``, panel labels/orders, the Finish control proxy rows, the
+world brightness, light values and region readout for every tab and ends with
+``STAGE01B_C_SHOTS_OK`` in ``/tmp/stage01b_c_shots.log``.
 
 Screenshot-only panel collapse (to fit the whole tab content in the 829 pt window):
 
@@ -24,9 +28,14 @@ Screenshot-only panel collapse (to fit the whole tab content in the 829 pt windo
 MATERIAL:PLINTH_PT_material_part,MATERIAL:PLINTH_PT_finish_settings,\
 MATERIAL:PLINTH_PT_in_this_scene,\
 CAMERA:DATA_PT_lens,CAMERA:CYCLES_CAMERA_PT_dof,CAMERA:CYCLES_CAMERA_PT_dof_aperture,\
-CAMERA:PLINTH_PT_camera_position"
+CAMERA:PLINTH_PT_camera_position,\
+LIGHTING:CYCLES_RENDER_PT_light_paths,LIGHTING:CYCLES_RENDER_PT_sampling,\
+IMAGE:RENDER_PT_format,IMAGE:RENDER_PT_output"
 
-Each panel class is re-registered with ``DEFAULT_CLOSED`` for the run only.
+Each panel class is re-registered with ``DEFAULT_CLOSED`` for the run only. For the
+Lighting shot, ``PLINTH_C_LIGHT_SUBPANELS=closed`` keeps the per-light expandable
+sub-panels closed so the Lights list, LightMix, Light Paths and Sampling headers all fit
+in the 829 pt window.
 """
 
 from __future__ import annotations
@@ -50,7 +59,12 @@ SHOTS_TO_TAKE = (
     ("SCENE", "C-tab-scene.png"),
     ("MATERIAL", "C-tab-material.png"),
     ("CAMERA", "C-tab-camera.png"),
+    ("ENVIRONMENT", "C-tab-environment.png"),
+    ("LIGHTING", "C-tab-lighting.png"),
+    ("IMAGE", "C-tab-image.png"),
 )
+_PRESET_TABS = {"ENVIRONMENT", "LIGHTING", "IMAGE"}
+_PREPARED = {"done": False}
 _ONLY = os.environ.get("PLINTH_C_ONLY", "").strip()
 if _ONLY:
     SHOTS_TO_TAKE = tuple(item for item in SHOTS_TO_TAKE if item[0] in _ONLY.split(","))
@@ -180,6 +194,19 @@ def log_space(tab: str) -> None:
         "DATA_PT_camera_dof",
         "DATA_PT_camera",
         "DATA_PT_camera_safe_areas",
+        "PLINTH_PT_environments",
+        "PLINTH_PT_environment_settings",
+        "CYCLES_WORLD_PT_surface",
+        "CYCLES_WORLD_PT_settings",
+        "PLINTH_PT_studio",
+        "PLINTH_PT_lights",
+        "PLINTH_PT_lightmix",
+        "CYCLES_RENDER_PT_light_paths",
+        "CYCLES_RENDER_PT_sampling",
+        "PLINTH_PT_image_tone",
+        "PLINTH_PT_region_render",
+        "RENDER_PT_format",
+        "RENDER_PT_output",
     ):
         cls = getattr(bpy.types, name, None)
         if cls is not None:
@@ -293,6 +320,107 @@ def select_part() -> None:
     project_tabs.apply(bpy.context)
 
 
+def prepare_preset() -> None:
+    """Apply the real Stage 05 Clean white preset for the Environment/Lighting/Image shots."""
+    if _PREPARED["done"]:
+        return
+    _PREPARED["done"] = True
+    import importlib
+
+    result = bpy.ops.plinth.apply_studio_preset(preset_id="clean_white")
+    scene = bpy.context.scene
+    lights = sorted(obj.name for obj in scene.objects if obj.type == "LIGHT")
+    log(
+        "PRESET",
+        "clean_white",
+        result,
+        "world",
+        getattr(scene.world, "name", None),
+        "lights",
+        lights,
+    )
+    project_tabs = importlib.import_module(MODULE + ".ui.project_tabs")
+    project_tabs.apply(bpy.context)
+
+
+def prepare_tab(tab: str) -> None:
+    """Set up the real Stage 05 data each of the new tabs shows in its shot."""
+    import importlib
+
+    scene = bpy.context.scene
+    ui = bpy.context.window_manager.plinth_ui
+    if tab == "ENVIRONMENT":
+        environment_tab = importlib.import_module(MODULE + ".ui.environment_tab")
+        environment_tab.sync_index(bpy.context)
+        log(
+            "ENVIRONMENT",
+            "world",
+            getattr(scene.world, "name", None),
+            "backdrop_ev",
+            environment_tab.backdrop_ev(scene.world),
+            "brightness",
+            round(float(ui.environment_brightness), 3),
+            "index",
+            int(ui.environment_index),
+        )
+    elif tab == "LIGHTING":
+        lighting_tab = importlib.import_module(MODULE + ".ui.lighting_tab")
+        if os.environ.get("PLINTH_C_LIGHT_SUBPANELS", "") == "closed":
+            # Screenshot-only: keep every per-light sub-panel closed to fit the whole tab.
+            lighting_tab.active_light = lambda _context: None
+            log("COLLAPSE", "PLINTH_PT_lights", "subpanels")
+        lighting_tab.sync_lightmix(bpy.context)
+        for item in ui.lightmix_proxy:
+            if item.group == "Fill":
+                item.mix_ev = -0.3
+        lights = [obj for obj in scene.objects if obj.type == "LIGHT"]
+        log(
+            "LIGHTS",
+            [
+                (
+                    obj.name,
+                    round(float(obj.plinth_light.ev), 2),
+                    round(float(obj.plinth_light.size_mm), 0),
+                    round(float(obj.plinth_light.kelvin), 0),
+                    round(float(obj.plinth_light.spread_deg), 0),
+                    bool(obj.plinth_light.reflections_only),
+                )
+                for obj in lights
+            ],
+            "lightmix",
+            [(item.group, round(float(item.mix_ev), 2)) for item in ui.lightmix_proxy],
+            "preset",
+            str(ui.lighting_preset),
+        )
+    elif tab == "IMAGE":
+        image_tab = importlib.import_module(MODULE + ".ui.image_tab")
+        render = scene.render
+        render.use_border = True
+        render.use_crop_to_border = True
+        render.border_min_x = 0.25
+        render.border_max_x = 0.75
+        render.border_min_y = 0.25
+        render.border_max_y = 0.75
+        view = scene.view_settings
+        log(
+            "IMAGE",
+            "resolution",
+            render.resolution_x,
+            render.resolution_y,
+            render.resolution_percentage,
+            "view_transform",
+            view.view_transform,
+            "look",
+            view.look,
+            "exposure",
+            round(float(view.exposure), 3),
+            "white_balance",
+            bool(view.use_white_balance),
+            "region",
+            image_tab.region_pixels(scene),
+        )
+
+
 def take_next(index: int = 0) -> None:
     try:
         if index >= len(SHOTS_TO_TAKE):
@@ -306,11 +434,14 @@ def take_next(index: int = 0) -> None:
         import importlib
 
         project_tabs = importlib.import_module(MODULE + ".ui.project_tabs")
+        if tab in _PRESET_TABS:
+            prepare_preset()
         if tab == "MATERIAL":
             apply_library_finish()
         collapse_panels(tab)
         project_tabs.set_tab(bpy.context, tab)
         project_tabs.apply(bpy.context, tab)
+        prepare_tab(tab)
         log("TAB", bpy.context.window_manager.plinth_ui.project_tab)
         if tab == "MATERIAL":
             log_finish_controls()

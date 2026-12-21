@@ -12,6 +12,8 @@ Environment pin to ``scene.world``. Prints ``PROJECT_TABS_OK``.
 from __future__ import annotations
 
 import importlib
+import json
+import math
 import sys
 
 import bpy
@@ -229,15 +231,257 @@ def main() -> None:
     assert hasattr(bpy.types, "PLINTH_OT_part_edit_finish")
     assert hasattr(bpy.types, "PLINTH_OT_part_finish_unlink")
 
+    # --- Environment, Lighting and Image tabs (Step C item 4) ---------------
+    environment_tab = importlib.import_module(f"{module_name}.ui.environment_tab")
+    lighting_tab = importlib.import_module(f"{module_name}.ui.lighting_tab")
+    image_tab = importlib.import_module(f"{module_name}.ui.image_tab")
+    core_lighting = importlib.import_module(f"{module_name}.core.lighting")
+    lighting_builder = importlib.import_module(f"{module_name}.ui.lighting_builder")
+
+    # Environment tab: Plinth Environments + Settings, then Blender's World Surface.
+    _set_tab(wm, "ENVIRONMENT")
+    assert space.context == "WORLD", space.context
+    assert environment_tab.PLINTH_PT_environments.bl_context == "world"
+    assert environment_tab.PLINTH_PT_environment_settings.bl_context == "world"
+    assert (
+        environment_tab.PLINTH_PT_environments.bl_order
+        < environment_tab.PLINTH_PT_environment_settings.bl_order
+    )
+    world_surface = getattr(bpy.types, "CYCLES_WORLD_PT_surface", None)
+    if world_surface is not None and world_surface.is_registered:
+        assert (
+            environment_tab.PLINTH_PT_environment_settings.bl_order < world_surface.bl_order
+        )
+    for panel in (
+        environment_tab.PLINTH_PT_environments,
+        environment_tab.PLINTH_PT_environment_settings,
+    ):
+        assert panel.is_registered and panel.poll(bpy.context)
+
+    # Real Stage 05 backdrop data: Brightness (EV) reads/writes the world Background.
+    backdrop_world = bpy.data.worlds.new("Probe Backdrop World")
+    backdrop_world.use_nodes = True
+    backdrop_tree = backdrop_world.node_tree
+    backdrop_tree.nodes.clear()
+    world_output = backdrop_tree.nodes.new("ShaderNodeOutputWorld")
+    background = backdrop_tree.nodes.new("ShaderNodeBackground")
+    background.name = environment_tab.BACKDROP_NODE
+    background.inputs["Strength"].default_value = 0.25
+    backdrop_tree.links.new(background.outputs["Background"], world_output.inputs["Surface"])
+    scene.world = backdrop_world
+    project_tabs.apply(bpy.context)
+    assert space.context == "WORLD" and space.pin_id == backdrop_world
+    assert environment_tab.is_backdrop_world(backdrop_world) is True
+    assert abs(environment_tab.backdrop_ev(backdrop_world) + 2.0) < 1.0e-6
+    assert abs(float(wm.plinth_ui.environment_brightness) + 2.0) < 1.0e-4
+    wm.plinth_ui.environment_brightness = 0.5
+    assert abs(background.inputs["Strength"].default_value - 2.0 ** 0.5) < 1.0e-5
+    assert abs(float(backdrop_world[core_lighting.KEY_BACKDROP_EV]) - 0.5) < 1.0e-5
+    assert bool(backdrop_world[core_lighting.KEY_BACKDROP_ON]) is True
+    assert abs(float(wm.plinth_ui.environment_brightness) - 0.5) < 1.0e-4
+
+    # Environments list: index mirrors and sets scene.world; New / Duplicate / Remove.
+    other_world = bpy.data.worlds.new("Probe Other World")
+    wm.plinth_ui.environment_index = list(bpy.data.worlds).index(other_world)
+    assert scene.world == other_world, scene.world
+    scene.world = backdrop_world
+    environment_tab.sync_index(bpy.context)
+    assert int(wm.plinth_ui.environment_index) == list(bpy.data.worlds).index(backdrop_world)
+    world_count = len(bpy.data.worlds)
+    assert bpy.ops.plinth.env_add() == {"FINISHED"}
+    assert len(bpy.data.worlds) == world_count + 1
+    assert scene.world.name == "Environment"
+    assert bpy.ops.plinth.env_duplicate() == {"FINISHED"}
+    assert scene.world.name.endswith(" Copy"), scene.world.name
+    assert len(bpy.data.worlds) == world_count + 2
+    assert bpy.ops.plinth.env_remove() == {"FINISHED"}
+    assert len(bpy.data.worlds) == world_count + 1
+    scene.world = backdrop_world
+    project_tabs.apply(bpy.context)
+    assert space.pin_id == backdrop_world
+
+    # --- Lighting tab (Step C item 4) --------------------------------------
+    _set_tab(wm, "LIGHTING")
+    assert space.context == "RENDER", space.context
+    assert lighting_tab.PLINTH_PT_studio.bl_context == "render"
+    assert lighting_tab.PLINTH_PT_lights.bl_context == "render"
+    assert lighting_tab.PLINTH_PT_lightmix.bl_context == "render"
+    assert lighting_tab.PLINTH_PT_studio.bl_order < lighting_tab.PLINTH_PT_lights.bl_order
+    assert lighting_tab.PLINTH_PT_lights.bl_order < lighting_tab.PLINTH_PT_lightmix.bl_order
+    light_paths = getattr(bpy.types, "CYCLES_RENDER_PT_light_paths", None)
+    if light_paths is not None and light_paths.is_registered:
+        assert lighting_tab.PLINTH_PT_lightmix.bl_order < light_paths.bl_order
+    for panel in (
+        lighting_tab.PLINTH_PT_studio,
+        lighting_tab.PLINTH_PT_lights,
+        lighting_tab.PLINTH_PT_lightmix,
+    ):
+        assert panel.is_registered and panel.poll(bpy.context)
+    preset_rna = wm.plinth_ui.bl_rna.properties["lighting_preset"]
+    assert [item.identifier for item in preset_rna.enum_items] == list(
+        core_lighting.preset_names()
+    )
+
+    # Per-light proxy reads and writes the real Blender light data.
+    light_data = bpy.data.lights.new("Probe Key", "AREA")
+    light_data.shape = "RECTANGLE"
+    light_data.size = 0.5
+    light_data.energy = core_lighting.energy_from_ev(3.0, 1.0)
+    light_data.spread = core_lighting.spread_radians(120.0)
+    light = bpy.data.objects.new("Probe Key", light_data)
+    scene.collection.objects.link(light)
+    light.visible_camera = True
+    light[core_lighting.KEY_RIG_SCALE] = 1.0
+    light[core_lighting.KEY_ASPECT] = 1.15
+    light[core_lighting.KEY_SOFTBOX] = True
+    light[core_lighting.KEY_PRESET_ID] = "soft_grey"
+    light_proxy = light.plinth_light
+    assert abs(light_proxy.ev - 3.0) < 1.0e-4
+    assert light_proxy.on is True
+    assert abs(light_proxy.size_mm - 500.0) < 1.0
+    assert abs(light_proxy.kelvin - core_lighting.TEMPERATURE_DEFAULT) < 1.0e-3
+    assert abs(light_proxy.spread_deg - 120.0) < 1.0e-3
+    assert light_proxy.reflections_only is False
+    light_proxy.ev = 4.0
+    assert abs(light_data.energy - core_lighting.energy_from_ev(4.0, 1.0)) < 1.0e-6
+    light_proxy.on = False
+    assert light.hide_render is True and light.hide_viewport is True
+    assert light[core_lighting.KEY_LIGHT_ON] is False
+    assert light_proxy.on is False
+    light_proxy.on = True
+    assert light.hide_render is False and light_proxy.on is True
+    light_proxy.size_mm = 760.0
+    assert abs(light_data.size - 0.76) < 1.0e-5
+    assert abs(light_data.size_y - 0.76 * 1.15) < 1.0e-5
+    light_proxy.kelvin = 5700.0
+    assert light_data.use_temperature is True
+    assert abs(light_data.temperature - 5700.0) < 1.0e-3
+    light_proxy.spread_deg = 140.0
+    assert abs(math.degrees(light_data.spread) - 140.0) < 1.0e-3
+    light_proxy.reflections_only = True
+    assert light.visible_camera is False and light_proxy.reflections_only is True
+    light_proxy.reflections_only = False
+    assert light.visible_camera is True and light_proxy.reflections_only is False
+    assert abs(light_proxy.ev - 4.0) < 1.0e-4
+    assert abs(light_proxy.size_mm - 760.0) < 1.0
+    assert abs(light_proxy.kelvin - 5700.0) < 1.0e-3
+    assert abs(light_proxy.spread_deg - 140.0) < 1.0e-3
+    # The Studio dropdown mirrors the active rig's plinth_preset_id.
+    lighting_tab.sync_preset(bpy.context)
+    assert wm.plinth_ui.lighting_preset == "soft_grey", wm.plinth_ui.lighting_preset
+
+    # LightMix proxy reads/writes the real PLINTH LightMix compositor gains.
+    existing_tree = bpy.data.node_groups.get(lighting_builder.LIGHTMIX_TREE_NAME)
+    if existing_tree is not None:
+        bpy.data.node_groups.remove(existing_tree)
+    lightmix_tree = bpy.data.node_groups.new(
+        lighting_builder.LIGHTMIX_TREE_NAME, "CompositorNodeTree"
+    )
+    for group in ("Key", "Fill"):
+        node = lightmix_tree.nodes.new("ShaderNodeMix")
+        node.data_type = "RGBA"
+        node.name = f"Gain {group}"
+        node.label = f"Gain {group}"
+    lightmix_tree["plinth_lightmix_gains"] = json.dumps({"Key": 1.0, "Fill": 2.0})
+    scene[core_lighting.KEY_LIGHTMIX_GROUPS] = json.dumps(["Key", "Fill"])
+    lighting_tab.sync_lightmix(bpy.context)
+    lightmix_items = list(wm.plinth_ui.lightmix_proxy)
+    assert [item.group for item in lightmix_items] == ["Key", "Fill"]
+    assert abs(lightmix_items[0].mix_ev) < 1.0e-4
+    assert abs(lightmix_items[1].mix_ev - 1.0) < 1.0e-4
+    lightmix_items[1].mix_ev = -0.5
+    gains = json.loads(str(lightmix_tree["plinth_lightmix_gains"]))
+    assert abs(gains["Fill"] - 2.0 ** -0.5) < 1.0e-5
+    assert abs(gains["Key"] - 1.0) < 1.0e-5
+    assert abs(lightmix_items[1].mix_ev + 0.5) < 1.0e-4
+    gain_socket = lightmix_tree.nodes["Gain Fill"].inputs["B"]
+    assert abs(gain_socket.default_value[0] - 2.0 ** -0.5) < 1.0e-5
+
+    # Image tab: Blender's Format, Plinth Tone mapping, Region render, Blender's Output.
+    _set_tab(wm, "IMAGE")
+    assert space.context == "OUTPUT", space.context
+    assert image_tab.PLINTH_PT_image_tone.bl_context == "output"
+    assert image_tab.PLINTH_PT_region_render.bl_context == "output"
+    assert image_tab.PLINTH_PT_image_tone.bl_label == "Tone mapping"
+    format_panel = getattr(bpy.types, "RENDER_PT_format", None)
+    if format_panel is not None and format_panel.is_registered:
+        assert format_panel.bl_order < image_tab.PLINTH_PT_image_tone.bl_order
+    assert image_tab.PLINTH_PT_image_tone.bl_order < image_tab.PLINTH_PT_region_render.bl_order
+    output_panel = getattr(bpy.types, "RENDER_PT_output", None)
+    if output_panel is not None and output_panel.is_registered:
+        assert image_tab.PLINTH_PT_region_render.bl_order < output_panel.bl_order
+    for panel in (image_tab.PLINTH_PT_image_tone, image_tab.PLINTH_PT_region_render):
+        assert panel.is_registered and panel.poll(bpy.context)
+    render = scene.render
+    saved_render = (
+        render.resolution_x,
+        render.resolution_y,
+        render.resolution_percentage,
+        render.use_border,
+        render.use_crop_to_border,
+        render.border_min_x,
+        render.border_max_x,
+        render.border_min_y,
+        render.border_max_y,
+    )
+    render.resolution_x = 1920
+    render.resolution_y = 1080
+    render.resolution_percentage = 100
+    render.border_min_x = 0.25
+    render.border_max_x = 0.75
+    render.border_min_y = 0.25
+    render.border_max_y = 0.75
+    assert image_tab.region_pixels(scene) == (480, 270, 960, 540)
+    render.border_min_x = 0.75
+    render.border_max_x = 0.25
+    assert image_tab.region_pixels(scene) == (480, 270, 960, 540)
+    render.resolution_percentage = 50
+    assert image_tab.region_pixels(scene) == (240, 135, 480, 270)
+    render.use_border = True
+    render.use_crop_to_border = True
+    assert hasattr(bpy.types, "PLINTH_OT_region_draw")
+    assert bpy.ops.plinth.region_clear() == {"FINISHED"}
+    assert render.use_border is False
+    assert image_tab.region_pixels(scene) == (0, 0, 960, 540)
+    assert (
+        render.border_min_x,
+        render.border_max_x,
+        render.border_min_y,
+        render.border_max_y,
+    ) == (0.0, 1.0, 0.0, 1.0)
+    # The new tabs store no placeholder properties anywhere.
+    for holder in (scene, backdrop_world, light, light_data):
+        assert not [
+            key for key in holder.keys() if str(key).startswith("plinth_staging_")
+        ], holder.name
+    (
+        render.resolution_x,
+        render.resolution_y,
+        render.resolution_percentage,
+        render.use_border,
+        render.use_crop_to_border,
+        render.border_min_x,
+        render.border_max_x,
+        render.border_min_y,
+        render.border_max_y,
+    ) = saved_render
+
     # Open in Blender puts Blender's own label and orders back; Back to Studio retunes.
     assert bpy.ops.plinth.open_in_blender() == {"FINISHED"}
     assert transform.bl_label == "Transform", transform.bl_label
     assert "bl_order" not in transform.__dict__
     assert bpy.types.DATA_PT_lens.is_registered
     assert bpy.types.OBJECT_PT_visibility.is_registered
+    # Plinth's Environment / Lighting / Image panels are hidden outside Studio.
+    assert environment_tab.PLINTH_PT_environments.poll(bpy.context) is False
+    assert lighting_tab.PLINTH_PT_studio.poll(bpy.context) is False
+    assert image_tab.PLINTH_PT_image_tone.poll(bpy.context) is False
     assert bpy.ops.plinth.back_to_studio() == {"FINISHED"}
     assert transform.bl_label == "Position", transform.bl_label
     assert transform.bl_order > scene_tab.PLINTH_PT_scene_part.bl_order
+    assert environment_tab.PLINTH_PT_environments.poll(bpy.context) is True
+    assert lighting_tab.PLINTH_PT_studio.poll(bpy.context) is True
+    assert image_tab.PLINTH_PT_image_tone.poll(bpy.context) is True
 
     print("PROJECT_TABS_OK", flush=True)
 

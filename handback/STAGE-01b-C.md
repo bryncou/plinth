@@ -7,6 +7,169 @@ Branch: `ui-v3-c` · Review fix-up commits: `bface5f`, `c3672d8`, `e5171e1`, `5c
 `8e51414` (+ `Makefile`) · Task: `tasks/ui3-C1.md` and fix-up `tasks/ui3-C1-fix.md`
 (Step C items 3 and 4 for the Scene, Material and Camera tabs; all six tabs exist).
 
+## Step C item 4 remainder — Environment, Lighting and Image tabs (branch `ui-v3`)
+
+Continues the Step C handback on branch `ui-v3`: the Environment, Lighting and Image tabs
+now have their own native Plinth panels bound to the real Stage 05 / 05b data (no
+placeholder properties). Commits (one per tab, after the shared fix-up):
+`871b764` (wm.plinth_ui owner + Studio panel order), `2a89601` (Environment),
+`a7fed1e` (Lighting), `da636b0` (Image); this handback/test/screenshot commit follows.
+
+### Pre-existing breakage fixed (`871b764`)
+
+`plinth_props.PLINTH_PG_ui` and `project_tabs.PLINTH_PG_window` both defined and claimed
+`WindowManager.plinth_ui`; `plinth_props` won, so `wm.plinth_ui.project_tab` and
+`finish_proxy` did not exist and the criterion-7 probe failed. `PLINTH_PG_ui` was removed
+from `plinth_props.py`; `library_category` (with its `asset_browser.apply_category`
+update) and `drop_mode` moved into `PLINTH_PG_window` in `project_tabs.py`.
+`wm.plinth_ui` now has one owner.
+
+### New tab modules
+
+- **`addon/plinth/ui/environment_tab.py`** (`WORLD`, pinned `scene.world`):
+  - `PLINTH_PT_environments` (0): `PLINTH_UL_environments` over `bpy.data.worlds`
+    (built-in World icon, no empty thumbnail); New / Duplicate / Remove operators write real
+    worlds and `scene.world`; active row mirrors `scene.world`.
+  - `PLINTH_PT_environment_settings` (10): **Brightness (EV)** bound to the real Stage 05
+    `Backdrop Background` node Strength (`log2(strength)`; `plinth_backdrop_ev` /
+    `plinth_backdrop_on` also updated). Plain signed number field (no slider). Non-backdrop
+    worlds show the "No Stage 05 backdrop in this world" note.
+- **`addon/plinth/ui/lighting_tab.py`** (`RENDER`, unpinned):
+  - `PLINTH_PT_studio` (0): six Stage 05 presets; **Apply** calls
+    `plinth.apply_studio_preset`; **Place Highlight** calls `plinth.place_highlight`; the
+    dropdown mirrors the active rig's `plinth_preset_id`.
+  - `PLINTH_PT_lights` (10): `PLINTH_UL_lights` over `scene.objects` filtered to lights
+    (checkbox, name, **Power (EV)**) plus a per-light expandable sub-panel.
+    `Object.plinth_light` (`PLINTH_PG_light`) proxies real data: energy ↔ EV, size/size_y
+    ↔ mm × aspect, Kelvin ↔ `use_temperature` + `temperature`, spread ↔ radians,
+    Reflections only ↔ `visible_camera`, on/off ↔ `plinth_light_on` +
+    `hide_render`/`hide_viewport`.
+  - `PLINTH_PT_lightmix` (20): one **Mix (EV, after render)** signed number field per
+    `builder.light_group_names(scene)` group; reads/writes the real `PLINTH LightMix`
+    compositor gains via `builder.set_lightmix_gains` (`gain = 2 ** EV`). The
+    PANELS-review label is drawn in the panel header (`draw_header_preset`), so rows stay
+    compact.
+- **`addon/plinth/ui/image_tab.py`** (`OUTPUT`, unpinned):
+  - `PLINTH_PT_image_tone` (20): Blender's `template_colormanaged_view_settings(scene,
+    "view_settings")` (view transform, look, exposure, gamma, curves, white balance).
+  - `PLINTH_PT_region_render` (30): header `render.use_border` toggle, **Draw Region**
+    (`plinth.region_draw` → `view3d.render_border`), **Clear** (`plinth.region_clear`),
+    Crop to region (`use_crop_to_border`) and Left/Top/Width/Height px readout computed from
+    the real border + `resolution_percentage`.
+- Blender's own panels stay via the existing whitelist (`CYCLES_WORLD_PT_surface/_settings`,
+  `CYCLES_RENDER_PT_light_paths*` + `CYCLES_RENDER_PT_sampling`, `RENDER_PT_format`,
+  `RENDER_PT_output`); `studio_shell._STOCK_PANEL_TUNING` orders them.
+
+### Panel order (probe + shot log)
+
+| Tab | Panel | `bl_order` |
+|---|---|---|
+| Environment (`WORLD`, pin `scene.world`) | `PLINTH_PT_environments` / `PLINTH_PT_environment_settings` / `CYCLES_WORLD_PT_surface` / `CYCLES_WORLD_PT_settings` | 0 / 10 / 20 / 30 |
+| Lighting (`RENDER`, unpinned) | `PLINTH_PT_studio` / `PLINTH_PT_lights` / `PLINTH_PT_lightmix` / `CYCLES_RENDER_PT_light_paths` (+ sub-panels) / `CYCLES_RENDER_PT_sampling` | 0 / 10 / 20 / 30 (31–34) / 40 |
+| Image (`OUTPUT`, unpinned) | `RENDER_PT_format` / `PLINTH_PT_image_tone` / `PLINTH_PT_region_render` / `RENDER_PT_output` | 10 / 20 / 30 / 40 |
+
+### Screenshots (5.2.2 GUI, re-taken with the final code)
+
+The template's startup scene has no lights and its world has no `Backdrop Background`
+node, so the shot script first applies the real Stage 05 **Clean white** preset
+(`plinth.apply_studio_preset`): world `Backdrop – Clean white`, lights Softbox Key / Fill /
+Top. The Lighting shot sets Fill LightMix to -0.30 EV; the Image shot sets a centred
+25–75 % render border (1920×1080 at 100 % → Left 480 / Top 270 / Width 960 / Height 540).
+Run:
+
+```
+BLENDER_USER_RESOURCES=/tmp/ui3-user PLINTH_C_ONLY=ENVIRONMENT,LIGHTING,IMAGE \
+PLINTH_C_COLLAPSE='LIGHTING:CYCLES_RENDER_PT_light_paths,LIGHTING:CYCLES_RENDER_PT_sampling,IMAGE:RENDER_PT_format,IMAGE:RENDER_PT_output' \
+PLINTH_C_LIGHT_SUBPANELS=closed \
+  /Applications/Blender.app/Contents/MacOS/Blender --factory-startup \
+  --window-geometry 20 40 1440 900 --python tools/take_stage01b_c_shots.py
+```
+
+`PLINTH_C_LIGHT_SUBPANELS=closed` is screenshot-only (keeps the per-light sub-panels
+closed; the Lights list, LightMix rows, Light Paths and Sampling headers all fit). Output
+`handback/img/STAGE-01b/` (2880×1658 = 1440×829 pt Retina, same as the earlier C shots):
+
+| File | Size | md5 | OCR proof (right column) |
+|---|---|---|---|
+| `C-tab-environment.png` | 2 562 351 B | `ec201d0e5e842e5580638f6aab5b2818` | **v Environments** → • Backdrop – Clean white; **v Settings** → Brightness (EV) -1.64; **v Surface** → Camera rays …ed backdrop, Factor Light Path \| Is Camera Ray, Shader Backdrop, Shader Designed backdrop; **> Settings** |
+| `C-tab-lighting.png` | 2 583 416 B | `d760162c184ff4816dd2e63e5c495eaa` | **v Studio** → Clean white, Apply, Place Highlight; **v Lights** → Softbox Key 4.05, Softbox Fill 3.55, Softbox Top 3.95 + sub-panel headers; **v LightMix** `Mix (EV, after render)` → Key 0.00, Fill -0.30, Top 0.00, Backdrop 0.00; **> Light Paths**; **> Sampling** |
+| `C-tab-image.png` | 2 132 826 B | `87d9da069b0ec3635e40e5e164379b95` | **> Format**; **v Tone mapping** → View Khronos PBR Neutral, Look None, Exposure -0.250, Gamma 1.000, Use Curves, Use White Balance, Temperature 6500 K, Tint 10.0; **v Region render** → Draw Region, Clear, Crop to region, Left 480 px, Top 270 px, Width 960 px, Height 540 px; **> Output** |
+
+Whole tab visible in each (last header at y≈0.845 / 0.977 / 0.980 of the image, nothing
+clipped); Environment has only the stock `CYCLES_WORLD_PT_settings` collapsed, Image the
+stock Format/Output panels, Lighting the stock Light Paths/Sampling panels and the
+per-light sub-panels. The earlier `C-tab-scene/material/camera.png` are unchanged.
+
+Shot log (final run):
+
+```
+PRESET clean_white {'FINISHED'} world Backdrop – Clean white lights ['Softbox Fill', 'Softbox Key', 'Softbox Top']
+ENVIRONMENT world Backdrop – Clean white backdrop_ev -1.643856222021472 brightness -1.644 index 0
+TAB ENVIRONMENT
+SPACE ENVIRONMENT context WORLD pin_id Backdrop – Clean white use_pin_id True region_w 672
+SHOT C-tab-environment.png {'FINISHED'} 2562351
+COLLAPSE CYCLES_RENDER_PT_sampling ['DEFAULT_CLOSED']
+COLLAPSE PLINTH_PT_lights subpanels
+LIGHTS [('Softbox Key', 4.05, 3000.0, 5700.0, 140.0, True), ('Softbox Fill', 3.55, 3000.0, 6000.0, 150.0, True), ('Softbox Top', 3.95, 3000.0, 5900.0, 140.0, True)] lightmix [('Key', 0.0), ('Fill', -0.3), ('Top', 0.0), ('Backdrop', 0.0)] preset clean_white
+TAB LIGHTING
+SPACE LIGHTING context RENDER pin_id None use_pin_id False region_w 672
+SHOT C-tab-lighting.png {'FINISHED'} 2583416
+COLLAPSE RENDER_PT_format ['DEFAULT_CLOSED']
+COLLAPSE RENDER_PT_output ['DEFAULT_CLOSED']
+IMAGE resolution 1920 1080 100 view_transform Khronos PBR Neutral look None exposure -0.25 white_balance True region (480, 270, 960, 540)
+TAB IMAGE
+SPACE IMAGE context OUTPUT pin_id None use_pin_id False region_w 672
+SHOT C-tab-image.png {'FINISHED'} 2132826
+STAGE01B_C_SHOTS_OK
+```
+
+### Criterion-7 probe
+
+`tests/blender/scripts/probe_project_tabs.py` now also asserts, for the new tabs:
+panel presence + `bl_order` (Plinth vs stock); Environment brightness read/write against a
+real `Backdrop Background` node Strength + `plinth_backdrop_ev`/`_on`, list index ↔
+`scene.world`, New / Duplicate / Remove; per-light proxy EV/size/size_y/Kelvin/spread/
+reflections only/on against real light data; Studio preset sync; LightMix group rows and
+EV ↔ `PLINTH LightMix` gain node + `plinth_lightmix_gains`; `region_pixels` (incl. reversed
+border and 50 % resolution), `region_clear`; non-Studio poll false for the new panels;
+and no `plinth_staging_*` custom property on scene/world/light data. Passed on 5.2.2
+(`PROJECT_TABS_OK`).
+
+### Tests and checks
+
+| Check | Result |
+|---|---|
+| `make test-unit UNIT_PYTHON=/tmp/plinth-camera-venv/bin/python` | 140 passed, 1 skipped (`OCP` not installed) |
+| `ruff check addon importer_service tools tests` | All checks passed |
+| `mypy addon importer_service` | Success: no issues found in 81 source files |
+| `python -m reuse lint` / `tools/gen_notices.py --check` | compliant (389/389) / up to date |
+| `PLINTH_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender PLINTH_WORKER_PYTHON=/tmp/plinth-worker-venv/bin/python make test-blender` (5.2.2) | 54 passed, 1 failed — only `test_01_environment::test_blender_version_matches_tools_pin` (5.2.2 vs pinned 5.2.6, expected); `test_13_project_tabs` and all new assertions PASSED |
+
+### 5.2.2 vs 5.2.6 notes
+
+- All new probe/screenshot checks pass on 5.2.2; no version-specific new behaviour was hit
+  (Cycles panels are registered because the template engine is Cycles; the probe guards the
+  stock panel order checks on registration).
+- The only 5.2.2 suite failure is the version-pin test against `tools/BLENDER_VERSION`
+  (5.2.6), same as before.
+- Per the earlier notes, 5.2.2 needs the deferred Properties area refresh for programmatic
+  context changes; 5.2.6 redraws on its own.
+
+### Files changed (this ui-v3 continuation)
+
+- **New:** `addon/plinth/ui/environment_tab.py`, `lighting_tab.py`, `image_tab.py`.
+- `addon/plinth/ui/plinth_props.py` — removed duplicate `PLINTH_PG_ui` / `wm.plinth_ui`.
+- `addon/plinth/ui/project_tabs.py` — moved `library_category` + `drop_mode`; added env and
+  lighting `wm.plinth_ui` properties.
+- `addon/plinth/ui/icons.py` — World, Duplicate, Remove, Apply, Light Area, Place Highlight,
+  Region Draw, Clear icons.
+- `addon/plinth/ui/studio_shell.py` — `bl_order` tuning for the new tabs' stock panels.
+- `addon/plinth/ui/__init__.py` — register/unregister the three tab modules.
+- `tests/blender/scripts/probe_project_tabs.py` — extended criterion-7 probe.
+- `tools/take_stage01b_c_shots.py` — Environment/Lighting/Image shots, Clean white preset,
+  `PLINTH_C_LIGHT_SUBPANELS=closed`.
+- `handback/img/STAGE-01b/C-tab-{environment,lighting,image}.png` + this handback.
+
 ## Fix-up after PM review (`STAGE-01b-v3-C1-review.md`, task `ui3-C1-fix.md`)
 
 1. **Material tab, Finish panel — real controls, no dead rows (fixed, `bface5f`).**
@@ -324,10 +487,10 @@ Camera pin is the camera Object (see the wording note above); `scene.camera.data
 
 ## Known issues / not done in this task
 
-- Environment, Lighting and Image tab panels (Step C item 4 remainder) are later tasks; their
-  tab contexts/pins exist and pass the probe.
-- Criterion 4's per-tab panel whitelist test and the six gate screenshots for
-  Environment/Lighting/Image belong with the remaining Step C tabs.
+- Environment, Lighting and Image tab panels (Step C item 4 remainder) were completed in
+  the `ui-v3` continuation above; their contexts/pins and real-data panels pass the probe.
+- The Environment/Lighting/Image gate screenshots and the extended criterion-7 probe are in
+  the `ui-v3` continuation above (the earlier whitelist test stays in `test_stage01b_style`).
 - Step C items 1–2 (Outliner columns, right-click menus) and the remaining criteria are not
   changed here.
 - Gate screenshots are 829 pt tall (display limit), so some panels are collapsed for the
