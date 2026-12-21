@@ -22,6 +22,7 @@ from . import (
     file_ops,
     finish_inspector,
     finish_rules,
+    image_tab,
     import_ops,
     library,
     lighting_inspector,
@@ -88,6 +89,7 @@ def register() -> None:
     scene_tab.register()
     environment_tab.register()
     lighting_tab.register()
+    image_tab.register()
     project_tabs.register()
     screen_contract.register()
 
@@ -104,6 +106,7 @@ def unregister() -> None:
     material_tab.unregister()
     environment_tab.unregister()
     lighting_tab.unregister()
+    image_tab.unregister()
     drops.unregister_keymaps()
     library.unregister_asset_libraries()
     library.invalidate_index()
