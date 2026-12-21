@@ -136,7 +136,7 @@ def compute_layout(context, width: float, height: float, scale: float) -> dict[s
                     library="",
                     label="All assets",
                     depth=0,
-                    count=len(library.get_index().assets),
+                    count=library.all_assets_count(),
                     catalog="",
                 )
             ] + list(folders)

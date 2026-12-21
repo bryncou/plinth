@@ -564,9 +564,20 @@ def scan_sources(
     started = time.perf_counter()
     source_list = list(sources) if sources is not None else asset_library_sources()
     index = LibraryIndex(sources=source_list)
+    seen_files: set[str] = set()
     for source in source_list:
         catalogs = read_catalogs(source.path)
         for blend in _blend_files(source):
+            # A directory asset library can share the bundled assets folder with Plinth Finishes
+            # (Plinth Lighting is registered on the same folder). Scan each .blend once so the
+            # Plinth finishes are not counted and listed twice under a second library name.
+            try:
+                resolved = str(Path(blend).resolve())
+            except OSError:
+                resolved = str(blend)
+            if resolved in seen_files:
+                continue
+            seen_files.add(resolved)
             try:
                 assets, previews = _scan_blend(blend, source, catalogs)
             except Exception as exc:  # noqa: BLE001 - a broken library must not break the panel
@@ -593,6 +604,11 @@ def invalidate_index() -> None:
 
 def index_assets() -> list[library_core.LibraryAsset]:
     return list(get_index().assets)
+
+
+def all_assets_count() -> int:
+    """Number of assets in the current Library tab's "All assets" row."""
+    return len(library_core.tab_assets(_STATE.tab, get_index().assets))
 
 
 def available_asset_pairs() -> set[tuple[str, str]]:
@@ -1039,6 +1055,16 @@ def state() -> PanelState:
 def reset_state() -> None:
     global _STATE
     _STATE = PanelState()
+
+
+def focus_tab(tab: str) -> str:
+    """Switch the Library card to ``tab`` (used when a task workspace opens)."""
+    chosen = tab if tab in library_core.TABS else library_core.TAB_FINISHES
+    _STATE.tab = chosen
+    _STATE.catalog = ""
+    _STATE.search = ""
+    _STATE.favourites_only = False
+    return chosen
 
 
 def show_toast(text: str, seconds: float = 2.0) -> None:
