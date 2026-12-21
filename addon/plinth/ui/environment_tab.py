@@ -325,10 +325,14 @@ class PLINTH_PT_environments(bpy.types.Panel):
 
 
 class PLINTH_PT_environment_settings(bpy.types.Panel):
-    """Settings: Stage 05 backdrop strength as Brightness (EV)."""
+    """Backdrop: Stage 05 backdrop strength as Brightness (EV).
+
+    Labelled "Backdrop" (not "Settings") so it is not confused with Blender's own world
+    "Settings" panel (``CYCLES_WORLD_PT_settings``).
+    """
 
     bl_idname = "PLINTH_PT_environment_settings"
-    bl_label = "Settings"
+    bl_label = "Backdrop"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "world"
