@@ -7,19 +7,25 @@ Run inside headless Blender::
 
     blender -b --factory-startup --python tools/make_startup.py
 
-The generated file is the Stage 01 Studio shell: four 3D Viewport areas built by splitting the
-seed's single viewport (centre live Cycles view, left Library, right Inspector, bottom
-Shots/Variants strip); one workspace and screen named "Studio"; a generated sample product
-(rounded-box speaker with a cylinder driver) and camera; Cycles rendered shading, OIDN
-denoising, adaptive sampling, 1024 viewport samples, Khronos PBR Neutral, EV 0, metric
-millimetres; and Blender's bundled CC0 ``studiolights/world/studio.exr`` Studio Backdrop.
+The generated file is the Stage 01b Studio shell: a top bar plus a left Library area, one
+centre 3D Viewport (the only ``VIEW_3D``), a right column with the Scene Outliner on top (35%
+height) and the Project Properties editor below it; one workspace and screen named "Studio"; a
+generated sample product (rounded-box speaker with a cylinder driver) and camera; Cycles
+rendered shading, OIDN denoising, adaptive sampling, 1024 viewport samples, Khronos PBR
+Neutral, EV 0, metric millimetres; and Blender's bundled CC0 ``studiolights/world/studio.exr``
+Studio Backdrop.
+
+The Library area is saved as an ``OUTLINER`` placeholder here: setting a headless area to the
+Asset Browser (``ASSETS``/``FILE_BROWSER``) crashes or leaves its params unset in Blender 5.2.
+``plinth.ui.screen_contract`` turns it into the real Asset Browser in the GUI.
 
 Why a seed file: in Blender 5.2.6 ``screen.area_close`` and ``screen.area_join`` recurse forever
-in background mode (``-b``; the hidden window is 0x0), while ``screen.area_split`` works.
+in background mode (``-b``; the hidden window is 1x1), while ``screen.area_split`` works.
 ``tools/startup_seed.blend`` is a minimal normal single-viewport screen created once with
-Blender 5.2.6 in the GUI. The layout is built only by repeatedly splitting that original
-viewport area (newly created areas have zero size in a headless window, so the original area is
-split three times); areas are never closed, joined or fullscreened.
+Blender 5.2.6 in the GUI. The layout is built only from splits of the seed's original viewport
+area; areas are never closed, joined or fullscreened. Newly created headless areas start with
+zero size until a viewport space property is configured, so the split of the right column waits
+until the first vertical splits have been materialised.
 
 Never hand-edit a committed ``startup.blend``. Change this script and run ``make startup``.
 """
@@ -41,11 +47,11 @@ SEED_FILE = Path(__file__).resolve().parent / "startup_seed.blend"
 LAYOUT_ASSET = ADDON_DIR / "plinth" / "assets" / "factory_layout.blend"
 TEMPLATE_NAME = "Studio"
 
-# Fractions of the seed viewport. Splitting the original area three times yields
-# [centre, bottom, left, right] in the saved screen's areas order.
-BOTTOM_FRACTION = 0.13
-LEFT_FRACTION = 0.20
-RIGHT_FRACTION = 0.20
+# Spec §1 default widths at 1440 px: Library 300 px, Project 340 px, centre takes the rest.
+LEFT_FRACTION = 300.0 / 1440.0
+RIGHT_FRACTION = 340.0 / 1440.0
+# The Outliner is the top 35% of the right column; Properties gets the lower 65%.
+OUTLINER_FRACTION = 0.35
 
 SAMPLE_BODY_SIZE = (0.12, 0.08, 0.18)
 SAMPLE_BODY_CENTRE_Z = SAMPLE_BODY_SIZE[2] / 2.0
@@ -86,11 +92,10 @@ def _split_area(bpy, screen, window, area, direction: str, factor: float) -> Non
 
 
 def _build_studio_layout(bpy) -> tuple[object, object]:
-    """Split the seed's single viewport into centre, bottom, left and right areas."""
+    """Split the seed viewport into centre, left Library, Outliner and Properties areas."""
     window = bpy.context.window
     screen = bpy.data.screens[0]
     original = screen.areas[0]
-    _split_area(bpy, screen, window, original, "HORIZONTAL", BOTTOM_FRACTION)
     _split_area(bpy, screen, window, original, "VERTICAL", LEFT_FRACTION)
     # The original area keeps the larger side: after the left split it is the remaining
     # (1 - LEFT_FRACTION) width. Choose the factor so the new right area gets RIGHT_FRACTION.
@@ -99,12 +104,31 @@ def _build_studio_layout(bpy) -> tuple[object, object]:
     _split_area(bpy, screen, window, original, "VERTICAL", right_factor)
 
     areas = list(screen.areas)
+    if len(areas) != 3:
+        raise RuntimeError(f"Studio layout must have 3 columns, got {len(areas)}")
+    # Headless new areas have zero geometry until a viewport space is configured; materialise
+    # the columns before splitting the right column horizontally.
+    for area in areas:
+        space = area.spaces.active
+        if space is not None and space.type == "VIEW_3D":
+            _configure_viewport_space(space, rendered=area is original)
+    # Appended order is [centre (original), left, right].
+    center, left, right = areas
+    _split_area(bpy, screen, window, right, "HORIZONTAL", 1.0 - OUTLINER_FRACTION)
+
+    areas = list(screen.areas)
     if len(areas) != 4:
         raise RuntimeError(f"Studio layout must have 4 areas, got {len(areas)}")
-    # Splitting the original area appends new areas: [centre(original), bottom, left, right].
-    center, bottom, left, right = areas
-    for area in (center, bottom, left, right):
-        area.type = "VIEW_3D"
+    for area in areas:
+        space = area.spaces.active
+        if space is not None and space.type == "VIEW_3D":
+            _configure_viewport_space(space, rendered=area is original)
+    # Appended order is [centre (original), left, Properties (right, bottom), Outliner (top)].
+    center, left, properties, outliner = areas
+    center.type = "VIEW_3D"
+    left.type = "OUTLINER"  # placeholder until screen_contract turns it into ASSETS in the GUI
+    outliner.type = "OUTLINER"
+    properties.type = "PROPERTIES"
     screen.name = TEMPLATE_NAME
     workspace = bpy.data.workspaces[0]
     workspace.name = TEMPLATE_NAME
@@ -149,6 +173,43 @@ def _configure_viewport_space(space, *, rendered: bool) -> None:
                     setattr(space, flag, False)
                 except (AttributeError, TypeError):
                     pass
+
+
+def _configure_outliner_space(space) -> None:
+    """Scene Outliner defaults (spec §2.3): View Layer mode, eye and selectable columns."""
+    if space is None or getattr(space, "type", None) != "OUTLINER":
+        return
+    space.display_mode = "VIEW_LAYER"
+    for flag, value in (
+        ("show_restrict_column_enable", False),
+        ("show_restrict_column_select", True),
+        ("show_restrict_column_hide", True),
+        ("show_restrict_column_viewport", False),
+        ("show_restrict_column_render", False),
+        ("show_restrict_column_holdout", False),
+        ("show_restrict_column_indirect_only", False),
+        ("use_filter_object", True),
+        ("use_filter_object_content", False),
+        ("use_filter_children", False),
+        ("use_filter_collection", True),
+    ):
+        if hasattr(space, flag):
+            try:
+                setattr(space, flag, value)
+            except (AttributeError, TypeError):
+                pass
+
+
+def _configure_properties_space(space) -> None:
+    """Project Properties defaults: the Scene tab context (nothing selected), unpinned."""
+    if space is None or getattr(space, "type", None) != "PROPERTIES":
+        return
+    for attr, value in (("context", "SCENE"), ("use_pin_id", False)):
+        if hasattr(space, attr):
+            try:
+                setattr(space, attr, value)
+            except (AttributeError, TypeError):
+                pass
 
 
 def _setup_camera_view(space) -> None:
@@ -315,10 +376,11 @@ def build_startup(output: Path) -> None:
     workspace = bpy.data.workspaces[0]
     if [item.name for item in workspace.screens] != [TEMPLATE_NAME]:
         raise RuntimeError("seed workspace must reference only the Studio screen")
-    center, bottom, left, right = list(screen.areas)
+    center, left, properties, outliner = list(screen.areas)
     _configure_viewport_space(center.spaces.active, rendered=True)
-    for area in (bottom, left, right):
-        _configure_viewport_space(area.spaces.active, rendered=False)
+    _configure_outliner_space(left.spaces.active)
+    _configure_outliner_space(outliner.spaces.active)
+    _configure_properties_space(properties.spaces.active)
     screen.show_statusbar = False
     _setup_camera_view(center.spaces.active)
 
