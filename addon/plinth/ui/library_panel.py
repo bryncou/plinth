@@ -23,7 +23,7 @@ from ..core import colour as colour_core
 from ..core import drops as drops_core
 from ..core import scene_tree
 from ..core import studio as studio_core
-from . import library, theme
+from . import library, style
 
 _FONT_ID = 0
 _SHADER: Any = None
@@ -354,12 +354,8 @@ def _texture_for(key: str):
         # Blender's GPUTexture only accepts a FLOAT buffer for its initial pixel data: upload
         # the stored RGBA8 preview bytes as 0..1 floats and let the texture store them as RGBA8.
         pixels = np.frombuffer(preview.rgba, dtype=np.uint8).astype(np.float32) / 255.0
-        buffer = gpu.types.Buffer(
-            "FLOAT", (preview.width, preview.height, 4), pixels
-        )
-        texture = gpu.types.GPUTexture(
-            (preview.width, preview.height), format="RGBA8", data=buffer
-        )
+        buffer = gpu.types.Buffer("FLOAT", (preview.width, preview.height, 4), pixels)
+        texture = gpu.types.GPUTexture((preview.width, preview.height), format="RGBA8", data=buffer)
     except Exception:  # noqa: BLE001
         return None
     _TEXTURES[key] = texture
@@ -418,10 +414,12 @@ def _draw_swatch(x: float, y_bottom: float, w: float, h: float, hex_colour: str)
     from . import studio_draw
 
     try:
-        red, green, blue, _alpha = colour_core.hex_to_linear_rgba(hex_colour or "#808080")
+        red, green, blue, _alpha = colour_core.hex_to_linear_rgba(
+            hex_colour or colour_core.DEFAULT_HEX
+        )
         colour = (red, green, blue, 1.0)
     except ValueError:
-        colour = (0.5, 0.5, 0.5, 1.0)
+        colour = style.placeholder()
     studio_draw._rect(x, y_bottom, w, h, colour)
 
 
@@ -441,14 +439,14 @@ def draw_panel(context, width: float, height: float, scale: float) -> None:
         if not _DRAW_ERROR[0]:
             _DRAW_ERROR[0] = repr(exc)
         studio_draw._text(
-            "Library", 16.0 * scale, height - 30.0 * scale, 15.0 * scale, theme.PANEL_HEADING
+            "Library", 16.0 * scale, height - 30.0 * scale, 15.0 * scale, style.panel_heading()
         )
         studio_draw._text(
             "Library panel error: see window console",
             16.0 * scale,
             height - 56.0 * scale,
             11.0 * scale,
-            theme.PANEL_MUTED,
+            style.panel_muted(),
         )
         return
     _draw_toast(context, width, height, scale)
@@ -466,16 +464,20 @@ def _draw_layout(
     state = library.state()
     pad = layout["pad"]
     studio_draw._text(
-        "Library", pad, height - layout["title_y"] - 16.0 * scale, 15.0 * scale, theme.PANEL_HEADING
+        "Library",
+        pad,
+        height - layout["title_y"] - 16.0 * scale,
+        15.0 * scale,
+        style.panel_heading(),
     )
     rx, ry, rw, rh = layout["buttons"]["refresh"]
-    studio_draw._rect(rx, height - ry - rh, rw, rh, theme.INSPECTOR_BUTTON)
+    studio_draw._rect(rx, height - ry - rh, rw, rh, style.inspector_button())
     studio_draw._text(
         "\u21bb",
         rx + 5.0 * scale,
         height - ry - rh + 5.0 * scale,
         13.0 * scale,
-        theme.PANEL_HEADING,
+        style.panel_heading(),
     )
     # Tabs
     for tab in layout["tabs"]:
@@ -483,14 +485,14 @@ def _draw_layout(
         active = tab["label"] == state.tab
         bottom = height - ty - th
         if active:
-            studio_draw._rect(tx, bottom, tw, th, theme.PANEL_TAB_ACTIVE)
-            studio_draw._rect(tx, bottom, tw, 2.0 * scale, theme.PANEL_TAB_UNDERLINE)
+            studio_draw._rect(tx, bottom, tw, th, style.panel_tab_active())
+            studio_draw._rect(tx, bottom, tw, 2.0 * scale, style.panel_tab_underline())
         studio_draw._text(
             tab["label"],
             tx + 5.0 * scale,
             bottom + 7.0 * scale,
             11.0 * scale,
-            theme.PANEL_HEADING if active else theme.PANEL_TEXT,
+            style.panel_heading() if active else style.panel_text(),
         )
     if layout["placeholder"]:
         studio_draw._text(
@@ -498,7 +500,7 @@ def _draw_layout(
             pad,
             height - layout["placeholder_y"],
             11.0 * scale,
-            theme.PANEL_MUTED,
+            style.panel_muted(),
         )
     else:
         _draw_finishes_tab(context, layout, width, height, scale)
@@ -513,17 +515,17 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
     state = library.state()
     sx, sy, sw, sh = layout["search"]
     bottom = height - sy - sh
-    studio_draw._rect(sx, bottom, sw, sh, theme.INSPECTOR_ROW_BACKGROUND)
+    studio_draw._rect(sx, bottom, sw, sh, style.inspector_row_background())
     studio_draw._rect(
         sx,
         bottom,
         sw,
         1.0,
-        theme.INSPECTOR_BUTTON_BORDER if state.search_focus else theme.PANEL_BORDER,
+        style.inspector_button_border() if state.search_focus else style.panel_border(),
     )
-    studio_draw._rect(sx, bottom + sh - 1.0, sw, 1.0, theme.PANEL_BORDER)
+    studio_draw._rect(sx, bottom + sh - 1.0, sw, 1.0, style.panel_border())
     text = state.search.strip() or "Search finishes\u2026"
-    colour = theme.PANEL_HEADING if state.search.strip() else theme.PANEL_MUTED
+    colour = style.panel_heading() if state.search.strip() else style.panel_muted()
     if state.search_focus:
         text += "|"
     studio_draw._text(
@@ -540,14 +542,14 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
         fbottom,
         fw,
         fh,
-        theme.INSPECTOR_BUTTON if state.favourites_only else theme.INSPECTOR_ROW_BACKGROUND,
+        style.inspector_button() if state.favourites_only else style.inspector_row_background(),
     )
     studio_draw._text(
         "\u2605",
         fx + 6.0 * scale,
         fbottom + 5.0 * scale,
         13.0 * scale,
-        (1.0, 0.82, 0.25, 1.0) if state.favourites_only else theme.PANEL_MUTED,
+        style.favourite() if state.favourites_only else style.panel_muted(),
     )
     for entry in layout["folders"]:
         folder = entry["folder"]
@@ -556,7 +558,7 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
         selected = (folder.path or "") == (state.catalog or "")
         if selected:
             studio_draw._rect(
-                rx - 4.0 * scale, rbottom, rw + 8.0 * scale, rh, theme.PANEL_ROW_BACKGROUND
+                rx - 4.0 * scale, rbottom, rw + 8.0 * scale, rh, style.panel_row_background()
             )
         label = studio_draw._fit_text(
             f"{folder.label}  ({folder.count})",
@@ -568,7 +570,7 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
             rx + 4.0 * scale + folder.depth * 10.0 * scale,
             rbottom + 4.0 * scale,
             10.5 * scale,
-            theme.PANEL_HEADING if selected else theme.PANEL_TEXT,
+            style.panel_heading() if selected else style.panel_text(),
         )
     bx, by, bw, bh = layout["buttons"]["flat"]
     bbottom = height - by - bh
@@ -577,45 +579,45 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
         bbottom,
         bw,
         bh,
-        theme.INSPECTOR_BUTTON if state.flat else theme.INSPECTOR_ROW_BACKGROUND,
+        style.inspector_button() if state.flat else style.inspector_row_background(),
     )
     studio_draw._text(
         "Flat list" if state.flat else "Folders",
         bx + 6.0 * scale,
         bbottom + 5.0 * scale,
         10.5 * scale,
-        theme.PANEL_TEXT,
+        style.panel_text(),
     )
     slx, sly, slw, slh = layout["slider"]
     slbottom = height - sly - slh
-    studio_draw._rect(slx, slbottom, slw, slh, theme.INSPECTOR_ROW_BACKGROUND)
+    studio_draw._rect(slx, slbottom, slw, slh, style.inspector_row_background())
     fraction = max(0.0, min(1.0, float(state.size)))
-    studio_draw._rect(slx, slbottom, max(2.0, slw * fraction), slh, theme.INSPECTOR_SLIDER_FILL)
+    studio_draw._rect(slx, slbottom, max(2.0, slw * fraction), slh, style.inspector_slider_fill())
     lx, ly, lw, lh = layout["size_label"]
     studio_draw._text(
         f"Size {library.thumbnail_px()}px",
         lx,
         height - ly - lh + 5.0 * scale,
         10.5 * scale,
-        theme.PANEL_TEXT,
+        style.panel_text(),
     )
     svx, svy, svw, svh = layout["buttons"]["save"]
     svbottom = height - svy - svh
-    studio_draw._rect(svx, svbottom, svw, svh, theme.INSPECTOR_BUTTON)
-    studio_draw._rect(svx, svbottom, svw, 1.0, theme.INSPECTOR_BUTTON_BORDER)
-    studio_draw._rect(svx, svbottom + svh - 1.0, svw, 1.0, theme.INSPECTOR_BUTTON_BORDER)
+    studio_draw._rect(svx, svbottom, svw, svh, style.inspector_button())
+    studio_draw._rect(svx, svbottom, svw, 1.0, style.inspector_button_border())
+    studio_draw._rect(svx, svbottom + svh - 1.0, svw, 1.0, style.inspector_button_border())
     studio_draw._text(
         "Save to My Finishes",
         svx + 8.0 * scale,
         svbottom + 6.0 * scale,
         11.0 * scale,
-        theme.PANEL_HEADING,
+        style.panel_heading(),
     )
     grid = layout["grid"]
     if grid is not None:
         gx, gy, gw, gh = grid
         studio_draw._rect(
-            gx - 4.0 * scale, height - gy - gh, gw + 8.0 * scale, 1.0, theme.PANEL_BORDER
+            gx - 4.0 * scale, height - gy - gh, gw + 8.0 * scale, 1.0, style.panel_border()
         )
     info = layout["grid_info"]
     if info["assets"] == 0 and grid is not None:
@@ -626,7 +628,7 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
             else "No material assets found"
         )
         studio_draw._text(
-            message, gx + 4.0 * scale, height - gy - 20.0 * scale, 11.0 * scale, theme.PANEL_MUTED
+            message, gx + 4.0 * scale, height - gy - 20.0 * scale, 11.0 * scale, style.panel_muted()
         )
     for thumb in layout["thumbs"]:
         asset = thumb["asset"]
@@ -635,7 +637,11 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
         bottom = height - iy - ih
         if thumb["selected"]:
             studio_draw._rect(
-                tx - 2.0 * scale, height - ty - th, tw + 4.0 * scale, th, theme.PANEL_ROW_BACKGROUND
+                tx - 2.0 * scale,
+                height - ty - th,
+                tw + 4.0 * scale,
+                th,
+                style.panel_row_background(),
             )
         texture = _texture_for(asset.key)
         drawn = False
@@ -643,7 +649,9 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
             drawn = _draw_texture(texture, ix, bottom, iw, ih, width, height)
         if not drawn:
             _draw_swatch(ix, bottom, iw, ih, asset.swatch)
-        border = theme.PANEL_TAB_UNDERLINE if thumb["selected"] else theme.INSPECTOR_SWATCH_BORDER
+        border = (
+            style.panel_tab_underline() if thumb["selected"] else style.inspector_swatch_border()
+        )
         studio_draw._rect(ix, bottom, iw, 1.0, border)
         studio_draw._rect(ix, bottom + ih - 1.0, iw, 1.0, border)
         studio_draw._rect(ix, bottom, 1.0, ih, border)
@@ -655,7 +663,7 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
                 stx + 2.0 * scale,
                 height - sty - sth + 1.0 * scale,
                 12.0 * scale,
-                (1.0, 0.82, 0.25, 1.0),
+                style.favourite(),
             )
         else:
             stx, sty, stw, sth = thumb["star_rect"]
@@ -664,11 +672,11 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
                 stx + 2.0 * scale,
                 height - sty - sth + 1.0 * scale,
                 12.0 * scale,
-                theme.PANEL_MUTED,
+                style.panel_muted(),
             )
         name = studio_draw._fit_text(asset.name, 9.5 * scale, tw)
         studio_draw._text(
-            name, tx, height - thumb["name_y"] - 10.0 * scale, 9.5 * scale, theme.PANEL_TEXT
+            name, tx, height - thumb["name_y"] - 10.0 * scale, 9.5 * scale, style.panel_text()
         )
 
 
@@ -677,9 +685,9 @@ def _draw_tree(context, layout, width: float, height: float, scale: float) -> No
 
     pad = float(layout["pad"])
     tree_top = float(layout["tree_top"])
-    studio_draw._rect(pad, height - tree_top, width - 2.0 * pad, 1.0, theme.PANEL_BORDER)
+    studio_draw._rect(pad, height - tree_top, width - 2.0 * pad, 1.0, style.panel_border())
     studio_draw._text(
-        "Scene tree", pad, height - tree_top - 18.0 * scale, 12.5 * scale, theme.PANEL_HEADING
+        "Scene tree", pad, height - tree_top - 18.0 * scale, 12.5 * scale, style.panel_heading()
     )
     if not layout["tree"]:
         studio_draw._text(
@@ -687,7 +695,7 @@ def _draw_tree(context, layout, width: float, height: float, scale: float) -> No
             pad,
             height - layout["tree_area"][1] - 6.0 * scale,
             11.0 * scale,
-            theme.PANEL_MUTED,
+            style.panel_muted(),
         )
         return
     for entry in layout["tree"]:
@@ -696,24 +704,24 @@ def _draw_tree(context, layout, width: float, height: float, scale: float) -> No
         rbottom = height - ry - rh
         if row.isolated:
             studio_draw._rect(
-                rx - 4.0 * scale, rbottom, rw + 8.0 * scale, rh, theme.PANEL_TAB_ACTIVE
+                rx - 4.0 * scale, rbottom, rw + 8.0 * scale, rh, style.panel_tab_active()
             )
         indent = rx + 4.0 * scale + row.depth * 8.0 * scale
         swatch = 10.0 * scale
         if row.swatch:
             _draw_swatch(indent, rbottom + 4.0 * scale, swatch, swatch, row.swatch)
             studio_draw._rect(
-                indent, rbottom + 4.0 * scale, swatch, 1.0, theme.INSPECTOR_SWATCH_BORDER
+                indent, rbottom + 4.0 * scale, swatch, 1.0, style.inspector_swatch_border()
             )
             studio_draw._rect(
                 indent,
                 rbottom + 4.0 * scale + swatch - 1.0,
                 swatch,
                 1.0,
-                theme.INSPECTOR_SWATCH_BORDER,
+                style.inspector_swatch_border(),
             )
         label = studio_draw._fit_text(row.name, 10.5 * scale, rw - (indent - rx) - 18.0 * scale)
-        colour = theme.PANEL_TEXT if row.visible else theme.PANEL_MUTED
+        colour = style.panel_text() if row.visible else style.panel_muted()
         studio_draw._text(
             label, indent + swatch + 4.0 * scale, rbottom + 4.0 * scale, 10.5 * scale, colour
         )
@@ -723,7 +731,7 @@ def _draw_tree(context, layout, width: float, height: float, scale: float) -> No
             ex + 1.0 * scale,
             height - ey - eh + 1.0 * scale,
             11.0 * scale,
-            theme.PANEL_TEXT if not row.hidden else theme.PANEL_MUTED,
+            style.panel_text() if not row.hidden else style.panel_muted(),
         )
         ix, iy, iw, ih = entry["isolate_rect"]
         studio_draw._text(
@@ -731,7 +739,7 @@ def _draw_tree(context, layout, width: float, height: float, scale: float) -> No
             ix + 1.0 * scale,
             height - iy - ih + 1.0 * scale,
             11.0 * scale,
-            theme.PANEL_HEADING if row.isolated else theme.PANEL_MUTED,
+            style.panel_heading() if row.isolated else style.panel_muted(),
         )
 
 
@@ -751,8 +759,8 @@ def _draw_drag_label(context, width: float, height: float, scale: float) -> None
     text = f"Drag {asset.name} onto a part"
     text_size = 11.0 * scale
     box_w = studio_draw._text_width(text, text_size) + 16.0 * scale
-    studio_draw._rect(mx, my, box_w, 24.0 * scale, theme.HUD_BACKGROUND)
-    studio_draw._text(text, mx + 8.0 * scale, my + 6.0 * scale, text_size, theme.HUD_TEXT)
+    studio_draw._rect(mx, my, box_w, 24.0 * scale, style.hud_background())
+    studio_draw._text(text, mx + 8.0 * scale, my + 6.0 * scale, text_size, style.hud_text())
 
 
 def _draw_toast(context, width: float, height: float, scale: float) -> None:
@@ -766,14 +774,14 @@ def _draw_toast(context, width: float, height: float, scale: float) -> None:
     box_h = 26.0 * scale
     x = (width - box_w) * 0.5
     y = 14.0 * scale
-    studio_draw._rect(x, y, box_w, box_h, theme.HUD_BACKGROUND)
-    studio_draw._rect(x, y, box_w, 1.0 * scale, theme.PANEL_TAB_UNDERLINE)
+    studio_draw._rect(x, y, box_w, box_h, style.hud_background())
+    studio_draw._rect(x, y, box_w, 1.0 * scale, style.panel_tab_underline())
     studio_draw._text(
         studio_draw._fit_text(toast, text_size, box_w - 16.0 * scale),
         x + 10.0 * scale,
         y + 7.0 * scale,
         text_size,
-        theme.HUD_TEXT,
+        style.hud_text(),
     )
 
 

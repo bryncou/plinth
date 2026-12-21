@@ -126,5 +126,10 @@ def test_studio_shell_tests_are_wired() -> None:
     draw = (EXTENSION_DIR / "ui" / "studio_draw.py").read_text(encoding="utf-8")
     assert "gpu" in draw and "blf" in draw
     assert "GIZMO_GT_button_2d" in shell
-    theme = (EXTENSION_DIR / "ui" / "theme.py").read_text(encoding="utf-8")
-    assert "Stage 01b" in theme and "ui/tokens.py" in theme
+    # Stage 01b replaced Stage 01's temporary colour module (ui/theme.py) with the
+    # theme-driven ui/style.py; the old module must not come back.
+    assert not (EXTENSION_DIR / "ui" / "theme.py").exists()
+    style = (EXTENSION_DIR / "ui" / "style.py").read_text(encoding="utf-8")
+    assert "preferences.themes" in style or "_theme()" in style
+    icons = (EXTENSION_DIR / "ui" / "icons.py").read_text(encoding="utf-8")
+    assert "ICONS" in icons

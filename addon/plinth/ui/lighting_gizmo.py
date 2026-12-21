@@ -24,6 +24,7 @@ from mathutils import Matrix, Vector
 
 from ..core import lighting as core
 from . import lighting_builder as builder
+from . import style
 
 
 def arrow_triangles(
@@ -118,7 +119,7 @@ def configure_gizmo(gizmo, obj, scene, *, color, alpha) -> None:
     """Apply the shared handle colours and place the Gizmo at the Softbox."""
     gizmo.color = color
     gizmo.alpha = float(alpha)
-    gizmo.color_highlight = (1.0, 1.0, 1.0)
+    gizmo.color_highlight = style.gizmo_color_highlight()[:3]
     gizmo.alpha_highlight = 1.0
     try:
         gizmo.use_draw_modal = True
@@ -128,8 +129,8 @@ def configure_gizmo(gizmo, obj, scene, *, color, alpha) -> None:
         gizmo.matrix_basis = _gizmo_basis(obj, scene)
 
 
-SIZE_COLOR = (0.25, 0.62, 1.0)
-AIM_COLOR = (1.0, 0.55, 0.15)
+SIZE_COLOR = style.favourite()[:3]
+AIM_COLOR = style.panel_tab_underline()[:3]
 
 
 class PLINTH_GT_softbox_size(bpy.types.Gizmo):

@@ -53,11 +53,7 @@ def detect_cycles_device(context) -> str:
                 entries = list(prefs.get_devices_for_type(backend))
             except Exception:  # noqa: BLE001
                 return []
-            return [
-                entry
-                for entry in entries
-                if str(getattr(entry, "type", "")) != "CPU"
-            ]
+            return [entry for entry in entries if str(getattr(entry, "type", "")) != "CPU"]
 
         def enable_entries(entries) -> None:
             for entry in entries:
@@ -268,9 +264,9 @@ def device_label(context, scene=None) -> str:
         try:
             devices = list(prefs.devices)
             if device == "GPU":
-                gpu_devices = [
-                    entry for entry in devices if entry.type != "CPU" and entry.use
-                ] or [entry for entry in devices if entry.type != "CPU"]
+                gpu_devices = [entry for entry in devices if entry.type != "CPU" and entry.use] or [
+                    entry for entry in devices if entry.type != "CPU"
+                ]
                 if gpu_devices:
                     name = gpu_devices[0].name.split("(", 1)[0].strip()
                     return f"{name} · GPU"

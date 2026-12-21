@@ -21,6 +21,7 @@ from ..importers import bootstrap
 from ..importers import cache as cache_core
 from ..importers import client as import_client
 from ..importers import errors as error_core
+from . import icons, style
 
 IMPORT_LABEL = "STEP / IGES CAD…"
 IMPORT_EXTENSIONS = (".step", ".stp", ".iges", ".igs")
@@ -122,7 +123,7 @@ def _draw_progress_overlay() -> None:
         )
         gpu.state.blend_set("ALPHA")
         shader.bind()
-        shader.uniform_float("color", (0.04, 0.05, 0.06, 0.88))
+        shader.uniform_float("color", style.hud_background())
         batch.draw(shader)
         fraction = float(_IMPORT_PROGRESS.get("fraction", 0.0))
         bar_w = (box_w - 32.0) * fraction
@@ -140,7 +141,7 @@ def _draw_progress_overlay() -> None:
                 ]
             },
         )
-        shader.uniform_float("color", (0.95, 0.55, 0.2, 1.0))
+        shader.uniform_float("color", style.hud_accent())
         bar.draw(shader)
         gpu.state.blend_set("NONE")
         blf.position(0, x + 16.0, y + 56.0, 0.0)
@@ -241,7 +242,9 @@ def show_import_error(context, exc: BaseException) -> dict[str, Any]:
         window_manager = getattr(context, "window_manager", None) or bpy.context.window_manager
         if window_manager is not None and not bpy.app.background:
             window_manager.popup_menu(
-                _draw_error_popup, title=str(data.get("title", "CAD import failed")), icon="ERROR"
+                _draw_error_popup,
+                title=str(data.get("title", "CAD import failed")),
+                icon=icons.icon("warning"),
             )
     except Exception:  # noqa: BLE001
         pass
@@ -299,9 +302,7 @@ def _material_base_name(name: str) -> str:
     return re.sub(r"\.\d{3}$", "", str(name or ""))
 
 
-def _mark_and_reuse_materials(
-    imported_objects: list[Any], existing_materials: list[Any]
-) -> None:
+def _mark_and_reuse_materials(imported_objects: list[Any], existing_materials: list[Any]) -> None:
     """Reuse existing CAD #RRGGBB materials and tag them with plinth_cad_colour."""
     existing_by_base: dict[str, Any] = {}
     for mat in existing_materials:
@@ -748,8 +749,10 @@ def import_cad_into_scene(
         raise FileNotFoundError(f"CAD file not found: {source}")
     if python is None:
         python = _ensure_worker_for_sync()
-    out_dir = Path(output_dir).expanduser() if output_dir else Path(
-        tempfile.mkdtemp(prefix="plinth-import-")
+    out_dir = (
+        Path(output_dir).expanduser()
+        if output_dir
+        else Path(tempfile.mkdtemp(prefix="plinth-import-"))
     )
     scene = getattr(context, "scene", None) or bpy.context.scene
     before_objects = set(list(scene.objects))
@@ -899,7 +902,6 @@ class ModalImportSession:
         }.get(stage, stage.title() or "Importing")
         _set_progress(stage, done, total, f"{label} {done}/{total}")
         _redraw_all()
-
 
     def _complete(self, response: dict[str, Any]) -> None:
         self.response = _import_glb_and_finalize(
@@ -1141,7 +1143,9 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
     def draw(self, context):
         layout = self.layout
         if self.filepath:
-            layout.label(text=f"File: {Path(self.filepath).name}", icon="FILE")
+            layout.label(
+                text=f"File: {Path(self.filepath).name}", icon=icons.icon("open_blend_label")
+            )
         level = max(0, min(3, int(self.quality_level)))
         col = layout.column(align=True)
         col.label(text=f"Quality: {QUALITY_LABELS[level]}")
@@ -1155,14 +1159,14 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
         sub = rules_row.row(align=True)
         sub.enabled = bool(self.apply_finish_rules)
         sub.prop(self, "rule_set", text="")
-        layout.prop(self, "advanced", icon="PREFERENCES")
+        layout.prop(self, "advanced", icon=icons.icon("advanced"))
         if self.advanced:
             box = layout.box()
             box.prop(self, "linear_mm")
             box.prop(self, "angular_deg")
         if _worker_python_or_none() is None:
             warn = layout.box()
-            warn.label(text="The CAD worker is not installed yet.", icon="ERROR")
+            warn.label(text="The CAD worker is not installed yet.", icon=icons.icon("warning"))
             warn.prop(self, "allow_worker_download")
 
     def _resolved_quality(self) -> str:
@@ -1190,7 +1194,6 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
         except Exception:  # noqa: BLE001
             pass
         _stop_progress_draw()
-
 
     def execute(self, context):
         filepath = str(self.filepath or "")
@@ -1327,7 +1330,7 @@ import_operator_classes: tuple[type[Any], ...] = (
 
 def _import_menu_callback(self, _context) -> None:
     layout = self.layout
-    layout.operator("plinth.import_cad", text=IMPORT_LABEL, icon="IMPORT")
+    layout.operator("plinth.import_cad", text=IMPORT_LABEL, icon=icons.icon("import"))
 
 
 def register_menu() -> None:
@@ -1355,13 +1358,3 @@ def unregister_menu() -> None:
 
 def import_menu_labels() -> tuple[str, ...]:
     return (IMPORT_LABEL,)
-
-
-
-
-
-
-
-
-
-

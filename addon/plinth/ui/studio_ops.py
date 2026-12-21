@@ -10,6 +10,7 @@ import bpy
 
 from ..core import compat as compat_core
 from ..core import studio as studio_core
+from . import icons
 
 
 def _view3d_override() -> dict[str, Any] | None:
@@ -123,7 +124,9 @@ class PLINTH_OT_show_warnings(bpy.types.Operator):
                 window_manager = context.window_manager
                 if window_manager is not None:
                     window_manager.popup_menu(
-                        _draw_file_warnings, title="Plinth file warnings", icon="ERROR"
+                        _draw_file_warnings,
+                        title="Plinth file warnings",
+                        icon=icons.icon("warning"),
                     )
             except Exception:  # noqa: BLE001
                 pass

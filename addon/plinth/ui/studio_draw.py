@@ -13,7 +13,7 @@ from ..core import colour as colour_core
 from ..core import compat as compat_core
 from ..core import inspector as inspector_core
 from ..core import studio as studio_core
-from . import defaults, finish_inspector, theme
+from . import defaults, finish_inspector, style
 
 _FONT_ID = 0
 
@@ -92,12 +92,12 @@ def _text_width(text: str, size: float) -> float:
 
 
 def _draw_empty_state(text: str, x: float, y: float, scale: float) -> None:
-    _text(text, x, y, 12.0 * scale, theme.PANEL_MUTED)
+    _text(text, x, y, 12.0 * scale, style.panel_muted())
 
 
 def _draw_panel_frame(width: float, height: float) -> None:
-    _rect(0.0, 0.0, width, height, theme.PANEL_BACKGROUND)
-    _rect(0.0, height - 1.0, width, 1.0, theme.PANEL_BORDER)
+    _rect(0.0, 0.0, width, height, style.panel_background())
+    _rect(0.0, height - 1.0, width, 1.0, style.panel_border())
 
 
 def scene_tree_objects(scene) -> list:
@@ -125,7 +125,7 @@ def _draw_left_panel(context, width: float, height: float, scale: float) -> None
 def _draw_left_panel_simple(context, width: float, height: float, scale: float) -> None:
     _draw_panel_frame(width, height)
     pad = 16.0 * scale
-    _text("Library", pad, height - pad - 12.0 * scale, 15.0 * scale, theme.PANEL_HEADING)
+    _text("Library", pad, height - pad - 12.0 * scale, 15.0 * scale, style.panel_heading())
 
     tab_y = height - pad - 46.0 * scale
     tab_size = 11.0 * scale
@@ -134,15 +134,17 @@ def _draw_left_panel_simple(context, width: float, height: float, scale: float) 
         label_w = _text_width(label, tab_size)
         tab_w = label_w + 12.0 * scale
         if index == 0:
-            _rect(x - 4.0 * scale, tab_y - 5.0 * scale, tab_w, 22.0 * scale, theme.PANEL_TAB_ACTIVE)
+            _rect(
+                x - 4.0 * scale, tab_y - 5.0 * scale, tab_w, 22.0 * scale, style.panel_tab_active()
+            )
             _rect(
                 x - 4.0 * scale,
                 tab_y - 6.0 * scale,
                 tab_w,
                 2.0 * scale,
-                theme.PANEL_TAB_UNDERLINE,
+                style.panel_tab_underline(),
             )
-        color = theme.PANEL_HEADING if index == 0 else theme.PANEL_TEXT
+        color = style.panel_heading() if index == 0 else style.panel_text()
         _text(label, x + 2.0 * scale, tab_y, tab_size, color)
         x += tab_w + 4.0 * scale
 
@@ -152,8 +154,8 @@ def _draw_left_panel_simple(context, width: float, height: float, scale: float) 
 
     # Scene tree: live list of the objects in the scene.
     tree_top = min(content_y - 18.0 * scale, height * 0.42)
-    _rect(pad, tree_top, width - 2.0 * pad, 1.0, theme.PANEL_BORDER)
-    _text("Scene tree", pad, tree_top - 24.0 * scale, 13.0 * scale, theme.PANEL_HEADING)
+    _rect(pad, tree_top, width - 2.0 * pad, 1.0, style.panel_border())
+    _text("Scene tree", pad, tree_top - 24.0 * scale, 13.0 * scale, style.panel_heading())
     try:
         objects = scene_tree_objects(context.scene)
     except Exception:  # noqa: BLE001
@@ -177,9 +179,9 @@ def _draw_left_panel_simple(context, width: float, height: float, scale: float) 
                 y - 4.0 * scale,
                 width - 2.0 * pad + 8.0 * scale,
                 row_h,
-                theme.PANEL_ROW_BACKGROUND,
+                style.panel_row_background(),
             )
-        _text(obj.name, pad + 4.0 * scale, y, 11.0 * scale, theme.PANEL_TEXT)
+        _text(obj.name, pad + 4.0 * scale, y, 11.0 * scale, style.panel_text())
         y -= row_h
 
 
@@ -201,49 +203,53 @@ def _draw_inspector_item(item, height: float, scale: float) -> None:
     baseline = y_bottom + (h - text_size * 0.72) * 0.5
     pad = 6.0 * scale
     if item.kind == inspector_core.ITEM_NOTE:
-        _text(_fit_text(item.text, text_size, w), x, baseline, text_size, theme.PANEL_MUTED)
+        _text(_fit_text(item.text, text_size, w), x, baseline, text_size, style.panel_muted())
         return
     if item.kind == inspector_core.ITEM_LABEL:
-        _text(_fit_text(item.text, 12.0 * scale, w), x, baseline, 12.0 * scale, theme.PANEL_HEADING)
+        _text(
+            _fit_text(item.text, 12.0 * scale, w), x, baseline, 12.0 * scale, style.panel_heading()
+        )
         return
     if item.kind == inspector_core.ITEM_DISCLOSURE:
-        _text(item.text, x, baseline, text_size, theme.PANEL_HEADING)
+        _text(item.text, x, baseline, text_size, style.panel_heading())
         return
     if item.kind == inspector_core.ITEM_BUTTON:
-        _rect(x, y_bottom, w, h, theme.INSPECTOR_BUTTON)
-        _rect(x, y_bottom, w, 1.0, theme.INSPECTOR_BUTTON_BORDER)
-        _rect(x, y_bottom + h - 1.0, w, 1.0, theme.INSPECTOR_BUTTON_BORDER)
-        _rect(x, y_bottom, 1.0, h, theme.INSPECTOR_BUTTON_BORDER)
-        _rect(x + w - 1.0, y_bottom, 1.0, h, theme.INSPECTOR_BUTTON_BORDER)
+        _rect(x, y_bottom, w, h, style.inspector_button())
+        _rect(x, y_bottom, w, 1.0, style.inspector_button_border())
+        _rect(x, y_bottom + h - 1.0, w, 1.0, style.inspector_button_border())
+        _rect(x, y_bottom, 1.0, h, style.inspector_button_border())
+        _rect(x + w - 1.0, y_bottom, 1.0, h, style.inspector_button_border())
         text_w = _text_width(item.text, text_size)
-        _text(item.text, x + max(pad, (w - text_w) * 0.5), baseline, text_size, theme.PANEL_HEADING)
+        _text(
+            item.text, x + max(pad, (w - text_w) * 0.5), baseline, text_size, style.panel_heading()
+        )
         return
     if item.kind == inspector_core.ITEM_TYPE:
-        _rect(x, y_bottom, w, h, theme.INSPECTOR_ROW_BACKGROUND)
-        _text("Type", x + pad, baseline, text_size, theme.PANEL_MUTED)
+        _rect(x, y_bottom, w, h, style.inspector_row_background())
+        _text("Type", x + pad, baseline, text_size, style.panel_muted())
         value = _fit_text(item.text + " \u25be", text_size, w * 0.6)
         _text(
             value,
             x + w - _text_width(value, text_size) - pad,
             baseline,
             text_size,
-            theme.PANEL_HEADING,
+            style.panel_heading(),
         )
         return
     if item.kind != inspector_core.ITEM_CONTROL or item.control is None:
         return
     control = item.control
-    value_color = theme.PANEL_MUTED if control.read_only else theme.PANEL_HEADING
+    value_color = style.panel_muted() if control.read_only else style.panel_heading()
     # Row backgrounds are painted first so the label text stays visible on top.
     if control.kind == inspector_core.CONTROL_SLIDER and not control.read_only:
-        _rect(x, y_bottom, w, h, theme.INSPECTOR_ROW_BACKGROUND)
+        _rect(x, y_bottom, w, h, style.inspector_row_background())
         fraction = inspector_core.slider_fraction(control)
         if fraction > 0.0:
-            _rect(x, y_bottom, max(1.0, w * fraction), h, theme.INSPECTOR_SLIDER_FILL)
+            _rect(x, y_bottom, max(1.0, w * fraction), h, style.inspector_slider_fill())
     elif control.kind == inspector_core.CONTROL_CHOICE:
-        _rect(x, y_bottom, w, h, theme.INSPECTOR_ROW_BACKGROUND)
+        _rect(x, y_bottom, w, h, style.inspector_row_background())
     label = _fit_text(control.label, text_size, w * 0.5)
-    _text(label, x + pad, baseline, text_size, theme.PANEL_TEXT)
+    _text(label, x + pad, baseline, text_size, style.panel_text())
     if control.kind == inspector_core.CONTROL_SLIDER:
         value = _fit_text(control.text, text_size, w * 0.45)
         _text(value, x + w - _text_width(value, text_size) - pad, baseline, text_size, value_color)
@@ -261,10 +267,10 @@ def _draw_inspector_item(item, height: float, scale: float) -> None:
             1.0,
         )
         _rect(sx, sy, swatch_w, swatch_h, display)
-        _rect(sx, sy, swatch_w, 1.0, theme.INSPECTOR_SWATCH_BORDER)
-        _rect(sx, sy + swatch_h - 1.0, swatch_w, 1.0, theme.INSPECTOR_SWATCH_BORDER)
-        _rect(sx, sy, 1.0, swatch_h, theme.INSPECTOR_SWATCH_BORDER)
-        _rect(sx + swatch_w - 1.0, sy, 1.0, swatch_h, theme.INSPECTOR_SWATCH_BORDER)
+        _rect(sx, sy, swatch_w, 1.0, style.inspector_swatch_border())
+        _rect(sx, sy + swatch_h - 1.0, swatch_w, 1.0, style.inspector_swatch_border())
+        _rect(sx, sy, 1.0, swatch_h, style.inspector_swatch_border())
+        _rect(sx + swatch_w - 1.0, sy, 1.0, swatch_h, style.inspector_swatch_border())
         if not control.read_only:
             value = _fit_text(control.text, text_size, w - swatch_w - 3.0 * pad)
             _text(
@@ -279,12 +285,12 @@ def _draw_inspector_item(item, height: float, scale: float) -> None:
         box = 14.0 * scale
         bx = x + w - box
         by = y_bottom + (h - box) * 0.5
-        fill = theme.INSPECTOR_SLIDER_FILL if control.value else theme.INSPECTOR_ROW_BACKGROUND
+        fill = style.inspector_slider_fill() if control.value else style.inspector_row_background()
         _rect(bx, by, box, box, fill)
-        _rect(bx, by, box, 1.0, theme.INSPECTOR_BUTTON_BORDER)
-        _rect(bx, by + box - 1.0, box, 1.0, theme.INSPECTOR_BUTTON_BORDER)
-        _rect(bx, by, 1.0, box, theme.INSPECTOR_BUTTON_BORDER)
-        _rect(bx + box - 1.0, by, 1.0, box, theme.INSPECTOR_BUTTON_BORDER)
+        _rect(bx, by, box, 1.0, style.inspector_button_border())
+        _rect(bx, by + box - 1.0, box, 1.0, style.inspector_button_border())
+        _rect(bx, by, 1.0, box, style.inspector_button_border())
+        _rect(bx + box - 1.0, by, 1.0, box, style.inspector_button_border())
         value = _fit_text(control.text, text_size, w * 0.3)
         _text(value, bx - _text_width(value, text_size) - pad, baseline, text_size, value_color)
         return
@@ -295,13 +301,13 @@ def _draw_inspector_item(item, height: float, scale: float) -> None:
 def _draw_right_panel(context, width: float, height: float, scale: float) -> None:
     _draw_panel_frame(width, height)
     pad = 16.0 * scale
-    _text("Inspector", pad, height - pad - 12.0 * scale, 15.0 * scale, theme.PANEL_HEADING)
+    _text("Inspector", pad, height - pad - 12.0 * scale, 15.0 * scale, style.panel_heading())
 
     model = finish_inspector.build_model(context)
     heading_y = height - pad - 52.0 * scale
-    _text(model.object_heading, pad, heading_y, 15.0 * scale, theme.PANEL_HEADING)
-    _text(model.section, pad, heading_y - 28.0 * scale, 12.0 * scale, theme.PANEL_TEXT)
-    _rect(pad, heading_y - 42.0 * scale, width - 2.0 * pad, 1.0, theme.PANEL_BORDER)
+    _text(model.object_heading, pad, heading_y, 15.0 * scale, style.panel_heading())
+    _text(model.section, pad, heading_y - 28.0 * scale, 12.0 * scale, style.panel_text())
+    _rect(pad, heading_y - 42.0 * scale, width - 2.0 * pad, 1.0, style.panel_border())
 
     items = inspector_core.layout(model, width, height, scale)
     if not items:
@@ -319,27 +325,27 @@ def _draw_bottom_bar(context, width: float, height: float, scale: float) -> None
     for index, title in enumerate((studio_core.SHOTS_TITLE, studio_core.VARIANTS_TITLE)):
         x = pad + index * middle
         title_w = _text_width(title, 14.0 * scale)
-        _text(title, x, row_y, 14.0 * scale, theme.PANEL_HEADING)
-        _text(">", x + title_w + 8.0 * scale, row_y, 14.0 * scale, theme.PANEL_MUTED)
+        _text(title, x, row_y, 14.0 * scale, style.panel_heading())
+        _text(">", x + title_w + 8.0 * scale, row_y, 14.0 * scale, style.panel_muted())
         # Disabled "+" button placeholder.
         button_x = x + title_w + 28.0 * scale
         button_y = row_y - 3.0 * scale
         button_w = 20.0 * scale
         button_h = 20.0 * scale
-        _rect(button_x, button_y, button_w, button_h, theme.PANEL_ROW_BACKGROUND)
-        _rect(button_x, button_y, button_w, 1.0, theme.DISABLED_BORDER)
-        _rect(button_x, button_y + button_h - 1.0, button_w, 1.0, theme.DISABLED_BORDER)
-        _rect(button_x, button_y, 1.0, button_h, theme.DISABLED_BORDER)
-        _rect(button_x + button_w - 1.0, button_y, 1.0, button_h, theme.DISABLED_BORDER)
+        _rect(button_x, button_y, button_w, button_h, style.panel_row_background())
+        _rect(button_x, button_y, button_w, 1.0, style.disabled_border())
+        _rect(button_x, button_y + button_h - 1.0, button_w, 1.0, style.disabled_border())
+        _rect(button_x, button_y, 1.0, button_h, style.disabled_border())
+        _rect(button_x + button_w - 1.0, button_y, 1.0, button_h, style.disabled_border())
         plus_size = 13.0 * scale
-        _text("+", button_x + 7.0 * scale, button_y + 4.0 * scale, plus_size, theme.DISABLED_TEXT)
+        _text("+", button_x + 7.0 * scale, button_y + 4.0 * scale, plus_size, style.disabled_text())
         if height > 70.0 * scale:
             _text(
                 studio_core.EMPTY_STATE_TEXT,
                 x,
                 row_y - 24.0 * scale,
                 11.0 * scale,
-                theme.PANEL_MUTED,
+                style.panel_muted(),
             )
 
 
@@ -364,8 +370,8 @@ def _draw_hud(context, width: float, height: float, scale: float) -> None:
     box_h = 26.0 * scale
     x = 16.0 * scale
     y = height - 14.0 * scale - box_h
-    _rect(x, y, box_w, box_h, theme.HUD_BACKGROUND)
-    _text(text, x + pad, y + 7.0 * scale, text_size, theme.HUD_TEXT)
+    _rect(x, y, box_w, box_h, style.hud_background())
+    _text(text, x + pad, y + 7.0 * scale, text_size, style.hud_text())
 
 
 def _draw_engine_banner(context, width: float, height: float, scale: float) -> None:
@@ -383,9 +389,9 @@ def _draw_engine_banner(context, width: float, height: float, scale: float) -> N
     box_h = 28.0 * scale
     x = (width - box_w) * 0.5
     y = height - 18.0 * scale - box_h
-    _rect(x, y, box_w, box_h, theme.HUD_BACKGROUND)
-    _rect(x, y, box_w, 1.0 * scale, theme.PANEL_TAB_UNDERLINE)
-    _text(text, x + pad, y + 8.0 * scale, text_size, theme.HUD_TEXT)
+    _rect(x, y, box_w, box_h, style.hud_background())
+    _rect(x, y, box_w, 1.0 * scale, style.panel_tab_underline())
+    _text(text, x + pad, y + 8.0 * scale, text_size, style.hud_text())
 
 
 def draw_studio_overlay() -> None:

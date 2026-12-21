@@ -868,7 +868,7 @@ def reload_favourites() -> set[str]:
 def _swatch_preview_pixels(hex_colour: str, size: int = 64) -> list[float]:
     """Return ``size*size`` RGBA floats: a soft vertical shade of ``hex_colour``."""
     try:
-        r, g, b, _a = colour_core.hex_to_linear_rgba(hex_colour or "#808080")
+        r, g, b, _a = colour_core.hex_to_linear_rgba(hex_colour or colour_core.DEFAULT_HEX)
     except ValueError:
         r, g, b = 0.5, 0.5, 0.5
 

@@ -39,9 +39,7 @@ class PLINTH_OT_apply_studio_preset(bpy.types.Operator):
 
     bl_idname = "plinth.apply_studio_preset"
     bl_label = "Apply Studio Preset"
-    bl_description = (
-        "Replace the lighting rig with this studio preset, auto-scaled to the model"
-    )
+    bl_description = "Replace the lighting rig with this studio preset, auto-scaled to the model"
     bl_options = {"REGISTER", "UNDO"}
 
     preset_id: bpy.props.StringProperty(name="Preset", default="clean_white")  # type: ignore[valid-type]

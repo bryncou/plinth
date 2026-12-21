@@ -13,7 +13,7 @@ import bpy
 
 from ..core import compat as compat_core
 from ..core import studio as studio_core
-from . import defaults, finish_inspector, studio_draw, theme
+from . import defaults, finish_inspector, icons, studio_draw, style
 
 _OVERRIDE = None
 _TEMPLATE_ACTIVE = False
@@ -93,9 +93,7 @@ _TEMPLATE_STARTUP = (
 
 def _same_file(a: str, b: Path) -> bool:
     try:
-        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(
-            os.path.abspath(str(b))
-        )
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(str(b)))
     except Exception:  # noqa: BLE001
         return False
 
@@ -177,20 +175,20 @@ class PLINTH_GGT_navigation(bpy.types.GizmoGroup):
         gizmo.target_set_operator(operator_id)
         gizmo.icon = icon
         gizmo.draw_options = {"BACKDROP", "OUTLINE"}
-        gizmo.color = theme.GIZMO_COLOR[:3]
-        gizmo.alpha = theme.GIZMO_ALPHA
-        gizmo.backdrop_fill_alpha = theme.GIZMO_BACKDROP_FILL_ALPHA
-        gizmo.color_highlight = theme.GIZMO_COLOR_HIGHLIGHT[:3]
-        gizmo.alpha_highlight = theme.GIZMO_ALPHA_HIGHLIGHT
+        gizmo.color = style.gizmo_color()[:3]
+        gizmo.alpha = style.GIZMO_ALPHA
+        gizmo.backdrop_fill_alpha = style.GIZMO_BACKDROP_FILL_ALPHA
+        gizmo.color_highlight = style.gizmo_color_highlight()[:3]
+        gizmo.alpha_highlight = style.GIZMO_ALPHA_HIGHLIGHT
         gizmo.use_tooltip = True
-        gizmo.line_width = theme.GIZMO_LINE_WIDTH
-        gizmo.scale_basis = theme.GIZMO_SCALE_BASIS
+        gizmo.line_width = style.gizmo_line_width()
+        gizmo.scale_basis = style.GIZMO_SCALE_BASIS
         return gizmo
 
     def setup(self, context):
-        self.zoom_in = self._make_button("plinth.zoom_in", "ZOOM_IN")
-        self.zoom_out = self._make_button("plinth.zoom_out", "ZOOM_OUT")
-        self.frame_all = self._make_button("plinth.frame_all", "HOME")
+        self.zoom_in = self._make_button("plinth.zoom_in", icons.icon("zoom_in"))
+        self.zoom_out = self._make_button("plinth.zoom_out", icons.icon("zoom_out"))
+        self.frame_all = self._make_button("plinth.frame_all", icons.icon("frame_all"))
 
     def draw_prepare(self, context):
         region = context.region
@@ -213,12 +211,18 @@ class PLINTH_MT_app(bpy.types.Menu):
     def draw(self, context):
         layout = self.layout
         if is_studio_mode():
-            layout.operator("plinth.open_in_blender", text="Open in Blender", icon="BLENDER")
+            layout.operator(
+                "plinth.open_in_blender", text="Open in Blender", icon=icons.icon("open_in_blender")
+            )
         else:
-            layout.operator("plinth.back_to_studio", text="Back to Studio", icon="HOME")
+            layout.operator(
+                "plinth.back_to_studio", text="Back to Studio", icon=icons.icon("back_to_studio")
+            )
         layout.separator()
         layout.operator("plinth.studio_defaults", text="Studio Defaults")
-        layout.operator("plinth.open_studio", text="Open Plinth Studio", icon="FILE_NEW")
+        layout.operator(
+            "plinth.open_studio", text="Open Plinth Studio", icon=icons.icon("open_studio")
+        )
 
 
 class PLINTH_MT_project(bpy.types.Menu):
@@ -230,14 +234,16 @@ class PLINTH_MT_project(bpy.types.Menu):
     def draw(self, context):
         layout = self.layout
         layout.operator_context = "INVOKE_AREA"
-        layout.operator("plinth.open_blend", text=compat_core.OPEN_BLEND_LABEL, icon="FILE_FOLDER")
+        layout.operator(
+            "plinth.open_blend", text=compat_core.OPEN_BLEND_LABEL, icon=icons.icon("open_blend")
+        )
         layout.operator("wm.append", text=compat_core.APPEND_BLEND_LABEL)
-        layout.operator("wm.save_mainfile", text="Save", icon="FILE_TICK")
+        layout.operator("wm.save_mainfile", text="Save", icon=icons.icon("save"))
         layout.operator("wm.save_as_mainfile", text="Save As...")
         layout.operator(
             "plinth.save_as_package",
             text=compat_core.SAVE_AS_PACKAGE_LABEL,
-            icon="FILE_TICK",
+            icon=icons.icon("save_package"),
         )
         layout.separator()
         try:
@@ -245,15 +251,19 @@ class PLINTH_MT_project(bpy.types.Menu):
                 layout.operator(
                     "plinth.switch_to_cycles",
                     text=compat_core.SWITCH_TO_CYCLES_LABEL,
-                    icon="ERROR",
+                    icon=icons.icon("switch_to_cycles"),
                 )
                 layout.separator()
         except Exception:  # noqa: BLE001
             pass
         if is_studio_mode():
-            layout.operator("plinth.open_in_blender", text="Open in Blender", icon="BLENDER")
+            layout.operator(
+                "plinth.open_in_blender", text="Open in Blender", icon=icons.icon("open_in_blender")
+            )
         else:
-            layout.operator("plinth.back_to_studio", text="Back to Studio", icon="HOME")
+            layout.operator(
+                "plinth.back_to_studio", text="Back to Studio", icon=icons.icon("back_to_studio")
+            )
 
 
 class PLINTH_HT_topbar(bpy.types.Header):
@@ -276,17 +286,19 @@ class PLINTH_HT_topbar(bpy.types.Header):
         row.menu("PLINTH_MT_project", text="Project")
         row.menu("TOPBAR_MT_file_import", text="Import")
         row.separator(type="LINE")
-        row.operator("plinth.select", text="Select", icon="RESTRICT_SELECT_OFF")
-        row.operator("plinth.move", text="Move", icon="OBJECT_ORIGIN")
-        row.operator("plinth.place_highlight", text="Place Highlight", icon="LIGHT_SUN")
-        row.operator("plinth.frame_all", text="Frame", icon="ZOOM_ALL")
+        row.operator("plinth.select", text="Select", icon=icons.icon("select"))
+        row.operator("plinth.move", text="Move", icon=icons.icon("move"))
+        row.operator(
+            "plinth.place_highlight", text="Place Highlight", icon=icons.icon("place_highlight")
+        )
+        row.operator("plinth.frame_all", text="Frame", icon=icons.icon("frame_all"))
         try:
             if context is not None and context.scene.render.engine != "CYCLES":
                 row.separator(type="LINE")
                 row.operator(
                     "plinth.switch_to_cycles",
                     text=compat_core.SWITCH_TO_CYCLES_LABEL,
-                    icon="ERROR",
+                    icon=icons.icon("switch_to_cycles"),
                 )
         except Exception:  # noqa: BLE001
             pass
@@ -299,7 +311,7 @@ class PLINTH_HT_topbar(bpy.types.Header):
                     row.operator(
                         "plinth.show_warnings",
                         text=compat_core.warning_button_label(warning_count),
-                        icon="ERROR",
+                        icon=icons.icon("warning"),
                     )
         except Exception:  # noqa: BLE001
             pass
@@ -308,8 +320,8 @@ class PLINTH_HT_topbar(bpy.types.Header):
     def _draw_right(layout) -> None:
         row = layout.row()
         row.alignment = "RIGHT"
-        row.operator("wm.search_menu", text="Search", icon="VIEWZOOM")
-        row.operator("render.render", text="Render", icon="RENDER_STILL")
+        row.operator("wm.search_menu", text="Search", icon=icons.icon("search"))
+        row.operator("render.render", text="Render", icon=icons.icon("render"))
 
 
 class PLINTH_HT_view3d_header(bpy.types.Header):
@@ -516,9 +528,7 @@ def _apply_area_with_context(window, screen, area, callback) -> None:
     region = next((item for item in area.regions if item.type == "WINDOW"), None)
     try:
         if window is not None and not bpy.app.background:
-            with bpy.context.temp_override(
-                window=window, screen=screen, area=area, region=region
-            ):
+            with bpy.context.temp_override(window=window, screen=screen, area=area, region=region):
                 callback()
         else:
             callback()
@@ -745,7 +755,9 @@ def _menu_back_to_studio(self, context) -> None:
     if _TEMPLATE_ACTIVE and not _STUDIO_MODE:
         layout = self.layout
         layout.separator()
-        layout.operator("plinth.back_to_studio", text="Back to Studio", icon="HOME")
+        layout.operator(
+            "plinth.back_to_studio", text="Back to Studio", icon=icons.icon("back_to_studio")
+        )
 
 
 def _append_stock_menu() -> None:

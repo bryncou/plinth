@@ -21,6 +21,7 @@ import bpy
 
 from ..core import drops as drops_core
 from ..core import rules as rules_core
+from . import icons
 
 PRESET_SUBDIR = rules_core.PRESET_FOLDER
 SCENE_RULE_SET_KEY = "plinth_rules_set"
@@ -896,17 +897,25 @@ class PLINTH_MT_finish_rules_presets(bpy.types.Menu):
             op = layout.operator(
                 PLINTH_OT_finish_rules_preset_load.bl_idname,
                 text=rules_core.rule_summary(rule_set),
-                icon="CHECKMARK" if rule_set.name == active else "NONE",
+                icon=icons.icon("rule_set_active")
+                if rule_set.name == active
+                else icons.icon("rule_set_inactive"),
             )
             op.name = rule_set.name
         for warning in warnings:
-            layout.label(text=warning, icon="ERROR")
+            layout.label(text=warning, icon=icons.icon("warning"))
         layout.separator()
         layout.operator(
-            PLINTH_OT_finish_rules_preset_add.bl_idname, text="Save Preset\u2026", icon="PRESET_NEW"
+            PLINTH_OT_finish_rules_preset_add.bl_idname,
+            text="Save Preset\u2026",
+            icon=icons.icon("preset_new"),
         )
-        layout.operator(PLINTH_OT_finish_rules_export.bl_idname, text="Export\u2026", icon="EXPORT")
-        layout.operator(PLINTH_OT_finish_rules_import.bl_idname, text="Import\u2026", icon="IMPORT")
+        layout.operator(
+            PLINTH_OT_finish_rules_export.bl_idname, text="Export\u2026", icon=icons.icon("export")
+        )
+        layout.operator(
+            PLINTH_OT_finish_rules_import.bl_idname, text="Import\u2026", icon=icons.icon("import")
+        )
 
 
 class PLINTH_PT_finish_rules(bpy.types.Panel):
@@ -924,48 +933,57 @@ class PLINTH_PT_finish_rules(bpy.types.Panel):
         active = current_rule_set(scene)
         row = layout.row(align=True)
         row.prop(scene, "plinth_rule_set", text="Rule Set")
-        row.menu(PLINTH_MT_finish_rules_presets.bl_idname, text="", icon="PRESET")
+        row.menu(PLINTH_MT_finish_rules_presets.bl_idname, text="", icon=icons.icon("preset"))
         box = layout.box()
         if not active.rules:
-            box.label(text="No rules in this set", icon="INFO")
+            box.label(text="No rules in this set", icon=icons.icon("info"))
         for index, rule in enumerate(active.rules):
             line = box.row(align=True)
             op = line.operator(
                 PLINTH_OT_finish_rules_toggle.bl_idname,
                 text="",
-                icon="CHECKBOX_HLT" if rule.enabled else "CHECKBOX_DEHLT",
+                icon=icons.icon("rule_enabled") if rule.enabled else icons.icon("rule_disabled"),
                 emboss=False,
             )
             op.index = index
             line.label(text=f"{rule.pattern} \u2192 {rule.target}")
             remove = line.operator(
-                PLINTH_OT_finish_rules_remove.bl_idname, text="", icon="X", emboss=False
+                PLINTH_OT_finish_rules_remove.bl_idname,
+                text="",
+                icon=icons.icon("remove"),
+                emboss=False,
             )
             remove.index = index
         row = layout.row(align=True)
-        row.operator(PLINTH_OT_finish_rules_add.bl_idname, text="Add Rule", icon="ADD")
+        row.operator(PLINTH_OT_finish_rules_add.bl_idname, text="Add Rule", icon=icons.icon("add"))
         row.operator(
-            PLINTH_OT_finish_rules_apply.bl_idname, text="Apply Rules Now", icon="FILE_REFRESH"
+            PLINTH_OT_finish_rules_apply.bl_idname,
+            text="Apply Rules Now",
+            icon=icons.icon("apply_rules"),
         )
         row = layout.row(align=True)
         force = row.operator(
-            PLINTH_OT_finish_rules_apply.bl_idname, text="Force Apply (Locked Too)", icon="UNLOCKED"
+            PLINTH_OT_finish_rules_apply.bl_idname,
+            text="Force Apply (Locked Too)",
+            icon=icons.icon("unlocked"),
         )
         force.force = True
         row = layout.row(align=True)
         lock = row.operator(
-            PLINTH_OT_finish_rules_lock.bl_idname, text="Lock Selected", icon="LOCKED"
+            PLINTH_OT_finish_rules_lock.bl_idname, text="Lock Selected", icon=icons.icon("locked")
         )
         lock.mode = "LOCK"
         unlock = row.operator(
-            PLINTH_OT_finish_rules_lock.bl_idname, text="Unlock Selected", icon="UNLOCKED"
+            PLINTH_OT_finish_rules_lock.bl_idname,
+            text="Unlock Selected",
+            icon=icons.icon("unlocked"),
         )
         unlock.mode = "UNLOCK"
         report = last_report(scene)
         if report:
-            layout.label(text=rule_summary_text(report), icon="INFO")
+            layout.label(text=rule_summary_text(report), icon=icons.icon("info"))
             for warning in list(report.get("warnings") or [])[:3]:
-                layout.label(text=warning, icon="ERROR")
+                layout.label(text=warning, icon=icons.icon("warning"))
 
 
 # ---------------------------------------------------------------------------

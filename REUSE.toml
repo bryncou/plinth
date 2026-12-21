@@ -24,6 +24,7 @@ path = [
     "addon/plinth/assets/finishes.blend",
     "addon/plinth/assets/lighting.blend",
     "addon/plinth/assets/blender_assets.cats.txt",
+    "addon/plinth/assets/icons/*.png",
     "addon/plinth/assets/thumbnails/*.png",
     "addon/plinth/assets/thumbnails/lighting/*.png",
     "tests/compat/fixtures/stock_scene.blend",

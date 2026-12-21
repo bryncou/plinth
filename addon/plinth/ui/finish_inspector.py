@@ -22,7 +22,7 @@ from ..core import compat as compat_core
 from ..core import finishes as core
 from ..core import inspector as inspector_core
 from ..core import studio as studio_core
-from . import finish_builder
+from . import finish_builder, icons
 
 # Plain Blender Principled controls: (key, label, Principled socket, kind).
 # ``gloss`` is derived from Roughness so designers see the same 0-100 gloss scale as a Finish.
@@ -691,7 +691,7 @@ def popup_type_menu(context) -> bool:
                 depress=finish_type is current,
             ).type = finish_type.name
 
-    context.window_manager.popup_menu(draw, title="Finish type", icon="NONE")
+    context.window_manager.popup_menu(draw, title="Finish type", icon=icons.icon("none"))
     return True
 
 
@@ -710,7 +710,7 @@ def popup_choice_menu(context, item) -> bool:
             operator.key = control.key
             operator.choice = str(key)
 
-    context.window_manager.popup_menu(draw, title=control.label, icon="NONE")
+    context.window_manager.popup_menu(draw, title=control.label, icon=icons.icon("none"))
     return True
 
 
@@ -793,8 +793,7 @@ def panel_hit(context, mouse_x: float, mouse_y: float) -> dict[str, Any] | None:
     if right is None:
         return None
     if not (
-        right.x <= mouse_x < right.x + right.width
-        and right.y <= mouse_y < right.y + right.height
+        right.x <= mouse_x < right.x + right.width and right.y <= mouse_y < right.y + right.height
     ):
         return None
     region = next((item for item in right.regions if item.type == "WINDOW"), None)

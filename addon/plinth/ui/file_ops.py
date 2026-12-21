@@ -12,6 +12,7 @@ import bpy
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
 from ..core import compat as compat_core
+from . import icons
 
 _FILE_MENU_FUNC: Any = None
 
@@ -98,10 +99,14 @@ file_operator_classes: tuple[type[Any], ...] = (
 def _file_menu_callback(self, _context) -> None:
     layout = self.layout
     layout.separator()
-    layout.operator("plinth.open_blend", text=compat_core.OPEN_BLEND_LABEL, icon="FILE_FOLDER")
+    layout.operator(
+        "plinth.open_blend", text=compat_core.OPEN_BLEND_LABEL, icon=icons.icon("open_blend")
+    )
     layout.operator("wm.append", text=compat_core.APPEND_BLEND_LABEL)
     layout.operator(
-        "plinth.save_as_package", text=compat_core.SAVE_AS_PACKAGE_LABEL, icon="FILE_TICK"
+        "plinth.save_as_package",
+        text=compat_core.SAVE_AS_PACKAGE_LABEL,
+        icon=icons.icon("save_package"),
     )
 
 

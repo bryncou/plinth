@@ -11,6 +11,7 @@ import bpy
 from ..core import inspector as inspector_core
 from ..core import lighting as core
 from ..core import studio as studio_core
+from . import icons
 from . import lighting_builder as builder
 
 GROUND_COLOUR_CHOICES: tuple[tuple[str, str], ...] = (
@@ -66,16 +67,30 @@ def _lightmix_controls(scene, active_key: str | None) -> list[inspector_core.Ins
         ev = builder.softbox_ev(obj)
         if obj.name != active_key:
             controls.append(
-                _slider(f"light:{obj.name}:ev", label, ev, core.EV_MIN, core.EV_MAX,
-                        core.EV_STEP, f"{ev:.2f} EV")
+                _slider(
+                    f"light:{obj.name}:ev",
+                    label,
+                    ev,
+                    core.EV_MIN,
+                    core.EV_MAX,
+                    core.EV_STEP,
+                    f"{ev:.2f} EV",
+                )
             )
         controls.append(_toggle(f"light:{obj.name}:on", f"{label} on", not obj.hide_render))
     world = getattr(scene, "world", None)
     if world is not None and world.get(core.KEY_BACKDROP):
         backdrop_ev = float(world.get(core.KEY_BACKDROP_EV, 0.0) or 0.0)
         controls.append(
-            _slider("backdrop:ev", "Backdrop", backdrop_ev, core.EV_MIN, core.EV_MAX,
-                    core.EV_STEP, f"{backdrop_ev:.2f} EV")
+            _slider(
+                "backdrop:ev",
+                "Backdrop",
+                backdrop_ev,
+                core.EV_MIN,
+                core.EV_MAX,
+                core.EV_STEP,
+                f"{backdrop_ev:.2f} EV",
+            )
         )
         controls.append(_toggle("backdrop:on", "Backdrop on", builder.backdrop_on(scene)))
     return controls
@@ -95,14 +110,42 @@ def _softbox_model(context, obj) -> inspector_core.InspectorModel:
     spread_deg = math.degrees(float(getattr(light, "spread", math.radians(120.0))))
     ev = builder.softbox_ev(obj)
     controls: list[inspector_core.InspectorControl] = [
-        _slider(f"light:{name}:ev", "Brightness", ev, core.EV_MIN, core.EV_MAX,
-                core.EV_STEP, f"{ev:.2f} EV"),
-        _slider(f"light:{name}:size", "Size", size_mm, core.SIZE_MM_MIN, core.SIZE_MM_MAX,
-                5.0, f"{size_mm:.0f} mm"),
-        _slider(f"light:{name}:kelvin", "Kelvin", kelvin, core.TEMPERATURE_MIN,
-                core.TEMPERATURE_MAX, core.TEMPERATURE_STEP, f"{kelvin:.0f} K"),
-        _slider(f"light:{name}:spread", "Spread", spread_deg, core.SPREAD_MIN,
-                core.SPREAD_MAX, 1.0, f"{spread_deg:.0f}\u00b0"),
+        _slider(
+            f"light:{name}:ev",
+            "Brightness",
+            ev,
+            core.EV_MIN,
+            core.EV_MAX,
+            core.EV_STEP,
+            f"{ev:.2f} EV",
+        ),
+        _slider(
+            f"light:{name}:size",
+            "Size",
+            size_mm,
+            core.SIZE_MM_MIN,
+            core.SIZE_MM_MAX,
+            5.0,
+            f"{size_mm:.0f} mm",
+        ),
+        _slider(
+            f"light:{name}:kelvin",
+            "Kelvin",
+            kelvin,
+            core.TEMPERATURE_MIN,
+            core.TEMPERATURE_MAX,
+            core.TEMPERATURE_STEP,
+            f"{kelvin:.0f} K",
+        ),
+        _slider(
+            f"light:{name}:spread",
+            "Spread",
+            spread_deg,
+            core.SPREAD_MIN,
+            core.SPREAD_MAX,
+            1.0,
+            f"{spread_deg:.0f}\u00b0",
+        ),
         _toggle(f"light:{name}:reflections_only", "Reflections only", not obj.visible_camera),
     ]
     controls.extend(_lightmix_controls(scene, name))
@@ -119,8 +162,15 @@ def _scene_model(context) -> inspector_core.InspectorModel:
     controls: list[inspector_core.InspectorControl] = []
     exposure = float(view.exposure)
     controls.append(
-        _slider("exposure", "Exposure", exposure, core.EXPOSURE_MIN, core.EXPOSURE_MAX,
-                core.EXPOSURE_STEP, f"{exposure:+.2f} EV")
+        _slider(
+            "exposure",
+            "Exposure",
+            exposure,
+            core.EXPOSURE_MIN,
+            core.EXPOSURE_MAX,
+            core.EXPOSURE_STEP,
+            f"{exposure:+.2f} EV",
+        )
     )
     white_balance = (
         float(view.white_balance_temperature)
@@ -128,9 +178,15 @@ def _scene_model(context) -> inspector_core.InspectorModel:
         else core.TEMPERATURE_DEFAULT
     )
     controls.append(
-        _slider("white_balance_kelvin", "White balance", white_balance,
-                core.WHITE_BALANCE_MIN, core.WHITE_BALANCE_MAX, core.WHITE_BALANCE_STEP,
-                f"{white_balance:.0f} K")
+        _slider(
+            "white_balance_kelvin",
+            "White balance",
+            white_balance,
+            core.WHITE_BALANCE_MIN,
+            core.WHITE_BALANCE_MAX,
+            core.WHITE_BALANCE_STEP,
+            f"{white_balance:.0f} K",
+        )
     )
     transforms = core.VIEW_TRANSFORMS
     current = str(view.view_transform)
@@ -152,16 +208,37 @@ def _scene_model(context) -> inspector_core.InspectorModel:
         ground = builder.ground_spec_from_object(ground_obj)
         controls.append(_toggle("ground:shadows", "Ground shadows", ground.shadows))
         controls.append(
-            _slider("ground:shadow_strength", "Shadow strength", ground.shadow_strength,
-                    0.0, 1.0, 0.01, f"{ground.shadow_strength * 100.0:.0f} %")
+            _slider(
+                "ground:shadow_strength",
+                "Shadow strength",
+                ground.shadow_strength,
+                0.0,
+                1.0,
+                0.01,
+                f"{ground.shadow_strength * 100.0:.0f} %",
+            )
         )
         controls.append(
-            _slider("ground:reflections", "Ground reflections", ground.reflections * 100.0,
-                    0.0, 100.0, 1.0, f"{ground.reflections * 100.0:.0f} %")
+            _slider(
+                "ground:reflections",
+                "Ground reflections",
+                ground.reflections * 100.0,
+                0.0,
+                100.0,
+                1.0,
+                f"{ground.reflections * 100.0:.0f} %",
+            )
         )
         controls.append(
-            _slider("ground:roughness", "Ground roughness", ground.roughness, 0.0, 1.0, 0.01,
-                    f"{ground.roughness * 100.0:.0f} %")
+            _slider(
+                "ground:roughness",
+                "Ground roughness",
+                ground.roughness,
+                0.0,
+                1.0,
+                0.01,
+                f"{ground.roughness * 100.0:.0f} %",
+            )
         )
         controls.append(_toggle("ground:transparent", "Transparent ground", ground.transparent))
         controls.append(
@@ -210,7 +287,7 @@ def apply_key(
             context.window_manager.popup_menu(
                 lambda menu, _ctx: menu.layout.label(text=message),
                 title="Lighting",
-                icon="ERROR",
+                icon=icons.icon("warning"),
             )
         except Exception:  # noqa: BLE001
             pass
@@ -243,7 +320,9 @@ def popup_choice_menu(context, item) -> bool:
                 operator.key = "colour"
                 operator.choice = hex_value
 
-        context.window_manager.popup_menu(draw_colour, title="Ground colour", icon="NONE")
+        context.window_manager.popup_menu(
+            draw_colour, title="Ground colour", icon=icons.icon("none")
+        )
         return True
 
     def draw_choice(menu, _context):
@@ -252,7 +331,7 @@ def popup_choice_menu(context, item) -> bool:
             operator.key = control.key
             operator.choice = str(key)
 
-    context.window_manager.popup_menu(draw_choice, title=control.label, icon="NONE")
+    context.window_manager.popup_menu(draw_choice, title=control.label, icon=icons.icon("none"))
     return True
 
 

@@ -34,6 +34,10 @@ def linear_to_srgb(channel: float) -> float:
     return 1.055 * (value ** (1.0 / 2.4)) - 0.055
 
 
+DEFAULT_HEX = "#808080"
+DEFAULT_RGB: tuple[float, float, float] = (0.5, 0.5, 0.5)
+
+
 def hex_to_rgb(text: str) -> tuple[float, float, float]:
     """Parse ``#RRGGBB`` or ``RRGGBB`` (sRGB) into an sRGB 0..1 triple."""
     value = (text or "").strip().lstrip("#")
@@ -135,14 +139,14 @@ _LAB_DELTA = 6.0 / 29.0
 
 
 def _lab_f(value: float) -> float:
-    if value > _LAB_DELTA ** 3:
+    if value > _LAB_DELTA**3:
         return value ** (1.0 / 3.0)
     return value / (3.0 * _LAB_DELTA * _LAB_DELTA) + 4.0 / 29.0
 
 
 def _lab_inverse_f(value: float) -> float:
     if value > _LAB_DELTA:
-        return value ** 3
+        return value**3
     return 3.0 * _LAB_DELTA * _LAB_DELTA * (value - 4.0 / 29.0)
 
 
@@ -202,8 +206,8 @@ def delta_e_ciede2000(lab1: tuple[float, float, float], lab2: tuple[float, float
     c1 = math.hypot(a1, b1)
     c2 = math.hypot(a2, b2)
     c_mean = 0.5 * (c1 + c2)
-    c_mean7 = c_mean ** 7
-    g = 0.5 * (1.0 - math.sqrt(c_mean7 / (c_mean7 + 25.0 ** 7)))
+    c_mean7 = c_mean**7
+    g = 0.5 * (1.0 - math.sqrt(c_mean7 / (c_mean7 + 25.0**7)))
     a1p = (1.0 + g) * a1
     a2p = (1.0 + g) * a2
     c1p = math.hypot(a1p, b1)
@@ -239,8 +243,8 @@ def delta_e_ciede2000(lab1: tuple[float, float, float], lab2: tuple[float, float
         - 0.20 * math.cos(math.radians(4.0 * h_mean - 63.0))
     )
     delta_theta = 30.0 * math.exp(-(((h_mean - 275.0) / 25.0) ** 2))
-    c_mean_p7 = c_mean_p ** 7
-    r_c = 2.0 * math.sqrt(c_mean_p7 / (c_mean_p7 + 25.0 ** 7))
+    c_mean_p7 = c_mean_p**7
+    r_c = 2.0 * math.sqrt(c_mean_p7 / (c_mean_p7 + 25.0**7))
     l_offset = (l_mean - 50.0) ** 2
     s_l = 1.0 + (0.015 * l_offset) / math.sqrt(20.0 + l_offset)
     s_c = 1.0 + 0.045 * c_mean_p
@@ -250,10 +254,7 @@ def delta_e_ciede2000(lab1: tuple[float, float, float], lab2: tuple[float, float
     dc_term = delta_cp / s_c
     dh_term = delta_big_hp / s_h
     return math.sqrt(
-        dl_term * dl_term
-        + dc_term * dc_term
-        + dh_term * dh_term
-        + r_t * dc_term * dh_term
+        dl_term * dl_term + dc_term * dc_term + dh_term * dh_term + r_t * dc_term * dh_term
     )
 
 
@@ -277,9 +278,7 @@ def delta_e(
     return function(rgb_to_lab(rgb1), rgb_to_lab(rgb2))
 
 
-def hex_delta_e(
-    first: str, second: str, *, method: str = DEFAULT_DELTA_E_METHOD
-) -> float:
+def hex_delta_e(first: str, second: str, *, method: str = DEFAULT_DELTA_E_METHOD) -> float:
     """Return the delta E between two hex (sRGB) colours."""
     function = DELTA_E_METHODS.get(method)
     if function is None:

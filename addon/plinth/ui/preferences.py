@@ -9,6 +9,7 @@ from typing import Any
 import bpy
 
 from ..importers import bootstrap
+from . import icons
 
 ADDON_ID = (__package__ or "plinth").rsplit(".", 1)[0]
 _WORKER_INSTALL_STATE: dict[str, Any] = {
@@ -129,14 +130,18 @@ class PLINTH_AddonPreferences(bpy.types.AddonPreferences):
         layout = self.layout
         status = bootstrap.worker_status()
         box = layout.box()
-        box.label(text="CAD importer worker", icon="IMPORT")
+        box.label(text="CAD importer worker", icon=icons.icon("worker"))
         row = box.row(align=True)
-        icon = "CHECKMARK" if status.get("ready") else "ERROR"
+        icon = icons.icon("worker_ready") if status.get("ready") else icons.icon("worker_missing")
         row.label(
             text=f"Worker status: {'Ready' if status.get('ready') else 'Not installed'}",
             icon=icon,
         )
-        row.operator("plinth.install_worker", text="Install / Repair worker", icon="FILE_REFRESH")
+        row.operator(
+            "plinth.install_worker",
+            text="Install / Repair worker",
+            icon=icons.icon("install_worker"),
+        )
         box.label(text=f"Worker venv: {status.get('venv', '')}")
         if _WORKER_INSTALL_STATE.get("message"):
             box.label(text=_WORKER_INSTALL_STATE.get("message", ""))
@@ -166,4 +171,3 @@ def memory_limit_from_preferences(context: Any = None) -> int:
         pass
     _ = context
     return 8000
-

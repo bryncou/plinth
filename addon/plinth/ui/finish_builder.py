@@ -56,7 +56,6 @@ def _link(tree, source: Any, target: Any) -> None:
         target.default_value = source
 
 
-
 def _input(node, name: str):
     """Return a node input socket by name, even when Blender disables it.
 

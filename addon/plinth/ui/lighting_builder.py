@@ -341,9 +341,7 @@ def _cyclorama_mesh():
             )
         )
     if CYCLORAMA_WALL_HEIGHT > CYCLORAMA_COVE_RADIUS:
-        profile.append(
-            (CYCLORAMA_FLOOR_RADIUS + CYCLORAMA_COVE_RADIUS, CYCLORAMA_WALL_HEIGHT)
-        )
+        profile.append((CYCLORAMA_FLOOR_RADIUS + CYCLORAMA_COVE_RADIUS, CYCLORAMA_WALL_HEIGHT))
     segments = CYCLORAMA_SEGMENTS
     vertices: list[tuple[float, float, float]] = [(0.0, 0.0, 0.0)]
     for radius, height in profile:
@@ -576,9 +574,7 @@ def create_softbox_object(
     display = name or f"Softbox {spec.label}"
     light = bpy.data.lights.new(display, "AREA")
     obj = bpy.data.objects.new(display, light)
-    configure_softbox_object(
-        obj, spec, preset, scale=scale, centre=centre, name=display
-    )
+    configure_softbox_object(obj, spec, preset, scale=scale, centre=centre, name=display)
     if collection is not None:
         collection.objects.link(obj)
     return obj
@@ -698,7 +694,6 @@ def _warmup_render_layers(scene):
     return result
 
 
-
 def build_lightmix_tree(
     scene,
     groups: list[str] | tuple[str, ...] | None = None,
@@ -768,9 +763,7 @@ def build_lightmix_tree(
         if accumulator is None:
             accumulator = scaled
         else:
-            node, accumulator = _rgba_mix(
-                tree, "ADD", accumulator, scaled, factor=1.0
-            )
+            node, accumulator = _rgba_mix(tree, "ADD", accumulator, scaled, factor=1.0)
             node.name = f"Add {group}"
             node.label = f"Add {group}"
             node.location = (-140.0 + index * 150.0, 0.0)
@@ -1098,9 +1091,7 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
     build_lightmix_tree(
         scene,
         preset.groups,
-        shadow_strength=float(preset.ground.shadow_strength)
-        if preset.ground.transparent
-        else 1.0,
+        shadow_strength=float(preset.ground.shadow_strength) if preset.ground.transparent else 1.0,
     )
     try:
         plinth_props.ensure_scene_metadata(scene)
@@ -1344,7 +1335,7 @@ def set_ground_control(
         from ..core import colour as colour_core
 
         raw = (choice or "").strip()
-        rgb = colour_core.hex_to_rgb(raw) if raw else (0.5, 0.5, 0.5)
+        rgb = colour_core.hex_to_rgb(raw) if raw else colour_core.DEFAULT_RGB
         changes["colour"] = tuple(colour_core.srgb_to_linear(c) for c in rgb[:3])
         changes["transparent"] = False
     else:
@@ -1358,12 +1349,11 @@ def set_ground_control(
                 build_lightmix_tree(
                     scene,
                     groups,
-                    shadow_strength=float(updated.shadow_strength)
-                    if updated.transparent
-                    else 1.0,
+                    shadow_strength=float(updated.shadow_strength) if updated.transparent else 1.0,
                 )
         except Exception:  # noqa: BLE001
             pass
+
 
 # ---------------------------------------------------------------------------
 # Place Highlight (bpy side: BVH raycast + interpolated normals)
@@ -1467,7 +1457,6 @@ def raycast_model(
             except Exception:  # noqa: BLE001
                 pass
     return best
-
 
 
 def active_softbox(context):
@@ -1605,4 +1594,3 @@ def ensure_asset_library() -> bool:
         return True
     except Exception:  # noqa: BLE001
         return False
-

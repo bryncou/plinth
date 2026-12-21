@@ -15,12 +15,13 @@ from ..core import compat as compat_core
 from ..core import migrations
 from ..core import studio as studio_core
 from ..importers import cache as cache_core
-from . import plinth_props
+from . import icons, plinth_props
 
 
 def brep_cache_available(obj) -> bool:
     """Whether an object's B-rep cache is present; never raises."""
     return cache_core.brep_cache_available(obj)
+
 
 ASSET_LAYOUT = Path(__file__).resolve().parents[1] / "assets" / "factory_layout.blend"
 
@@ -414,7 +415,7 @@ def _stock_warning_popup_timer():
         if window_manager is None:
             return None
         window_manager.popup_menu(
-            _draw_warning_popup, title="Plinth file warnings", icon="ERROR"
+            _draw_warning_popup, title="Plinth file warnings", icon=icons.icon("warning")
         )
     except Exception:  # noqa: BLE001
         pass

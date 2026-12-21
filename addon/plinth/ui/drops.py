@@ -201,10 +201,14 @@ def resolve_drop_target(
         slot = _slot_for_object_hit(
             obj, int(face_index), hit_location if use_hit_location else None
         )
-        return obj, slot, (
-            float(hit_location[0]),
-            float(hit_location[1]),
-            float(hit_location[2]),
+        return (
+            obj,
+            slot,
+            (
+                float(hit_location[0]),
+                float(hit_location[1]),
+                float(hit_location[2]),
+            ),
         )
     if use_hit_location:
         hit = closest_part(context, hit_location)
@@ -248,9 +252,7 @@ def push_undo(context, message: str = "Drop finish") -> bool:
         if window is not None:
             override["window"] = window
         with bpy.context.temp_override(**override):
-            result = bpy.ops.ed.undo_push(
-                "EXEC_DEFAULT", message=str(message or "Drop finish")
-            )
+            result = bpy.ops.ed.undo_push("EXEC_DEFAULT", message=str(message or "Drop finish"))
         return bool(result)
     except Exception:  # noqa: BLE001 - undo can be unavailable (headless, mid-load); never fail a drop
         return False
