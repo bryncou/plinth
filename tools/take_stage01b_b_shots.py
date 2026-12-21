@@ -13,6 +13,8 @@ Saves into ``handback/img/STAGE-01b/``:
 
 * ``B-library-materials.png`` -- Plinth library, Materials > Plastics catalog, shader-ball
   previews (catalog tree hidden so two columns of names show, per the Step A review);
+* ``B-header.png`` -- a 2x zoom crop of just the Library (Asset Browser) header row, cropped
+  from ``B-library-materials.png`` so the one-row header can be judged (Step B review item 3);
 * ``B-library-catalogs.png`` -- the same with Blender's catalog tree open, showing the
   ``Materials / Environments / Lighting / Backplates / Models`` catalogs;
 * ``B-library-lighting.png`` -- the Lighting category (the six preset collection assets);
@@ -210,8 +212,9 @@ def header_extent(png_path: Path) -> dict | None:
         x1 = int(area.x + area.width)
         y_top = int(height - (area.y + area.height))
         # Header is the 26 pt (52 backing px) band at the top of the area.
-        # Leave out the header's own 2 px border lines on the left and right edges.
-        band = rows[y_top + 6 : y_top + 44, x0 + 8 : x1 - 8, :3].mean(axis=2)
+        # Include the whole width up to 4 px before the area edge so a clipped widget (which
+        # runs into Blender's right-edge clip fade) shows up in the measured extent.
+        band = rows[y_top + 6 : y_top + 42, x0 + 4 : x1 - 4, :3].mean(axis=2)
         if band.size == 0:
             return None
         columns = band.max(axis=0) > 0.22
@@ -221,10 +224,10 @@ def header_extent(png_path: Path) -> dict | None:
             if on and start is None:
                 start = index
             elif not on and start is not None:
-                runs.append([start + x0 + 8, index - 1 + x0 + 8])
+                runs.append([start + x0 + 4, index - 1 + x0 + 4])
                 start = None
         if start is not None:
-            runs.append([start + x0 + 8, len(columns) - 1 + x0 + 8])
+            runs.append([start + x0 + 4, len(columns) - 1 + x0 + 4])
         merged: list[list[int]] = []
         for run in runs:
             if merged and run[0] - merged[-1][1] <= 2:
@@ -238,12 +241,52 @@ def header_extent(png_path: Path) -> dict | None:
             "runs": merged,
             "last_ink": last_ink,
             "margin_px": x1 - last_ink,
-            "fits": last_ink <= x1 - 4,
+            "fits": last_ink <= x1 - 5,
         }
         log("HEADER_WIDGETS", png_path.name, result)
         return result
     except Exception as exc:  # noqa: BLE001
         log("HEADER_EXTENT_ERR", repr(exc))
+        return None
+
+
+def save_header_crop(png_path: Path, name: str = "B-header.png", zoom: int = 2) -> Path | None:
+    """Save a ``zoom``x crop of just the Library (Asset Browser) header from a screenshot."""
+    try:
+        import numpy as np
+
+        screen = studio_screen()
+        area = library_area(screen)
+        if area is None or not png_path.is_file():
+            return None
+        image = bpy.data.images.load(str(png_path), check_existing=False)
+        width, height = (int(value) for value in image.size)
+        flat = np.empty(width * height * 4, dtype=np.float32)
+        image.pixels.foreach_get(flat)
+        bpy.data.images.remove(image)
+        pixels = flat.reshape(height, width, 4)[::-1]  # top row first, like the PNG
+        x0 = max(int(area.x), 0)
+        x1 = min(int(area.x + area.width), width)
+        y_top = max(height - int(area.y + area.height), 0)
+        header_h = next(
+            (int(region.height) for region in area.regions if region.type == "HEADER"), 0
+        )
+        if header_h <= 0:
+            header_h = 52
+        band = pixels[y_top : y_top + header_h, x0:x1]
+        zoomed = band.repeat(zoom, axis=0).repeat(zoom, axis=1)
+        out_h, out_w = zoomed.shape[:2]
+        out = bpy.data.images.new(name.replace(".png", ""), out_w, out_h, alpha=True)
+        out.pixels.foreach_set(np.ascontiguousarray(zoomed[::-1]).ravel())
+        path = SHOTS / name
+        out.filepath_raw = str(path)
+        out.file_format = "PNG"
+        out.save()
+        bpy.data.images.remove(out)
+        log("HEADER_CROP", name, out_w, out_h, path.stat().st_size if path.is_file() else None)
+        return path
+    except Exception as exc:  # noqa: BLE001
+        log("HEADER_CROP_ERR", repr(exc))
         return None
 
 
@@ -293,7 +336,8 @@ def phase_catalogs() -> None:
 def phase_materials() -> None:
     try:
         log_library("PARAMS_MATERIALS")
-        take("B-library-materials.png")
+        path = take("B-library-materials.png")
+        save_header_crop(path, "B-header.png", zoom=2)
     except Exception:  # noqa: BLE001
         traceback.print_exc()
     try:
