@@ -148,6 +148,13 @@ def log_library(label: str) -> None:
 
 
 def redraw_rounds(count: int, then) -> None:
+    """Redraw the window ``count`` times, then call ``then``.
+
+    The Asset Browser's asset list reloads asynchronously: the screenshot taken right after a
+    params change can still show the previous listing (that is how the old
+    B-library-materials.png ended up showing All instead of Materials > Plastics). The rounds
+    give the file-list job time to finish; ``screenshot`` draws once more before capturing.
+    """
     state = {"left": count}
 
     def tick():
@@ -160,10 +167,10 @@ def redraw_rounds(count: int, then) -> None:
         if state["left"] <= 0:
             then()
             return None
-        return 0.4
+        return 0.5
 
     tick.__name__ = "stage01b_b_redraw"
-    bpy.app.timers.register(tick, first_interval=0.2, persistent=True)
+    bpy.app.timers.register(tick, first_interval=0.3, persistent=True)
 
 
 def screenshot(name: str) -> Path:
@@ -172,6 +179,7 @@ def screenshot(name: str) -> Path:
     win = window()
     screen = studio_screen()
     with bpy.context.temp_override(window=win, screen=screen):
+        bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
         result = bpy.ops.screen.screenshot(filepath=str(path))
     log("SHOT", name, result, path.stat().st_size if path.is_file() else None)
     return path
