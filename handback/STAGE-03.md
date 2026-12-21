@@ -3,7 +3,7 @@
 
 # Stage 03 handback
 
-Commit: 1842f0d (plus this handback commit)   Branch: main   CI run: pending push
+Commit: a9188b9 (plus this handback commit)   Branch: main   CI run: 50765663346 — green on ubuntu-latest, windows-latest, macos-15
 
 ## Acceptance criteria
 
@@ -19,7 +19,7 @@ Commit: 1842f0d (plus this handback commit)   Branch: main   CI run: pending pus
 | 8 | **Whole-file compatibility**: the types-sheet scene saved by Plinth passes the `tests/compat` checks: metadata round-trip, no Python drivers, UI fallback | MET | `test_10_finishes::test_types_sheet_scene_is_portable_and_renders_the_same`: `tests/compat/fixtures/finish_types_sheet.blend` (12 type balls, packed studio HDRI, 384²/24 samples) opened in Plinth Studio (`open_in_plinth_studio`): CYCLES, `warnings == []`, 12 `Type Ball <label>` MESH objects with `Part: Type Ball <label>` headings, finish labels `Type <label>`; `scan_python_drivers`: 0 drivers; every FILE image packed; the `plinth` metadata (`schema_version` 1) is readable in stock Blender (`plinth_system_property_check`: `any_plinth True`, key `schema_version`) and identical after Plinth save → stock open/save → Plinth open (`metadata_survives`); stock vs Plinth Studio render `MAE=0.0000% p99=0.0000%`. |
 | 9 | **Plinth → Blender round trip**: save a scene with all 12 types, open in a separate `blender -b --factory-startup` process with no Plinth add-on, render 64×64: no missing-node or missing-image warnings, every material's node tree unchanged, render MAE under 1 % | MET | `test_10_finishes::test_plinth_to_stock_finish_roundtrip_keeps_graphs_and_render`: `plinth_finish_fixture.py` builds one material per finish type from the library spec of that type (textured finishes packed) and saves; `run_stock` (fresh `BLENDER_USER_RESOURCES`, no Plinth; `plinth_loaded False`) opens it: `dependencies == {'libraries': [], 'missing_groups': [], 'missing_images': []}`, no missing/not-found/warning log lines, every material's node list/labels/links/interface and all 12 `PL_Type_*` groups are **identical** to the saved snapshot (custom `plinth_*` properties intact); the stock 64×64 render vs the same render with Plinth enabled: **`MAE=0.0000% p99=0.0000%`** (limit 0.5 % / 3 %). |
 | 10 | **Blender → Plinth**: a factory-startup Blender with no Plinth code makes a library with 2 Principled materials, 1 image-textured material and 1 non-Principled material as assets; Plinth appends each, assigns it and renders without errors | MET | `test_10_finishes::test_stock_material_library_appends_with_inspector_controls`: `run_stock` + `stock_finish_library.py` creates `Stock Red Plastic`, `Stock Satin Steel`, `Stock Textured` (packed 8×8 image in Base Color) and `Stock Emission Shader` (no Principled), all marked assets, `plinth_loaded False`; `plinth_finish_append.py` appends all 4 (names unchanged), assigns each to a part, builds the Inspector model and renders 64×64: `appended True`, `is_asset True`, `has_finish_type False` (never converted), `rendered True` 4/4 PNGs written, `Make unique` works, `graph_size_unchanged_by_select True`, `graph_size_unchanged_by_edit True` for the plain plastic. |
-| 11 | **Earlier tests still pass**, and CI is green | MET (CI pending push) | Local: `make test-unit` → `101 passed`; `make test-blender` → `[plinth-suite] 46 passed, 0 failed` (Stage 00–02 suites plus `test_10_finishes`, run with `PLINTH_WORKER_PYTHON` pointing at the locked worker venv so the Stage 02 OCP tests execute); `ruff`, `mypy` (54 files), `reuse lint`, `gen_notices --check` all clean. CI: see the commit line at the top for the run URL. |
+| 11 | **Earlier tests still pass**, and CI is green | MET | Local: `make test-unit` → `101 passed`; `make test-blender` → `[plinth-suite] 47 passed, 0 failed` (Stage 00–02 suites plus `test_10_finishes`, run with `PLINTH_WORKER_PYTHON` pointing at the locked worker venv so the Stage 02 OCP tests execute); `ruff`, `mypy` (54 files), `reuse lint`, `gen_notices --check` all clean. **CI run [50765663346](https://github.com/bryncou/plinth/actions/runs/50765663346)** (commit a9188b9, the Stage 03 fix-up) is **green on all three OSes**, no skipped tests: `ubuntu-latest` — **101 unit passed, 47 plinth-suite passed, 0 failed**; `windows-latest` — **101 unit passed, 47 plinth-suite passed, 0 failed**; `macos-15` — **101 unit passed, 47 plinth-suite passed, 0 failed**. |
 
 ## Finish type → Basic controls
 
@@ -89,17 +89,15 @@ Every type shows at most 5 Basic controls (Basic interface sockets ≤ 4) and a 
 ## Test output (make test, last 40 lines)
 
 ```text
-============================= 101 passed in 11.11s =============================
+============================= 101 passed in 9.39s ==============================
 
-02:03:57 | INFO: Blender create Mesh node Gear
-02:03:57 | INFO: Blender create Mesh node Knob
-02:03:57 | INFO: Blender create Mesh node Insert
-02:03:57 | INFO: Blender create Mesh node Clamp
-02:03:57 | INFO: glTF import finished in 0.01s
+09:01:21 | INFO: Blender create Mesh node Insert
+09:01:21 | INFO: Blender create Mesh node Clamp
+09:01:21 | INFO: glTF import finished in 0.01s
 Info: Saved as "cad_compat.blend"
 [compat cad] plinth->stock: MAE=0.0000% p99=0.0000%
-PASSED test_09_cad_compat::test_criterion_10_stock_open_save_render_and_missing_cache (4.39s)
-[finishes] FINISH_TYPES_OK {'plastic': 3, 'soft_touch': 2, 'clear_plastic': 3, 'translucent': 3, 'rubber': 2, 'metal': 3, 'brushed_metal': 5, 'anodised': 3, 'paint': 3, 'metallic_paint': 5, 'glass': 3
+PASSED test_09_cad_compat::test_criterion_10_stock_open_save_render_and_missing_cache (4.31s)
+[finishes] FINISH_TYPES_OK {'plastic': 3, 'soft_touch': 2, 'clear_plastic': 3, 'translucent': 3, 'rubber': 2, 'metal': 3, 'brushed_metal': 5, 'anodised': 3, 'paint': 3, 'metallic_paint': 5, 'glass': 3, 'emissive': 4}
 [finishes] FINISH_LIBRARY_OK 66 textured 6
 [finishes] FINISH_OPEN_GRAPH attempt=1 OK
 [finishes] FINISH_OPEN_GRAPH attempt=2 OK
@@ -115,20 +113,24 @@ PASSED test_09_cad_compat::test_criterion_10_stock_open_save_render_and_missing_
 [finishes] FINISH_NORECOMPILE metallic_paint controls=5 nodes=2 links=1
 [finishes] FINISH_NORECOMPILE glass controls=3 nodes=2 links=2
 [finishes] FINISH_NORECOMPILE emissive controls=4 nodes=2 links=1
-[finishes] FINISH_CONTROL_COUNTS {'plastic': 3, 'soft_touch': 2, 'clear_plastic': 3, 'translucent': 3, 'rubber': 2, 'metal': 3, 'brushed_metal': 4, 'anodised': 3, 'paint': 3, 'metallic_paint': 5, 'gla
+[finishes] FINISH_CONTROL_COUNTS {'plastic': 3, 'soft_touch': 2, 'clear_plastic': 3, 'translucent': 3, 'rubber': 2, 'metal': 3, 'brushed_metal': 4, 'anodised': 3, 'paint': 3, 'metallic_paint': 5, 'glass': 3, 'emissive': 4}
 [finishes] FINISH_PLAIN_OK
 [finishes] FINISH_PROBE_OK
 PASSED test_10_finishes::test_finishes_probe (0.68s)
+[finishes] FINISH_APPEARANCE_BRUSHED_MAE 0.1837
+[finishes] FINISH_APPEARANCE_TRANSLUCENT default=204.6 pass0=168.8 delta=35.8
+[finishes] FINISH_APPEARANCE_OK
+PASSED test_10_finishes::test_finish_types_show_brush_direction_and_translucency (1.09s)
 [finishes] plinth->stock finish round trip: MAE=0.0000% p99=0.0000% (limits 0.5% / 3.0%)
 [finishes] plinth->stock: 12 typed finishes, identical materials/type groups, no missing dependencies, same render
-PASSED test_10_finishes::test_plinth_to_stock_finish_roundtrip_keeps_graphs_and_render (1.69s)
+PASSED test_10_finishes::test_plinth_to_stock_finish_roundtrip_keeps_graphs_and_render (1.67s)
 [finishes] stock library: 4 stock materials appended unchanged, Inspector shows plain controls, 'from texture' read-only colour and the Open graph escape hatch
-PASSED test_10_finishes::test_stock_material_library_appends_with_inspector_controls (1.07s)
+PASSED test_10_finishes::test_stock_material_library_appends_with_inspector_controls (1.05s)
 [finishes] finish types sheet stock vs Plinth Studio: MAE=0.0000% p99=0.0000% (limits 0.5% / 3.0%)
 [finishes] finish_types_sheet.blend: 12 type balls, packed studio HDRI, no Python drivers, Plinth metadata survives stock, stock and Studio renders match
-PASSED test_10_finishes::test_types_sheet_scene_is_portable_and_renders_the_same (7.35s)
+PASSED test_10_finishes::test_types_sheet_scene_is_portable_and_renders_the_same (7.27s)
 Blender 5.2.6 LTS (hash 7ff2de0bb2c1 built 2026-12-15 01:37:31)
-[plinth-suite] 46 passed, 0 failed
+[plinth-suite] 47 passed, 0 failed
 [plinth-harness] OK
 Blender 5.2.6 LTS (hash 7ff2de0bb2c1 built 2026-12-15 01:37:31)
 ```
