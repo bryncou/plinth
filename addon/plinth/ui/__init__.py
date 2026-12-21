@@ -41,22 +41,8 @@ class PLINTH_OT_hello(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class PLINTH_PT_hello(bpy.types.Panel):
-    """Placeholder N-panel proving that a panel registers."""
-
-    bl_label = "Plinth"
-    bl_idname = "PLINTH_PT_hello"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Plinth"
-
-    def draw(self, context):
-        self.layout.operator(PLINTH_OT_hello.bl_idname)
-
-
 classes: tuple[type[Any], ...] = (
     PLINTH_OT_hello,
-    PLINTH_PT_hello,
     *studio_operator_classes,
     *lighting_ops.lighting_operator_classes,
     *finish_inspector.inspector_operator_classes,

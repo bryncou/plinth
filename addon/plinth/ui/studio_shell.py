@@ -13,7 +13,16 @@ import bpy
 
 from ..core import compat as compat_core
 from ..core import studio as studio_core
-from . import defaults, finish_inspector, studio_draw, theme
+from . import defaults, finish_inspector, studio_draw
+
+# Colours for the Stage 01 navigation Gizmo (kept until Step D replaces it with Blender's).
+GIZMO_COLOR = (0.78, 0.80, 0.85, 1.0)
+GIZMO_ALPHA = 0.85
+GIZMO_BACKDROP_FILL_ALPHA = 0.72
+GIZMO_COLOR_HIGHLIGHT = (1.0, 1.0, 1.0, 1.0)
+GIZMO_ALPHA_HIGHLIGHT = 1.0
+GIZMO_LINE_WIDTH = 1.2
+GIZMO_SCALE_BASIS = 14.0
 
 _OVERRIDE = None
 _TEMPLATE_ACTIVE = False
@@ -177,14 +186,14 @@ class PLINTH_GGT_navigation(bpy.types.GizmoGroup):
         gizmo.target_set_operator(operator_id)
         gizmo.icon = icon
         gizmo.draw_options = {"BACKDROP", "OUTLINE"}
-        gizmo.color = theme.GIZMO_COLOR[:3]
-        gizmo.alpha = theme.GIZMO_ALPHA
-        gizmo.backdrop_fill_alpha = theme.GIZMO_BACKDROP_FILL_ALPHA
-        gizmo.color_highlight = theme.GIZMO_COLOR_HIGHLIGHT[:3]
-        gizmo.alpha_highlight = theme.GIZMO_ALPHA_HIGHLIGHT
+        gizmo.color = GIZMO_COLOR[:3]
+        gizmo.alpha = GIZMO_ALPHA
+        gizmo.backdrop_fill_alpha = GIZMO_BACKDROP_FILL_ALPHA
+        gizmo.color_highlight = GIZMO_COLOR_HIGHLIGHT[:3]
+        gizmo.alpha_highlight = GIZMO_ALPHA_HIGHLIGHT
         gizmo.use_tooltip = True
-        gizmo.line_width = theme.GIZMO_LINE_WIDTH
-        gizmo.scale_basis = theme.GIZMO_SCALE_BASIS
+        gizmo.line_width = GIZMO_LINE_WIDTH
+        gizmo.scale_basis = GIZMO_SCALE_BASIS
         return gizmo
 
     def setup(self, context):
@@ -468,6 +477,8 @@ def _apply_space_blender(space) -> None:
 
 def _role_for_areas(screen) -> list[str | None]:
     areas = studio_draw.viewport_areas(screen)
+    if len(areas) == 1:
+        return [studio_core.ROLE_CENTER]
     rects = [(area.x, area.y, area.width, area.height) for area in areas]
     roles = studio_core.assign_viewport_roles(rects)
     if len(areas) == 4 and any(rect[2] <= 0 or rect[3] <= 0 for rect in rects):
@@ -667,24 +678,6 @@ def _unregister_studio_classes() -> None:
         _REGISTERED_STUDIO_CLASSES.discard(cls)
 
 
-def _register_draw() -> None:
-    global _DRAW_HANDLE
-    if _DRAW_HANDLE is None:
-        _DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(
-            studio_draw.draw_studio_overlay, (), "WINDOW", "POST_PIXEL"
-        )
-
-
-def _unregister_draw() -> None:
-    global _DRAW_HANDLE
-    if _DRAW_HANDLE is not None:
-        try:
-            bpy.types.SpaceView3D.draw_handler_remove(_DRAW_HANDLE, "WINDOW")
-        except Exception:  # noqa: BLE001
-            pass
-        _DRAW_HANDLE = None
-
-
 def _register_keymaps() -> None:
     global _KEYMAP, _KEYMAP_ITEMS
     if _KEYMAP is not None:
@@ -813,12 +806,10 @@ def _setup_studio_ui() -> None:
     _setup_override()
     _patch_stock_headers()
     _register_studio_classes()
-    _register_draw()
     _register_keymaps()
 
 
 def _teardown_studio_ui() -> None:
-    _unregister_draw()
     _unregister_keymaps()
     _unregister_studio_classes()
     _restore_stock_headers()
@@ -888,7 +879,6 @@ def _activate_active_window() -> None:
                 area.tag_redraw()
     except Exception:  # noqa: BLE001
         pass
-    finish_inspector.register_studio_input()
 
 
 def activate_active_window() -> None:

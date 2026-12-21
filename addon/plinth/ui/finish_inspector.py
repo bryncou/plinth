@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Finish Inspector for the "Part" context: model building, edits and operators (Stage 03).
 
-The Studio Inspector is painted by :mod:`plinth.ui.studio_draw` from the pure layout in
-:mod:`plinth.core.inspector`; this module is the bpy side. Every edit writes a socket
-default value (or a material property): no node is added, removed or relinked, so changing a
+The pure panel layout lives in :mod:`plinth.core.inspector`; this module is the bpy side.
+Every edit writes a socket default value (or a material property): no node is added, removed
+or relinked, so changing a
 Basic control never triggers a Cycles shader recompile. Plain Blender materials are shown
 and edited through their own Principled BSDF sockets with
 ``bpy_extras.node_shader_utils.PrincipledBSDFWrapper``; selecting a material never rewrites
@@ -770,150 +770,10 @@ def drag_slider(context, item, pointer_x: float) -> float:
     return value
 
 
-def panel_hit(context, mouse_x: float, mouse_y: float) -> dict[str, Any] | None:
-    """Return the right Inspector dock under the pointer, with panel-local coordinates."""
-    window = getattr(context, "window", None)
-    if window is None:
-        try:
-            window = bpy.context.window_manager.windows[0]
-        except Exception:  # noqa: BLE001
-            return None
-    screen = window.screen
-    if screen is None:
-        return None
-    areas = [area for area in screen.areas if area.type == "VIEW_3D"]
-    if len(areas) != 4:
-        return None
-    rects = [(area.x, area.y, area.width, area.height) for area in areas]
-    roles = studio_core.assign_viewport_roles(rects)
-    right = None
-    for index, role in enumerate(roles):
-        if role == studio_core.ROLE_RIGHT:
-            right = areas[index]
-    if right is None:
-        return None
-    if not (
-        right.x <= mouse_x < right.x + right.width
-        and right.y <= mouse_y < right.y + right.height
-    ):
-        return None
-    region = next((item for item in right.regions if item.type == "WINDOW"), None)
-    if region is None or region.width <= 1 or region.height <= 1:
-        return None
-    # Region.x / Region.y are already window coordinates (the region's winrct origin).
-    local_x = float(mouse_x) - region.x
-    local_y = float(mouse_y) - region.y
-    return {
-        "x": local_x,
-        "y_top": float(region.height) - local_y,
-        "width": float(region.width),
-        "height": float(region.height),
-    }
-
-
-_INPUT_ACTIVE = [False]
-
-
-class PLINTH_OT_inspector_input(bpy.types.Operator):
-    """Route clicks and drags over the GPU-drawn Inspector panel to the finish controls."""
-
-    bl_idname = "plinth.inspector_input"
-    bl_label = "Inspector Input"
-    bl_description = "Internal: Inspector panel mouse input"
-    bl_options = {"INTERNAL"}
-
-    def invoke(self, context, event):
-        from . import studio_shell
-
-        if _INPUT_ACTIVE[0] or not studio_shell.is_studio_mode():
-            return {"CANCELLED"}
-        _INPUT_ACTIVE[0] = True
-        self._drag = None
-        context.window_manager.modal_handler_add(self)
-        return {"RUNNING_MODAL"}
-
-    def _item_at_pointer(self, context, panel):
-        from . import studio_draw
-
-        model = build_model(context, active_material(context))
-        scale = studio_draw.ui_scale(context)
-        items = inspector_core.layout(model, panel["width"], panel["height"], scale)
-        return inspector_core.item_at(items, panel["x"], panel["y_top"])
-
-    def _handle(self, context, event) -> bool:
-        from . import library_panel
-
-        if library_panel.handle_event(context, event):
-            return True
-        panel = panel_hit(context, event.mouse_x, event.mouse_y)
-        if panel is None:
-            self._drag = None
-            return False
-        if self._drag is not None:
-            if event.type == "MOUSEMOVE":
-                drag_slider(context, self._drag, panel["x"])
-                return True
-            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
-                drag_slider(context, self._drag, panel["x"])
-                self._drag = None
-                return True
-            return False
-        if event.type != "LEFTMOUSE" or event.value != "PRESS":
-            return False
-        item = self._item_at_pointer(context, panel)
-        if item is None:
-            return False
-        control = item.control
-        if (
-            item.kind == inspector_core.ITEM_CONTROL
-            and control is not None
-            and control.kind == inspector_core.CONTROL_SLIDER
-            and not control.read_only
-        ):
-            self._drag = item
-            drag_slider(context, item, panel["x"])
-            return True
-        return bool(activate_item(context, item))
-
-    def modal(self, context, event):
-        from . import studio_shell
-
-        if not studio_shell.is_studio_mode():
-            _INPUT_ACTIVE[0] = False
-            self._drag = None
-            return {"FINISHED"}
-        try:
-            handled = self._handle(context, event)
-        except Exception:  # noqa: BLE001 - never break the Studio input loop
-            self._drag = None
-            handled = False
-        return {"RUNNING_MODAL"} if handled else {"PASS_THROUGH"}
-
-    def cancel(self, context):
-        _INPUT_ACTIVE[0] = False
-        self._drag = None
-
-
-def register_studio_input() -> bool:
-    """Start the Inspector input modal operator (GUI only, idempotent)."""
-    if bpy.app.background or _INPUT_ACTIVE[0]:
-        return False
-    from . import studio_shell
-
-    if not studio_shell.is_studio_mode():
-        return False
-    try:
-        bpy.ops.plinth.inspector_input("INVOKE_DEFAULT")
-    except Exception:  # noqa: BLE001
-        return False
-    return True
-
-
 inspector_operator_classes: tuple[type[Any], ...] = (
     PLINTH_OT_finish_set_control,
     PLINTH_OT_finish_set_type,
     PLINTH_OT_finish_make_unique,
     PLINTH_OT_finish_edit_colour,
     PLINTH_OT_open_graph,
-    PLINTH_OT_inspector_input,
 )
