@@ -122,19 +122,21 @@ class PLINTH_PT_scene_part(bpy.types.Panel):
         col.use_property_decorate = False
         col.prop(obj, "name", text="Name")
 
-        split = layout.split(factor=0.4)
-        split.label(text="Size")
-        split.label(text=_size_text_mm(obj))
-        split = layout.split(factor=0.4)
-        split.label(text="Triangles")
-        split.label(text=f"{triangle_count(obj):,}")
+        def split_row(label: str, value: str) -> None:
+            """Same property-split label column as Name (right-aligned label, value column)."""
+            split = col.split(factor=0.4)
+            row = split.row()
+            row.alignment = "RIGHT"
+            row.label(text=label)
+            split.label(text=value)
+
+        split_row("Size", _size_text_mm(obj))
+        split_row("Triangles", f"{triangle_count(obj):,}")
 
         finish_label = (
             plinth_props.material_finish_label(material) if material is not None else "None"
         )
-        split = layout.split(factor=0.4)
-        split.label(text="Finish")
-        split.label(text=finish_label)
+        split_row("Finish", finish_label)
         if material is not None:
             count = 0
             for other in context.scene.objects:
@@ -151,9 +153,7 @@ class PLINTH_PT_scene_part(bpy.types.Panel):
         row.operator("plinth.part_edit_finish", text="Edit", icon=icons.EDIT)
         row.operator("plinth.part_finish_unlink", text="Unlink", icon=icons.UNLINK)
 
-        split = layout.split(factor=0.4)
-        split.label(text="Original CAD colour")
-        split.label(text=_original_cad_colour(context, obj))
+        split_row("Original CAD colour", _original_cad_colour(context, obj))
 
 
 class PLINTH_PT_scene_info(bpy.types.Panel):
