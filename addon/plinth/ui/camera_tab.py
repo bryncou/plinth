@@ -322,13 +322,18 @@ class PLINTH_OT_camera_free_view(bpy.types.Operator):
 
 
 class PLINTH_PT_cameras(bpy.types.Panel):
-    """Cameras: the cameras list, Add Camera / From View and Lock camera."""
+    """Cameras: the cameras list, Add Camera / From View and Lock camera.
+
+    First panel of the Camera tab (``bl_order`` 0, above Blender's own Lens panel which
+    studio_shell retunes to 10 on enter).
+    """
 
     bl_idname = "PLINTH_PT_cameras"
     bl_label = "Cameras"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "data"
+    bl_order = 0
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -372,6 +377,7 @@ class PLINTH_PT_cameras(bpy.types.Panel):
         active = scene.camera if scene is not None else None
         free_camera = _is_free_camera(active)
         lock_row = col.row()
+        lock_row.use_property_decorate = False
         lock_row.active = active is not None and not free_camera
         lock_row.prop(ui, "camera_locked", text="Lock camera")
         if active is None:
@@ -388,6 +394,8 @@ class PLINTH_PT_camera_position(bpy.types.Panel):
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "data"
+    # Last panel of the Camera tab, below Lens, DOF, Camera and Safe areas (orders 10-50).
+    bl_order = 100
 
     @classmethod
     def poll(cls, context: Any) -> bool:
