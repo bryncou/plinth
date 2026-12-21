@@ -168,12 +168,18 @@ def _build_proxy_annotations() -> dict[str, Any]:
                     update=_make_finish_update(attr, control.key, inspector_core.CONTROL_TOGGLE),
                 )
             else:
+                numeric: dict[str, Any] = {}
+                if control.subtype == "PERCENTAGE":
+                    # Percent values are 0-100: show "70 %" (PERCENTAGE, precision 0).
+                    numeric["subtype"] = "PERCENTAGE"
+                    numeric["precision"] = 0
                 annotations[attr] = bpy.props.FloatProperty(  # type: ignore[valid-type]
                     name=control.label,
                     default=float(control.default),
                     min=float(control.minimum),
                     max=float(control.maximum),
                     update=_make_finish_update(attr, control.key, inspector_core.CONTROL_SLIDER),
+                    **numeric,
                 )
     for key, label, _socket, kind in finish_inspector.PRINCIPLED_CONTROLS:
         attr = f"p_{key}"
@@ -190,6 +196,8 @@ def _build_proxy_annotations() -> dict[str, Any]:
         else:
             annotations[attr] = bpy.props.FloatProperty(  # type: ignore[valid-type]
                 name=label,
+                subtype="PERCENTAGE",
+                precision=0,
                 default=0.0,
                 min=0.0,
                 max=100.0,

@@ -214,6 +214,12 @@ def main() -> None:
         attr = material_tab._control_attr(finish_material, control)
         assert attr is not None, (control.key, control.kind)
         assert attr in material_tab.PLINTH_PG_finish_proxy.bl_rna.properties, attr
+        rna_prop = material_tab.PLINTH_PG_finish_proxy.bl_rna.properties[attr]
+        finish_type = finish_inspector.finish_type_of(finish_material)
+        control_spec = finish_type.control(control.key) if finish_type is not None else None
+        if control_spec is not None and control_spec.subtype == "PERCENTAGE":
+            assert rna_prop.subtype == "PERCENTAGE", (control.key, rna_prop.subtype)
+            assert rna_prop.precision == 0, (control.key, rna_prop.precision)
         value = getattr(proxy, attr)
         if control.kind == "colour":
             assert abs(float(value[0]) - float(control.value[0])) < 1e-3
@@ -238,11 +244,14 @@ def main() -> None:
     core_lighting = importlib.import_module(f"{module_name}.core.lighting")
     lighting_builder = importlib.import_module(f"{module_name}.ui.lighting_builder")
 
-    # Environment tab: Plinth Environments + Settings, then Blender's World Surface.
+    # Environment tab: Plinth Environments + Backdrop, then Blender's World Surface.
     _set_tab(wm, "ENVIRONMENT")
     assert space.context == "WORLD", space.context
     assert environment_tab.PLINTH_PT_environments.bl_context == "world"
     assert environment_tab.PLINTH_PT_environment_settings.bl_context == "world"
+    assert environment_tab.PLINTH_PT_environment_settings.bl_label == "Backdrop", (
+        environment_tab.PLINTH_PT_environment_settings.bl_label
+    )
     assert (
         environment_tab.PLINTH_PT_environments.bl_order
         < environment_tab.PLINTH_PT_environment_settings.bl_order
