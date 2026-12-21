@@ -83,6 +83,8 @@ class PLINTH_PT_scene_part(bpy.types.Panel):
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "object"
+    # First panel of the Scene tab; Blender's Transform (shown as "Position") follows at 10.
+    bl_order = 0
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -143,6 +145,7 @@ class PLINTH_PT_scene_info(bpy.types.Panel):
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "scene"
+    bl_order = 0
 
     @classmethod
     def poll(cls, context: Any) -> bool:
