@@ -217,6 +217,75 @@ def _windows_tasklist_rss_bytes(pid: int) -> int:
     return 0
 
 
+def _windows_child_pids(pid: int) -> list[int]:
+    """Return the descendant PIDs of ``pid`` using a Toolhelp32 snapshot."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        windll_cls: Any = getattr(ctypes, "WinDLL", None)
+        if windll_cls is None:
+            return []
+        kernel32 = windll_cls("kernel32", use_last_error=True)
+        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        kernel32.Process32FirstW.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(PROCESSENTRY32W),
+        ]
+        kernel32.Process32FirstW.restype = wintypes.BOOL
+        kernel32.Process32NextW.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(PROCESSENTRY32W),
+        ]
+        kernel32.Process32NextW.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        th32cs_snapprocess = 0x00000002
+        invalid_handle = ctypes.c_void_p(-1).value
+        snapshot = kernel32.CreateToolhelp32Snapshot(th32cs_snapprocess, 0)
+        if not snapshot or snapshot == invalid_handle:
+            return []
+        children: dict[int, list[int]] = {}
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(entry)
+            ok = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+            while ok:
+                parent = int(entry.th32ParentProcessID)
+                children.setdefault(parent, []).append(int(entry.th32ProcessID))
+                ok = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+        finally:
+            kernel32.CloseHandle(snapshot)
+        descendants: list[int] = []
+        seen: set[int] = {int(pid)}
+        stack = list(children.get(int(pid), []))
+        while stack:
+            child = stack.pop()
+            if child in seen:
+                continue
+            seen.add(child)
+            descendants.append(child)
+            stack.extend(children.get(child, []))
+        return descendants
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def rss_bytes(pid: int) -> int:
     """Return the resident set size of a process in bytes (0 when unavailable)."""
     if pid <= 0:
@@ -259,6 +328,48 @@ def rss_bytes(pid: int) -> int:
     return 0
 
 
+def rss_bytes_tree(pid: int) -> int:
+    """Return the combined RSS of a process and its descendants in bytes.
+
+    Windows venv ``Scripts/python.exe`` is a launcher that runs the real
+    interpreter as a child process, so polling only the launcher PID misses the
+    worker's memory. Sum the process tree on Windows (psutil when available,
+    otherwise Toolhelp32 plus GetProcessMemoryInfo). On POSIX the venv python
+    is the interpreter itself, so the single process RSS is sufficient.
+    """
+    if pid <= 0:
+        return 0
+    if os.name != "nt":
+        return rss_bytes(pid)
+    total = 0
+    try:
+        import psutil  # type: ignore[import-not-found]
+
+        try:
+            root = psutil.Process(pid)
+            total = int(root.memory_info().rss)
+            for child in root.children(recursive=True):
+                try:
+                    total += int(child.memory_info().rss)
+                except Exception:  # noqa: BLE001
+                    pass
+            if total > 0:
+                return total
+        except Exception:  # noqa: BLE001
+            total = 0
+    except Exception:  # noqa: BLE001
+        total = 0
+    total = _windows_rss_bytes(pid)
+    if total <= 0:
+        total = _windows_tasklist_rss_bytes(pid)
+    for child in _windows_child_pids(pid):
+        child_rss = _windows_rss_bytes(child)
+        if child_rss <= 0:
+            child_rss = _windows_tasklist_rss_bytes(child)
+        total += child_rss
+    return total
+
+
 class MemoryWatchdog:
     """Poll a child process's RSS and kill its process tree over the cap."""
 
@@ -293,7 +404,7 @@ class MemoryWatchdog:
         while not self._stop.is_set():
             if self.process.poll() is not None:
                 return
-            value = rss_bytes(self.process.pid)
+            value = rss_bytes_tree(self.process.pid)
             if value > self.peak_bytes:
                 self.peak_bytes = value
             if value > self.limit_bytes:
@@ -315,7 +426,7 @@ class MemoryWatchdog:
 
     def sample(self) -> int:
         if self.process.poll() is None:
-            value = rss_bytes(self.process.pid)
+            value = rss_bytes_tree(self.process.pid)
             if value > self.peak_bytes:
                 self.peak_bytes = value
         return self.peak_bytes

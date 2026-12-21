@@ -315,3 +315,25 @@ def test_memory_limit_helpers() -> None:
     sample = '"python.exe","1234","Console","1","12,345 K"'
     assert process_limit._parse_tasklist_rss_kb(sample) == 12345
     assert process_limit._parse_tasklist_rss_kb("INFO: No tasks are running") == 0
+
+
+def test_rss_bytes_tree_samples_child_process() -> None:
+    import os
+    import subprocess
+    import sys
+    import time
+
+    from plinth.importers import process_limit
+
+    kwargs: dict[str, object] = {}
+    if os.name != "nt":
+        kwargs["start_new_session"] = True
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(5)"],
+        **kwargs,
+    )
+    try:
+        time.sleep(0.5)
+        assert process_limit.rss_bytes_tree(proc.pid) > 0
+    finally:
+        process_limit.kill_process_tree(proc)
