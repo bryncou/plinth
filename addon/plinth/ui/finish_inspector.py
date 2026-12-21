@@ -182,7 +182,9 @@ def build_model(context, material=None) -> inspector_core.InspectorModel:
     heading = studio_core.inspector_heading(object_name, object_type)
     section = section_for(object_type)
     if obj is None or object_type != "MESH":
-        return inspector_core.InspectorModel(object_heading=heading, section=section)
+        from . import lighting_inspector
+
+        return lighting_inspector.build_model(context, obj)
     if material is None:
         material = active_material(context)
     if material is None:
@@ -714,7 +716,14 @@ def popup_choice_menu(context, item) -> bool:
 
 def activate_item(context, item) -> bool:
     """Perform the click action for one Inspector item (toggles, menus, buttons)."""
+    from . import lighting_inspector
+
     material = active_material(context)
+    if item.kind == inspector_core.ITEM_CONTROL and lighting_inspector.is_lighting_control(item):
+        if lighting_inspector.activate_item(context, item):
+            _redraw_areas(context)
+            return True
+        return False
     if item.kind == inspector_core.ITEM_DISCLOSURE:
         toggle_advanced(material)
         _redraw_areas(context)
@@ -748,6 +757,10 @@ def drag_slider(context, item, pointer_x: float) -> float:
     control = item.control
     if control is None:
         return 0.0
+    from . import lighting_inspector
+
+    if lighting_inspector.is_lighting_key(str(control.key)):
+        return lighting_inspector.drag_slider(context, item, pointer_x)
     fraction = inspector_core.slider_fraction_at(item, pointer_x)
     value = inspector_core.slider_value(control, fraction)
     material = active_material(context)

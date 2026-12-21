@@ -12,7 +12,16 @@ from typing import Any
 
 import bpy
 
-from . import file_compat, file_ops, finish_inspector, import_ops, plinth_props, preferences
+from . import (
+    file_compat,
+    file_ops,
+    finish_inspector,
+    import_ops,
+    lighting_inspector,
+    lighting_ops,
+    plinth_props,
+    preferences,
+)
 from .studio_ops import studio_operator_classes
 
 
@@ -46,6 +55,7 @@ classes: tuple[type[Any], ...] = (
     PLINTH_OT_hello,
     PLINTH_PT_hello,
     *studio_operator_classes,
+    *lighting_ops.lighting_operator_classes,
     *finish_inspector.inspector_operator_classes,
     *file_ops.file_operator_classes,
     *import_ops.import_operator_classes,
@@ -62,6 +72,8 @@ def register() -> None:
     file_compat.register_hooks()
     file_ops.register_menu()
     import_ops.register_menu()
+    lighting_ops.register()
+    lighting_inspector.register()
 
 
 def unregister() -> None:
@@ -71,6 +83,8 @@ def unregister() -> None:
     import_ops.unregister_menu()
     file_ops.unregister_menu()
     file_compat.unregister_hooks()
+    lighting_inspector.unregister()
+    lighting_ops.unregister()
     shell = sys.modules.get(f"{__name__}.studio_shell")
     if shell is not None:
         try:
