@@ -611,7 +611,11 @@ def _params_need_update(space, params) -> bool:
         return True
     if str(getattr(params, "display_type", "")) != settings["display_type"]:
         return True
-    if str(getattr(params, "asset_catalog_visibility", "")) != settings["asset_catalog_visibility"]:
+    # The catalog filter belongs to the Library category buttons / catalog tree (Step B);
+    # only bring back "All" when no catalog is selected.
+    if not str(getattr(params, "catalog_id", "") or "") and (
+        str(getattr(params, "asset_catalog_visibility", "")) != settings["asset_catalog_visibility"]
+    ):
         return True
     for flag in (
         "show_region_ui",
@@ -636,9 +640,23 @@ def _configure_assets(screen, area) -> bool:
     if _assign(space, "browse_mode", settings["browse_mode"]):
         changed = True
     if params is not None:
-        for attr in ("asset_library_reference", "display_type", "asset_catalog_visibility"):
+        for attr in ("asset_library_reference", "display_type"):
             if _assign(params, attr, settings[attr]):
                 changed = True
+        # Only reset the catalog filter while no catalog is selected: a category button or
+        # the catalog tree owns it once the user picks one (spec §2.1).
+        if not str(getattr(params, "catalog_id", "") or ""):
+            if _assign(params, "asset_catalog_visibility", settings["asset_catalog_visibility"]):
+                changed = True
+        try:
+            from . import asset_browser
+
+            wm = bpy.context.window_manager
+            category = str(wm.plinth_ui.library_category) if wm is not None else "ALL"
+            if category and category != "ALL":
+                asset_browser.apply_category(None, category)
+        except Exception:  # noqa: BLE001 - the header category is optional UI state
+            pass
     try:
         area.tag_redraw()
     except Exception:  # noqa: BLE001

@@ -15,7 +15,7 @@ import bpy
 
 from ..core import compat as compat_core
 from ..core import migrations
-from . import surround
+from . import asset_browser, surround
 
 
 def _surround_updated(_self, context) -> None:
@@ -73,10 +73,41 @@ class PLINTH_PG_object(bpy.types.PropertyGroup):
     )
 
 
-plinth_property_classes: tuple[type[Any], ...] = (PLINTH_PG_scene, PLINTH_PG_object)
+def _library_category_updated(self, context) -> None:
+    """Apply a Library category button to the Studio Asset Browser's params (spec §2.1)."""
+    try:
+        asset_browser.apply_category(context, self.library_category)
+    except Exception:  # noqa: BLE001 - never break a property update
+        pass
+
+
+class PLINTH_PG_ui(bpy.types.PropertyGroup):
+    """Transient UI state on the WindowManager (``wm.plinth_ui``); not a render input."""
+
+    library_category: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Library Category",
+        description="Which category of the Plinth asset library the Library shows",
+        items=asset_browser.CATEGORY_ENUM_ITEMS,
+        default="ALL",
+        update=_library_category_updated,
+    )
+    drop_mode: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Drop applies to",
+        description="What an asset dropped from the Library changes",
+        items=asset_browser.DROP_MODE_ITEMS,
+        default="replace",
+    )
+
+
+plinth_property_classes: tuple[type[Any], ...] = (
+    PLINTH_PG_scene,
+    PLINTH_PG_object,
+    PLINTH_PG_ui,
+)
 
 _SCENE_PROPERTY = "plinth"
 _OBJECT_PROPERTY = "plinth"
+_WM_PROPERTY = "plinth_ui"
 
 
 def register() -> None:
@@ -88,11 +119,19 @@ def register() -> None:
         bpy.types.Scene.plinth = bpy.props.PointerProperty(type=PLINTH_PG_scene)  # type: ignore[attr-defined]
     if not hasattr(bpy.types.Object, _OBJECT_PROPERTY):
         bpy.types.Object.plinth = bpy.props.PointerProperty(type=PLINTH_PG_object)  # type: ignore[attr-defined]
+    if not hasattr(bpy.types.WindowManager, _WM_PROPERTY):
+        bpy.types.WindowManager.plinth_ui = bpy.props.PointerProperty(  # type: ignore[attr-defined]
+            type=PLINTH_PG_ui
+        )
 
 
 def unregister() -> None:
     """Detach the properties and unregister the property groups (idempotent)."""
-    for owner, attr in ((bpy.types.Scene, _SCENE_PROPERTY), (bpy.types.Object, _OBJECT_PROPERTY)):
+    for owner, attr in (
+        (bpy.types.Scene, _SCENE_PROPERTY),
+        (bpy.types.Object, _OBJECT_PROPERTY),
+        (bpy.types.WindowManager, _WM_PROPERTY),
+    ):
         if hasattr(owner, attr):
             try:
                 delattr(owner, attr)

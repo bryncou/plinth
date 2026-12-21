@@ -403,6 +403,15 @@ def _patch_stock_headers() -> None:
             continue
         _PATCHED_HEADERS.append((cls, cls.draw))
         cls.draw = PLINTH_HT_view3d_header.draw
+    # The Library (Asset Browser) header: the one-row Plinth Library header while Studio is
+    # active and the space browses assets, the stock header everywhere else (spec §2.1).
+    from . import asset_browser
+
+    for cls in bl_app_override.class_filter(bpy.types.Header, bl_space_type="FILE_BROWSER"):
+        if cls.__name__.startswith("PLINTH_"):
+            continue
+        _PATCHED_HEADERS.append((cls, cls.draw))
+        cls.draw = asset_browser.make_filebrowser_header_draw(cls.draw)
 
 
 def _restore_stock_headers() -> None:

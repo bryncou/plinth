@@ -13,6 +13,7 @@ from typing import Any
 import bpy
 
 from . import (
+    asset_browser,
     drops,
     file_compat,
     file_ops,
@@ -45,6 +46,7 @@ class PLINTH_OT_hello(bpy.types.Operator):
 
 classes: tuple[type[Any], ...] = (
     PLINTH_OT_hello,
+    *asset_browser.asset_browser_operator_classes,
     *studio_operator_classes,
     *lighting_ops.lighting_operator_classes,
     *finish_inspector.inspector_operator_classes,
