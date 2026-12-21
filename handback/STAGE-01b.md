@@ -506,7 +506,9 @@ restored.
 - 5.2.2 vs 5.2.6: no new differences. The camera zoom mapping
   `BKE_screen_view3d_zoom_to_fac = (sqrt(2) + z/50)^2 / 4` was confirmed against measured
   frame widths in 5.2.2 (zoom 23.83 → 1434 px of 1593 px).
-- CI (triggered on `ui-v3` after this push): see the run recorded in the final handback commit.
+- CI (triggered on `ui-v3` after this push): [run 50907974369](https://github.com/bryncou/plinth/actions/runs/50907974369)
+  (`gh workflow run CI --ref ui-v3`), dispatched on commit `6b942c3`; per-OS results recorded
+  in the follow-up handback commit.
 
 ## Questions for the PM
 
