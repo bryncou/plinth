@@ -233,15 +233,18 @@ def _draw_inspector_item(item, height: float, scale: float) -> None:
     if item.kind != inspector_core.ITEM_CONTROL or item.control is None:
         return
     control = item.control
+    value_color = theme.PANEL_MUTED if control.read_only else theme.PANEL_HEADING
+    # Row backgrounds are painted first so the label text stays visible on top.
+    if control.kind == inspector_core.CONTROL_SLIDER and not control.read_only:
+        _rect(x, y_bottom, w, h, theme.INSPECTOR_ROW_BACKGROUND)
+        fraction = inspector_core.slider_fraction(control)
+        if fraction > 0.0:
+            _rect(x, y_bottom, max(1.0, w * fraction), h, theme.INSPECTOR_SLIDER_FILL)
+    elif control.kind == inspector_core.CONTROL_CHOICE:
+        _rect(x, y_bottom, w, h, theme.INSPECTOR_ROW_BACKGROUND)
     label = _fit_text(control.label, text_size, w * 0.5)
     _text(label, x + pad, baseline, text_size, theme.PANEL_TEXT)
-    value_color = theme.PANEL_MUTED if control.read_only else theme.PANEL_HEADING
     if control.kind == inspector_core.CONTROL_SLIDER:
-        if not control.read_only:
-            _rect(x, y_bottom, w, h, theme.INSPECTOR_ROW_BACKGROUND)
-            fraction = inspector_core.slider_fraction(control)
-            if fraction > 0.0:
-                _rect(x, y_bottom, max(1.0, w * fraction), h, theme.INSPECTOR_SLIDER_FILL)
         value = _fit_text(control.text, text_size, w * 0.45)
         _text(value, x + w - _text_width(value, text_size) - pad, baseline, text_size, value_color)
         return
@@ -285,7 +288,6 @@ def _draw_inspector_item(item, height: float, scale: float) -> None:
         value = _fit_text(control.text, text_size, w * 0.3)
         _text(value, bx - _text_width(value, text_size) - pad, baseline, text_size, value_color)
         return
-    _rect(x, y_bottom, w, h, theme.INSPECTOR_ROW_BACKGROUND)
     value = _fit_text(control.text + " \u25be", text_size, w * 0.55)
     _text(value, x + w - _text_width(value, text_size) - pad, baseline, text_size, value_color)
 

@@ -20,6 +20,8 @@ from . import (
     finish_rules,
     import_ops,
     library,
+    lighting_inspector,
+    lighting_ops,
     plinth_props,
     preferences,
 )
@@ -56,6 +58,7 @@ classes: tuple[type[Any], ...] = (
     PLINTH_OT_hello,
     PLINTH_PT_hello,
     *studio_operator_classes,
+    *lighting_ops.lighting_operator_classes,
     *finish_inspector.inspector_operator_classes,
     *finish_rules.finish_rules_operator_classes,
     *drops.drops_operator_classes,
@@ -79,6 +82,8 @@ def register() -> None:
     library.register_asset_libraries()
     library.invalidate_index()
     drops.register_keymaps()
+    lighting_ops.register()
+    lighting_inspector.register()
 
 
 def unregister() -> None:
@@ -91,6 +96,8 @@ def unregister() -> None:
     import_ops.unregister_menu()
     file_ops.unregister_menu()
     file_compat.unregister_hooks()
+    lighting_inspector.unregister()
+    lighting_ops.unregister()
     shell = sys.modules.get(f"{__name__}.studio_shell")
     if shell is not None:
         try:

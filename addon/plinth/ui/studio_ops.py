@@ -295,17 +295,7 @@ class PLINTH_OT_studio_locked(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class PLINTH_OT_place_highlight(bpy.types.Operator):
-    """Placeholder for the Stage 05 Place Highlight tool."""
-
-    bl_idname = "plinth.place_highlight"
-    bl_label = "Place Highlight"
-    bl_description = "Place a light where the highlight should appear (coming in Stage 05)"
-    bl_options = {"REGISTER", "UNDO"}
-
-    def execute(self, context):
-        self.report({"INFO"}, "Place Highlight is not available yet")
-        return {"FINISHED"}
+from .lighting_ops import PLINTH_OT_place_highlight  # noqa: E402  (Stage 05 modal tool: plinth.place_highlight)
 
 
 class PLINTH_OT_frame_all(bpy.types.Operator):

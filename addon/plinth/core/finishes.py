@@ -652,6 +652,11 @@ def catalog_file_text() -> str:
     ]
     for category in CATEGORIES:
         lines.append(f"{catalog_uuid(category)}:{catalog_path(category)}:{category}")
+    # The Lighting library lives in the same asset directory and shares this
+    # catalog definition file (Stage 05).
+    from . import lighting as lighting_core
+
+    lines.extend(lighting_core.catalog_lines())
     lines.append("")
     return "\n".join(lines)
 

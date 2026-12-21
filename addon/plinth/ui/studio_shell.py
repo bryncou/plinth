@@ -697,6 +697,17 @@ def _register_keymaps() -> None:
         items = [
             keymap.keymap_items.new("plinth.frame_all", "F", "PRESS"),
             keymap.keymap_items.new("plinth.frame_selected", "LEFTMOUSE", "DOUBLE_CLICK"),
+            # Stage 05: Place Highlight on H; scroll over a selected Softbox changes brightness
+            # and Ctrl+scroll changes its size.
+            keymap.keymap_items.new("plinth.place_highlight", "H", "PRESS"),
+            keymap.keymap_items.new("plinth.light_scroll_up", "WHEELUPMOUSE", "PRESS"),
+            keymap.keymap_items.new("plinth.light_scroll_down", "WHEELDOWNMOUSE", "PRESS"),
+            keymap.keymap_items.new(
+                "plinth.light_scroll_size_up", "WHEELUPMOUSE", "PRESS", ctrl=True
+            ),
+            keymap.keymap_items.new(
+                "plinth.light_scroll_size_down", "WHEELDOWNMOUSE", "PRESS", ctrl=True
+            ),
             # Keep mode switching, the toolbar and the N-panel hidden while in Studio.
             keymap.keymap_items.new("plinth.studio_locked", "TAB", "PRESS"),
             keymap.keymap_items.new("plinth.studio_locked", "N", "PRESS"),

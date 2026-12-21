@@ -47,6 +47,7 @@ Other targets:
 
 ```bash
 make startup       # regenerate startup.blend (addon copy + app_template/ mirror)
+make lighting-assets  # rebuild lighting.blend, preset thumbnails, 6x3 contact sheet + metrics
 make package       # build and validate the extension zip into dist/
 make notices       # regenerate THIRD_PARTY_NOTICES.md from VENDOR.toml files
 make clean
@@ -89,6 +90,24 @@ Studio shell controls: **Open in Blender** (Plinth/Project menu) restores the st
 **Back to Studio** returns (also in the stock Window menu while escaped). In Studio, F frames
 all, double-click frames the selected part, and the bottom-right buttons zoom in, zoom out and
 frame all.
+
+Lighting studio (Stage 05): six studio presets ship as collection assets in
+`addon/plinth/assets/lighting.blend` (Library -> Lighting): Clean white, Soft grey, Dark
+dramatic, Gradient sweep, High-key e-commerce and Glossy product (strip lights). Applying a
+preset builds an ordinary Blender rig (area-light Softboxes with size, EV brightness, Kelvin,
+spread and "Reflections only", a packed CC0 Backdrop HDRI world, a Shadow Catcher/Auto ground
+plane, Cycles light groups and a `PLINTH LightMix` compositor node group) auto-scaled to the
+model's bounding box. Place Highlight (top-bar tool or H) moves the active Softbox so its
+specular highlight lands on the clicked point, using interpolated mesh normals; Alt+click
+illuminates the point diffusely. A selected Softbox shows a size Gizmo and an aim arrow in
+the 3D Viewport, and scrolling over it changes brightness (Ctrl+scroll changes size).
+The Inspector's **Lights** section edits every Softbox and
+the Backdrop, and **Scene / Output** holds exposure (EV), white balance (Kelvin), the view
+transform (Khronos PBR Neutral default, AgX option), ground settings and LightMix gains.
+Everything that affects the image is native Blender data and renders the same in stock
+Blender; `make lighting-assets` regenerates the library, thumbnails and the
+`handback/img/STAGE-05/` contact sheet and exposure metrics with `tools/build_lighting.py`
+and `tools/render_lighting.py`.
 
 ## Licences
 
