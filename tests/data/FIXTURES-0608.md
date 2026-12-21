@@ -96,5 +96,8 @@ available (skipped otherwise).
 
 ## CI
 
-Pending: triggered on branch `fixtures-0608`; run id recorded here after green
-on Linux, Windows and macOS.
+Green on all three OSes (`ubuntu-latest`, `windows-latest`, `macos-15`) in the
+`workflow_dispatch` CI run **50857470783** on branch `fixtures-0608`
+(`gh workflow run CI --ref fixtures-0608`). That run includes `make lint`
+(ruff, mypy, reuse, notices), `reuse lint`, and `make test` (unit tests plus the
+full headless Blender suite) on each OS.
