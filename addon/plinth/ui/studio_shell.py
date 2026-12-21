@@ -15,6 +15,7 @@ from ..core import compat as compat_core
 from ..core import studio as studio_core
 from . import (
     defaults,
+    draw_hooks,
     finish_inspector,
     panel_whitelist,
     screen_contract,
@@ -43,25 +44,36 @@ _PREF_SNAPSHOT: list[tuple[Any, str, Any]] = []
 _EXIT_HANDLER = None
 
 
+def _layout_pref_overrides() -> list[tuple[str, str, Any]]:
+    """Preferences kept inside Studio only: (group, attribute, Studio value)."""
+    return [
+        ("view", "show_view_name", False),
+        ("view", "show_object_info", False),
+        ("apps", "show_regions_visibility_toggle", False),
+        ("apps", "show_corner_split", False),
+        ("system", "use_region_overlap", True),
+    ]
+
+
 def _suppress_viewport_info() -> None:
-    """Temporarily hide viewport name and selected-object text; the sample line stays."""
+    """Apply Studio-only viewport and layout preferences; snapshot originals once."""
     global _EXIT_HANDLER
     if _PREF_SNAPSHOT:
         return
-    try:
-        view = bpy.context.preferences.view
-    except Exception:  # noqa: BLE001
-        return
-    for attr in ("show_view_name", "show_object_info"):
-        if hasattr(view, attr):
-            try:
-                _PREF_SNAPSHOT.append((view, attr, getattr(view, attr)))
-                setattr(view, attr, False)
-            except Exception:  # noqa: BLE001
-                pass
+    prefs = bpy.context.preferences
+    for group, attr, value in _layout_pref_overrides():
+        owner = getattr(prefs, group, None)
+        if owner is None or not hasattr(owner, attr):
+            continue
+        try:
+            _PREF_SNAPSHOT.append((owner, attr, getattr(owner, attr)))
+            setattr(owner, attr, value)
+        except Exception:  # noqa: BLE001
+            pass
     if _PREF_SNAPSHOT and _EXIT_HANDLER is None:
         try:
-            bpy.app.handlers.exit_pre.append(_exit_pre_handler)
+            if _exit_pre_handler not in bpy.app.handlers.exit_pre:
+                bpy.app.handlers.exit_pre.append(_exit_pre_handler)
             _EXIT_HANDLER = _exit_pre_handler
         except Exception:  # noqa: BLE001
             _EXIT_HANDLER = None
@@ -801,24 +813,20 @@ def _menu_back_to_studio(self, context) -> None:
 
 def _append_stock_menu() -> None:
     global _MENU_FUNC
-    if _MENU_FUNC is not None:
+    if _MENU_FUNC is not None and draw_hooks.is_attached(
+        bpy.types.TOPBAR_MT_window, _MENU_FUNC
+    ):
         return
-    try:
-        bpy.types.TOPBAR_MT_window.append(_menu_back_to_studio)
+    if draw_hooks.append_draw(bpy.types.TOPBAR_MT_window, _menu_back_to_studio):
         _MENU_FUNC = _menu_back_to_studio
-    except Exception:  # noqa: BLE001
-        _MENU_FUNC = None
 
 
 def _remove_stock_menu() -> None:
     global _MENU_FUNC
-    if _MENU_FUNC is None:
-        return
-    try:
-        bpy.types.TOPBAR_MT_window.remove(_MENU_FUNC)
-    except Exception:  # noqa: BLE001
-        pass
+    func = _MENU_FUNC
     _MENU_FUNC = None
+    if func is not None:
+        draw_hooks.remove_draw(bpy.types.TOPBAR_MT_window, func)
 
 
 @bpy.app.handlers.persistent

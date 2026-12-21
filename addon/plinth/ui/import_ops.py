@@ -21,6 +21,7 @@ from ..importers import bootstrap
 from ..importers import cache as cache_core
 from ..importers import client as import_client
 from ..importers import errors as error_core
+from . import draw_hooks
 
 IMPORT_LABEL = "STEP / IGES CAD…"
 IMPORT_EXTENSIONS = (".step", ".stp", ".iges", ".igs")
@@ -1332,25 +1333,20 @@ def _import_menu_callback(self, _context) -> None:
 
 def register_menu() -> None:
     global _IMPORT_MENU_FUNC
-    if _IMPORT_MENU_FUNC is not None:
+    if _IMPORT_MENU_FUNC is not None and draw_hooks.is_attached(
+        bpy.types.TOPBAR_MT_file_import, _IMPORT_MENU_FUNC
+    ):
         return
-    try:
-        bpy.types.TOPBAR_MT_file_import.append(_import_menu_callback)
+    if draw_hooks.append_draw(bpy.types.TOPBAR_MT_file_import, _import_menu_callback):
         _IMPORT_MENU_FUNC = _import_menu_callback
-    except Exception:  # noqa: BLE001
-        _IMPORT_MENU_FUNC = None
 
 
 def unregister_menu() -> None:
     global _IMPORT_MENU_FUNC
     func = _IMPORT_MENU_FUNC
     _IMPORT_MENU_FUNC = None
-    if func is None:
-        return
-    try:
-        bpy.types.TOPBAR_MT_file_import.remove(func)
-    except Exception:  # noqa: BLE001
-        pass
+    if func is not None:
+        draw_hooks.remove_draw(bpy.types.TOPBAR_MT_file_import, func)
 
 
 def import_menu_labels() -> tuple[str, ...]:
