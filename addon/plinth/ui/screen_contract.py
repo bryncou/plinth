@@ -115,8 +115,6 @@ def _params_need_update(space, params) -> bool:
         return True
     if str(getattr(params, "asset_catalog_visibility", "")) != "ALL":
         return True
-    if str(getattr(params, "catalog_id", "")) != "":
-        return True
     if bool(getattr(space, "show_region_ui", False)):
         return True
     if bool(getattr(space, "show_region_tool_props", False)):
@@ -151,8 +149,6 @@ def _configure_assets(area) -> bool:
     if _assign(params, "display_type", "THUMBNAIL"):
         changed = True
     if _assign(params, "asset_catalog_visibility", "ALL"):
-        changed = True
-    if _assign(params, "catalog_id", ""):
         changed = True
     if _assign(space, "show_region_ui", False):
         changed = True
