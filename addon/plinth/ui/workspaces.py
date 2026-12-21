@@ -37,6 +37,55 @@ def addon_preferences(context: Any = None) -> Any:
     return None
 
 
+# Per-workspace focuses (review fix 3): task key -> Library tab and Properties section.
+TASK_FOCUS: dict[str, dict[str, str]] = {
+    studio_core.STUDIO_TASK: {"library_tab": "Finishes", "properties_section": "selection"},
+    "setup": {"library_tab": "Finishes", "properties_section": "selection"},
+    "finishes": {"library_tab": "Finishes", "properties_section": "finish"},
+    "lighting": {"library_tab": "Lighting", "properties_section": "lights"},
+    "shots": {"library_tab": "Finishes", "properties_section": "scene"},
+    "graph": {"library_tab": "Finishes", "properties_section": "finish"},
+}
+
+
+def focus_for_task(task: str) -> dict[str, str]:
+    """The Library tab and Properties section a task workspace focuses."""
+    return dict(TASK_FOCUS.get(task, TASK_FOCUS[studio_core.STUDIO_TASK]))
+
+
+def apply_task_focus(task: str) -> dict[str, str]:
+    """Focus the Library card and the Properties panel for a task workspace."""
+    focus = focus_for_task(task)
+    try:
+        from . import library
+
+        library.focus_tab(focus["library_tab"])
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import properties_panel
+
+        properties_panel.set_focused_section(focus["properties_section"])
+    except Exception:  # noqa: BLE001
+        pass
+    return focus
+
+
+def _apply_workspace_chrome(workspace: Any, context: Any = None) -> None:
+    """Apply viewport settings and the task focus after switching workspace."""
+    name = str(getattr(workspace, "name", "") or "")
+    task = studio_core.task_for_workspace_name(name)
+    if task == studio_core.STUDIO_TASK:
+        task = saved_layout_tasks().get(name, studio_core.STUDIO_TASK)
+    apply_task_focus(task)
+    try:
+        from . import studio_shell
+
+        studio_shell.apply_workspace_viewports(workspace, context)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def active_task(context: Any = None) -> str:
     """Return the Plinth task key of the active workspace (``studio`` when not a task)."""
     workspace = getattr(context, "workspace", None) if context is not None else None
@@ -211,6 +260,7 @@ class PLINTH_OT_switch_workspace(bpy.types.Operator):
         window.workspace = workspace
         if self.workspace == "Graph":
             sync_graph_editor(context, workspace)
+        _apply_workspace_chrome(workspace, context)
         return {"FINISHED"}
 
 
@@ -345,6 +395,7 @@ class PLINTH_OT_open_graph_workspace(bpy.types.Operator):
             return {"CANCELLED"}
         window.workspace = workspace
         sync_graph_editor(context, workspace)
+        _apply_workspace_chrome(workspace, context)
         return {"FINISHED"}
 
 

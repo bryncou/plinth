@@ -267,6 +267,26 @@ def build_model(context, obj=None) -> inspector_core.InspectorModel:
     return _scene_model(context)
 
 
+def lights_model(context) -> inspector_core.InspectorModel:
+    """Return the Lights section model for the Properties panel (softbox or LightMix)."""
+    try:
+        obj = context.view_layer.objects.active
+    except Exception:  # noqa: BLE001
+        obj = None
+    if obj is not None and getattr(obj, "type", "") == "LIGHT" and obj.get(core.KEY_SOFTBOX):
+        return _softbox_model(context, obj)
+    return inspector_core.InspectorModel(
+        object_heading="Lights",
+        section="Lights",
+        controls=tuple(_lightmix_controls(context.scene, None)),
+    )
+
+
+def scene_model(context) -> inspector_core.InspectorModel:
+    """Return the Scene / Output section model for the Properties panel."""
+    return _scene_model(context)
+
+
 # ---------------------------------------------------------------------------
 # Inspector input hooks (called from finish_inspector)
 

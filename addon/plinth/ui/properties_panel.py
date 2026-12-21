@@ -122,6 +122,38 @@ def _item_for(control):
     return SimpleNamespace(kind=inspector_core.ITEM_CONTROL, control=control, key=control.key)
 
 
+_FOCUSED_SECTION = "selection"
+
+
+def focused_section() -> str:
+    """The Properties section the active task workspace focuses (selection/finish/lights/scene)."""
+    return _FOCUSED_SECTION
+
+
+def set_focused_section(section: str) -> str:
+    """Set the focused Properties section (used when a task workspace opens)."""
+    global _FOCUSED_SECTION
+    _FOCUSED_SECTION = str(section or "selection")
+    return _FOCUSED_SECTION
+
+
+def _section_models(context) -> list[inspector_core.InspectorModel]:
+    """Every model the Properties panel can edit: selection/finish, Lights and Scene/Output."""
+    return [
+        finish_inspector.build_model(context),
+        lighting_inspector.lights_model(context),
+        lighting_inspector.scene_model(context),
+    ]
+
+
+def _find_control_any(context, key: str):
+    for model in _section_models(context):
+        control = _find_control(model, key)
+        if control is not None:
+            return control
+    return None
+
+
 # --- Operators (Blender's own widgets drive the edits) ---------------------------------
 
 
@@ -136,8 +168,7 @@ class PLINTH_OT_properties_row(bpy.types.Operator):
     key: bpy.props.StringProperty(name="Control", default="")  # type: ignore[valid-type]
 
     def execute(self, context):
-        model = finish_inspector.build_model(context)
-        control = _find_control(model, str(self.key))
+        control = _find_control_any(context, str(self.key))
         if control is None or control.read_only:
             return {"CANCELLED"}
         if control.kind == inspector_core.CONTROL_SLIDER:
@@ -162,7 +193,7 @@ class PLINTH_OT_properties_slider(bpy.types.Operator):
     )
 
     def _control(self, context):
-        return _find_control(finish_inspector.build_model(context), str(self.key))
+        return _find_control_any(context, str(self.key))
 
     def invoke(self, context, event):
         control = self._control(context)
@@ -289,8 +320,11 @@ class PLINTH_PT_properties(bpy.types.Panel):
             )
         if model.note:
             layout.label(text=model.note, icon=icons.icon("info"))
+        focus = focused_section()
         if model.controls:
-            panel_header, body = layout.panel("plinth_properties_settings", default_closed=False)
+            panel_header, body = layout.panel(
+                "plinth_properties_settings", default_closed=focus == "lights"
+            )
             panel_header.label(text="Settings")
             if body is not None:
                 body.use_property_split = True
@@ -308,6 +342,26 @@ class PLINTH_PT_properties(bpy.types.Panel):
                     text="Make Unique",
                     icon=icons.icon("finished"),
                 )
+        lights = lighting_inspector.lights_model(context)
+        if lights.controls and model.section != lights.section:
+            panel_header, body = layout.panel(
+                "plinth_properties_lights", default_closed=focus != "lights"
+            )
+            panel_header.label(text="Lights")
+            if body is not None:
+                body.use_property_split = True
+                body.use_property_decorate = False
+                _draw_controls(body, lights.controls)
+        scene = lighting_inspector.scene_model(context)
+        if scene.controls and model.section != scene.section:
+            panel_header, body = layout.panel(
+                "plinth_properties_scene", default_closed=focus != "scene"
+            )
+            panel_header.label(text="Scene / Output")
+            if body is not None:
+                body.use_property_split = True
+                body.use_property_decorate = False
+                _draw_controls(body, scene.controls)
         if model.open_graph:
             layout.separator()
             layout.operator(
