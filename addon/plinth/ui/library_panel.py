@@ -153,12 +153,18 @@ def compute_layout(context, width: float, height: float, scale: float) -> dict[s
             shown = min(len(rows), max_rows)
             y += shown * row_h + gap
         layout["buttons"]["flat"] = (pad, y, 84.0 * scale, 20.0 * scale)
-        layout["buttons"]["size_label"] = (pad, y, 0.0, 0.0)
-        slider_x = pad + 96.0 * scale
+        # Size label sits between the Flat list / Folders button and the slider so the long
+        # label and the button never overlap ("FoldersSize 104px").
+        size_text = f"Size {library.thumbnail_px()}px"
+        blf.size(_FONT_ID, 10.5 * scale)
+        size_label_w = float(blf.dimensions(_FONT_ID, size_text)[0])
+        label_x = pad + 84.0 * scale + 8.0 * scale
+        layout["size_label"] = (label_x, y, size_label_w, 20.0 * scale)
+        slider_x = label_x + size_label_w + 8.0 * scale
         layout["slider"] = (
             slider_x,
             y + 3.0 * scale,
-            max(40.0 * scale, width - pad - slider_x),
+            max(24.0 * scale, width - pad - slider_x),
             14.0 * scale,
         )
         y += 26.0 * scale
@@ -343,8 +349,16 @@ def _texture_for(key: str):
     if len(_TEXTURES) > 512:
         _TEXTURES.clear()
     try:
+        import numpy as np
+
+        # Blender's GPUTexture only accepts a FLOAT buffer for its initial pixel data: upload
+        # the stored RGBA8 preview bytes as 0..1 floats and let the texture store them as RGBA8.
+        pixels = np.frombuffer(preview.rgba, dtype=np.uint8).astype(np.float32) / 255.0
+        buffer = gpu.types.Buffer(
+            "FLOAT", (preview.width, preview.height, 4), pixels
+        )
         texture = gpu.types.GPUTexture(
-            (preview.width, preview.height), format="RGBA8", data=preview.rgba
+            (preview.width, preview.height), format="RGBA8", data=buffer
         )
     except Exception:  # noqa: BLE001
         return None
@@ -363,14 +377,29 @@ def _draw_texture(
         shader = _shader()
         batch = batch_for_shader(
             shader,
-            "TRI",
+            "TRIS",
             {
-                "pos": [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
-                "uv": [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)],
+                "pos": [
+                    (0.0, 0.0),
+                    (1.0, 0.0),
+                    (1.0, 1.0),
+                    (0.0, 0.0),
+                    (1.0, 1.0),
+                    (0.0, 1.0),
+                ],
+                "uv": [
+                    (0.0, 1.0),
+                    (1.0, 1.0),
+                    (1.0, 0.0),
+                    (0.0, 1.0),
+                    (1.0, 0.0),
+                    (0.0, 0.0),
+                ],
             },
-            indices=[0, 1, 2, 0, 2, 3],
         )
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - keep drawing the fallback swatch, but record it
+        if not _DRAW_ERROR[0]:
+            _DRAW_ERROR[0] = repr(exc)
         return False
     try:
         shader.bind()
@@ -378,7 +407,9 @@ def _draw_texture(
         shader.uniform_float("viewport", (float(vw), float(vh)))
         shader.uniform_sampler("image", texture)
         batch.draw(shader)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - keep drawing the fallback swatch, but record it
+        if not _DRAW_ERROR[0]:
+            _DRAW_ERROR[0] = repr(exc)
         return False
     return True
 
@@ -560,10 +591,11 @@ def _draw_finishes_tab(context, layout, width: float, height: float, scale: floa
     studio_draw._rect(slx, slbottom, slw, slh, theme.INSPECTOR_ROW_BACKGROUND)
     fraction = max(0.0, min(1.0, float(state.size)))
     studio_draw._rect(slx, slbottom, max(2.0, slw * fraction), slh, theme.INSPECTOR_SLIDER_FILL)
+    lx, ly, lw, lh = layout["size_label"]
     studio_draw._text(
         f"Size {library.thumbnail_px()}px",
-        slx - 78.0 * scale,
-        slbottom + 2.0 * scale,
+        lx,
+        height - ly - lh + 5.0 * scale,
         10.5 * scale,
         theme.PANEL_TEXT,
     )

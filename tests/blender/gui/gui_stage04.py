@@ -4,10 +4,16 @@
 
 Not part of the headless suite: this script needs a visible Blender window (it is launched
 by hand, e.g. on macOS with a display). It enables the extension, opens Plinth Studio, imports
-tests/data/assembly_colours.step with Finish Rules, then drives the GPU Library panel and the
-drop/eyedropper operators with synthetic events (the same handlers the modal input operator
-calls), asserts the resulting material/visibility state, exercises undo/redo, and saves a
-screenshot after each visual step.
+tests/data/assembly_colours.step with Finish Rules, frames the product, then drives the GPU
+Library panel and the drop/eyedropper operators with synthetic events (the same handlers the
+modal input operator calls), asserts the resulting material/visibility state and the rendered
+viewport pixels, exercises undo/redo (including undoing an Alt-drop), and saves a screenshot
+after each visual step.
+
+The splash screen is turned off before the window opens (``show_splash = False`` at the top of
+this script, and the temp user prefs should also store it), so every screenshot shows the
+rendered product and the live panel. The drop steps save a before/after pair and compare the
+centre RENDERED viewport pixels to prove the new finish actually reached the rendered view.
 
 Run with::
 
@@ -17,11 +23,6 @@ Run with::
 
 Environment: PLINTH_GUI_LOG (default /tmp/gui_stage04.log), PLINTH_GUI_SHOTS (default
 /tmp/stage04-shots). The log ends with GUI_DONE on success.
-
-Known capture limitation: in the scripted (unfocused) window the centre Cycles RENDERED
-viewport does not re-render after the programmatic import, so the finish changes are proven
-by the logged material assertions, not by the viewport pixels of the screenshots; the Library
-panel and the status bar (toasts) in the screenshots are live.
 """
 
 import importlib
@@ -32,6 +33,7 @@ import traceback
 from pathlib import Path
 
 import bpy
+import numpy as np
 from bpy_extras import view3d_utils
 
 MODULE = os.environ.get("PLINTH_MODULE", "bl_ext.user_default.plinth")
@@ -39,6 +41,9 @@ LOG = Path(os.environ.get("PLINTH_GUI_LOG", "/tmp/gui_stage04.log"))
 SHOTS = Path(os.environ.get("PLINTH_GUI_SHOTS", "/tmp/stage04-shots"))
 REPO = Path(os.environ.get("PLINTH_REPO_ROOT", Path.cwd()))
 STEP_FILE = REPO / "tests" / "data" / "assembly_colours.step"
+
+# No splash popup over the viewport in the captured screenshots.
+bpy.context.preferences.view.show_splash = False
 
 
 def log(*args):
@@ -150,31 +155,103 @@ def redraw(win):
             log("redraw_timer failed", repr(exc))
 
 
-def shot(name):
-    win = window()
-    # The centre viewport is Cycles RENDERED shading: redraw a few times over ~2 s so the
-    # viewport render picks up material changes, then two swaps (the screenshot reads the
-    # front buffer, which is one draw behind).
-    for _ in range(30):
+def redraw_pump(win, seconds):
+    """Redraw + sleep so the Cycles RENDERED viewport renders the latest scene changes."""
+    steps = max(1, int(round(float(seconds) / 0.2)))
+    for _ in range(steps):
         redraw(win)
-        time.sleep(0.3)
+        time.sleep(0.2)
     redraw(win)
     redraw(win)
-    path = SHOTS / name
-    with Ctx():
-        result = bpy.ops.screen.screenshot(filepath=str(path))
-    log("SHOT", name, result, path.stat().st_size if path.is_file() else None)
 
 
-def shot_now(name):
-    """Immediate screenshot (no render pump): catches the panel toast right after a drop."""
+def shot(name, settle=0.6):
     win = window()
-    redraw(win)
-    redraw(win)
+    redraw_pump(win, settle)
     path = SHOTS / name
     with Ctx():
         result = bpy.ops.screen.screenshot(filepath=str(path))
     log("SHOT", name, result, path.stat().st_size if path.is_file() else None)
+
+
+def shot_rendered(name, settle=1.4):
+    """Screenshot after the Cycles rendered viewport had time to pick up the change."""
+    shot(name, settle=settle)
+
+
+def _load_pixels(name):
+    image = bpy.data.images.load(str(SHOTS / name), check_existing=False)
+    try:
+        width, height = (int(value) for value in image.size)
+        raw = np.empty(width * height * 4, dtype=np.float32)
+        image.pixels.foreach_get(raw)
+        return width, height, raw.reshape(height, width, 4)[:, :, :3]
+    finally:
+        bpy.data.images.remove(image)
+
+
+def viewport_diff(before, after, threshold=0.012):
+    """Changed-pixel count and bbox between two screenshots inside the centre viewport."""
+    width_a, height_a, pixels_a = _load_pixels(before)
+    width_b, height_b, pixels_b = _load_pixels(after)
+    assert (width_a, height_a) == (width_b, height_b), (width_a, height_a, width_b, height_b)
+    area = main_area(window())
+    x0 = max(0, int(area.x))
+    y0 = max(0, int(area.y))
+    x1 = min(width_a, int(area.x + area.width))
+    y1 = min(height_a, int(area.y + area.height))
+    delta = np.abs(pixels_a[y0:y1, x0:x1] - pixels_b[y0:y1, x0:x1]).sum(axis=2)
+    changed = delta > threshold
+    count = int(changed.sum())
+    bbox = None
+    if count:
+        rows, cols = np.nonzero(changed)
+        # Screenshot coordinates are top-left based; Blender image pixels are bottom-left.
+        bbox = [
+            int(cols.min() + x0),
+            int(height_a - 1 - (rows.max() + y0)),
+            int(cols.max() + x0),
+            int(height_a - 1 - (rows.min() + y0)),
+        ]
+    return {
+        "changed": count,
+        "bbox": bbox,
+        "viewport_px": int(changed.size),
+        "width": width_a,
+        "height": height_a,
+    }
+
+
+def product_screen_bounds(win):
+    """Screen-space bbox of the imported parts (excluding the studio floor/camera)."""
+    from mathutils import Vector
+
+    area = main_area(win)
+    region = region_of(area)
+    rv3d = next(space.region_3d for space in area.spaces if space.type == "VIEW_3D")
+    xs = []
+    ys = []
+    with Ctx(area):
+        for obj in win.scene.objects:
+            if obj.type != "MESH" or obj.name == "Backdrop Floor":
+                continue
+            for corner in obj.bound_box:
+                world = obj.matrix_world @ Vector(corner)
+                local = view3d_utils.location_3d_to_region_2d(region, rv3d, world)
+                if local is None:
+                    continue
+                xs.append(float(local.x))
+                ys.append(float(local.y))
+    if not xs:
+        return None
+    return {
+        "x0": min(xs),
+        "y0": min(ys),
+        "x1": max(xs),
+        "y1": max(ys),
+        "width": max(xs) - min(xs),
+        "height": max(ys) - min(ys),
+    }
 
 
 def handle(event, area=None):
@@ -242,18 +319,44 @@ def find_drop_point(win, object_name):
         avg = sum(corners, corners[0] * 0.0) / len(corners)
         candidates.append(avg)
         candidates.extend(corners)
+    debug = {"projected": 0, "outside": 0, "miss": 0, "hits": {}}
     with Ctx(area) as ctx:
         for point in candidates:
             local = view3d_utils.location_3d_to_region_2d(region, rv3d, point)
             if local is None:
                 continue
+            debug["projected"] += 1
             if not (4 <= local.x < region.width - 4 and 4 <= local.y < region.height - 4):
+                debug["outside"] += 1
                 continue
             wx = float(region.x + local.x)
             wy = float(region.y + local.y)
             hit = drops._hit_under_mouse(ctx, Ev("MOUSEMOVE", "NOTHING", wx, wy))
+            if hit is None:
+                debug["miss"] += 1
+            else:
+                name = hit["object"].name
+                debug["hits"][name] = debug["hits"].get(name, 0) + 1
             if hit is not None and hit["object"].name == object_name:
                 return wx, wy, hit
+    log(
+        "DROP_POINT_MISS",
+        object_name,
+        "area", area.x, area.y, area.width, area.height,
+        "region", region.x, region.y, region.width, region.height,
+        "rv3d", round(rv3d.view_distance, 4),
+        [round(v, 4) for v in rv3d.view_location],
+        list(rv3d.view_rotation),
+        "hidden", obj.hide_get(), obj.hide_viewport, "visible", obj.visible_get(),
+        "matrix_translation", [round(v, 4) for v in obj.matrix_world.translation],
+        "evaluated_translation", [
+            round(v, 4)
+            for v in obj.evaluated_get(
+                bpy.context.evaluated_depsgraph_get()
+            ).matrix_world.translation
+        ],
+        "debug", debug,
+    )
     return None
 
 
@@ -316,7 +419,7 @@ def s_import():
     scene = win.scene
     log("STARTUP_OBJECTS", sorted(obj.name for obj in scene.objects))
     for obj in list(scene.objects):
-        if obj.type == "MESH":
+        if obj.type == "MESH" and obj.name != "Backdrop Floor":
             bpy.data.objects.remove(obj, do_unlink=True)
     S["wait"] = 0
     with Ctx(main_area(win)):
@@ -338,16 +441,33 @@ def s_wait_import():
         return "retry"
     log("IMPORT_DONE", "waits", S["wait"], "parts", len(meshes))
     log("RULES_REPORT", report)
-    with Ctx(main_area(window())):
-        bpy.ops.plinth.frame_all("EXEC_DEFAULT")
+    win = window()
+    with Ctx(main_area(win)):
+        log("FRAME", bpy.ops.plinth.frame_all("EXEC_DEFAULT"))
         # Baseline undo step for the imported scene (the real Import dialog's operator
         # finishes from Blender's UI, where Blender pushes this step for it).
         log("BASE_UNDO_PUSH", bpy.ops.ed.undo_push("EXEC_DEFAULT", message="Import CAD"))
+    area = main_area(win)
+    space = area.spaces.active
+    rv3d = space.region_3d
+    bounds = product_screen_bounds(win)
+    log(
+        "VIEW_AFTER_FRAME",
+        space.shading.type,
+        "location", [round(v, 3) for v in rv3d.view_location],
+        "distance", round(rv3d.view_distance, 3),
+        "product_px", None if bounds is None else {k: round(v, 1) for k, v in bounds.items()},
+    )
+    # The framed product must be large in the RENDERED viewport (the camera/floor must not
+    # pull the view out until the product is a speck).
+    assert bounds is not None
+    assert bounds["width"] > 200.0 and bounds["height"] > 80.0, bounds
 
 
 @step
 def s_shot_library():
     lp = mod("ui.library_panel")
+    library = mod("ui.library")
     S["info0"] = parts()
     log("PARTS_AFTER_RULES", json.dumps(S["info0"], sort_keys=True))
     info = S["info0"]
@@ -364,8 +484,88 @@ def s_shot_library():
         "tree", len(layout["tree"]),
         "grid", layout.get("grid_info"),
     )
+    # The Folders/Flat list button, the size label and the slider must not overlap.
+    flat = layout["buttons"]["flat"]
+    label = layout["size_label"]
+    slider = layout["slider"]
+    log(
+        "LAYOUT_CONTROLS",
+        "flat", [round(v, 1) for v in flat],
+        "size_label", [round(v, 1) for v in label],
+        "slider", [round(v, 1) for v in slider],
+    )
+    assert flat[0] + flat[2] <= label[0], (flat, label)
+    assert label[0] + label[2] <= slider[0], (label, slider)
+    log("LAYOUT_NO_OVERLAP", "Folders button, size label and slider do not overlap")
+    # Every listed Plinth finish has a non-empty preview texture in the panel's GPU source.
+    with Ctx():
+        index = library.get_index()
+        plinth = [asset for asset in index.assets if asset.library == "Plinth Finishes"]
+    preview_results: dict[str, bool] = {}
+    preview_errors: list[str] = []
+    wanted = [asset.key for asset in plinth]
+
+    def probe_previews():
+        for key in wanted:
+            if key in preview_results:
+                continue
+            try:
+                texture = lp._texture_for(key)
+                # Uploading the texture is not enough: the textured quad shader must also draw
+                # (a GPU API error here used to fall back to flat swatches silently). Draw it
+                # off-screen in the same draw handler and require success.
+                drawn = texture is not None and lp._draw_texture(
+                    texture, -128.0, -128.0, 8.0, 8.0, 2000.0, 2000.0
+                )
+                preview_results[key] = drawn
+            except Exception as exc:  # noqa: BLE001
+                preview_results[key] = False
+                preview_errors.append(f"{key}: {exc!r}")
+        return None
+
+    win = window()
+    handle = bpy.types.SpaceView3D.draw_handler_add(probe_previews, (), "WINDOW", "POST_PIXEL")
+    try:
+        redraw_pump(win, 0.6)
+    finally:
+        bpy.types.SpaceView3D.draw_handler_remove(handle, "WINDOW")
+    missing = sorted(key for key in wanted if not preview_results.get(key, False))
+    log(
+        "PREVIEW_TEXTURES",
+        len(wanted) - len(missing),
+        "of",
+        len(wanted),
+        "missing",
+        missing,
+        "errors",
+        preview_errors[:3],
+    )
+    assert len(plinth) == 66, len(plinth)
+    assert not missing, missing
+    # Show a catalog with real rendered shader-ball previews (Metals) in library.png.
+    left, region, layout = layout_of(win)
+    metals = next(
+        (entry for entry in layout["folders"] if entry["folder"].label == "Metals"), None
+    )
+    assert metals is not None, [entry["folder"].label for entry in layout["folders"]]
+    mx, my = center(metals["rect"])
+    click_panel(win, mx, my)
+    assert panel_state().catalog.endswith("Finishes/Metals"), panel_state().catalog
+    layout = layout_of(win)[2]
+    tiles = [thumb["asset"].name for thumb in layout["thumbs"]]
+    log("CATALOG_METALS", len(tiles), tiles)
+    assert tiles and len(tiles) <= 4, tiles
     shot("library.png")
     log("DRAW_ERROR_AFTER_LIBRARY", repr(lp.last_draw_error()))
+    # Back to All assets so the search/favourites steps below see the whole library.
+    left, region, layout = layout_of(win)
+    metals = next(
+        entry for entry in layout["folders"] if entry["folder"].label == "Metals"
+    )
+    mx, my = center(metals["rect"])
+    click_panel(win, mx, my)
+    assert panel_state().catalog == "", panel_state().catalog
+    log("CATALOG_RESET", panel_state().catalog)
 
 
 @step
@@ -427,9 +627,12 @@ def s_favourites():
         (item for item in layout["thumbs"] if item["asset"].name == "Red Gloss Plastic"), None
     )
     assert tile is not None, [item["asset"].name for item in layout["thumbs"]]
-    sx, sy = center(tile["star_rect"])
-    click_panel(win, sx, sy)
     key = tile["asset"].key
+    # Start from a known state: a leftover favourite from an aborted earlier run must not
+    # make this click remove instead of add.
+    if key not in library.favourites():
+        sx, sy = center(tile["star_rect"])
+        click_panel(win, sx, sy)
     assert key in library.favourites(), (key, library.favourites())
     bx, by = center(layout["buttons"]["favourites"])
     click_panel(win, bx, by)
@@ -448,15 +651,20 @@ def s_shot_favourites():
     win = window()
     library = mod("ui.library")
     left, region, layout = layout_of(win)
-    bx, by = center(layout["buttons"]["favourites"])
-    click_panel(win, bx, by)
-    assert panel_state().favourites_only is False
     key = panel_state().selected_key
-    # Untick the star again so the grid is back to normal (keep favourites file tidy).
+    # Untick the star while the favourites filter still shows only that tile (turning the
+    # filter off restores the full grid, where Red Gloss Plastic is not among the top tiles).
     for thumb in layout["thumbs"]:
         if thumb["asset"].name == "Red Gloss Plastic":
             sx, sy = center(thumb["star_rect"])
             click_panel(win, sx, sy)
+            break
+    assert "Plinth Finishes/Red Gloss Plastic" not in library.favourites(), (
+        sorted(library.favourites())
+    )
+    bx, by = center(layout["buttons"]["favourites"])
+    click_panel(win, bx, by)
+    assert panel_state().favourites_only is False
     log("FAVOURITES_OFF", sorted(library.favourites()), "selected", key)
 
 
@@ -525,6 +733,7 @@ def s_drop_part():
     search_for(win, "plastic_red_gloss")
     left, region, layout = layout_of(win)
     log("DROP_GRID", [(t["asset"].name, t["asset"].finish_id) for t in layout["thumbs"]])
+    shot_rendered("drop_part_before.png", settle=0.8)
     target = "Housing Cover"
     drop = drag_finish(win, "plastic_red_gloss", target)
     info = parts()
@@ -537,7 +746,11 @@ def s_drop_part():
         assert slots == before[name], (name, slots, before[name])
     toast = mod("ui.library").active_toast()
     log("DROP_PART_ONLY_OK", target, info[target][0]["name"], "toast", repr(toast))
-    shot_now("drop_part.png")
+    shot_rendered("drop_part.png", settle=1.6)
+    diff = viewport_diff("drop_part_before.png", "drop_part.png")
+    log("DROP_PART_VIEW_DIFF", json.dumps(diff))
+    assert diff["changed"] > 200, diff
+    assert diff["changed"] < diff["viewport_px"] * 0.2, diff
 
 
 def drop_point_name(win, names):
@@ -553,6 +766,7 @@ def s_shift_drop():
     search_for(win, "plastic_white_gloss")
     left, region, layout = layout_of(win)
     log("SHIFT_GRID", [(t["asset"].name, t["asset"].finish_id) for t in layout["thumbs"]])
+    shot_rendered("drop_shift_before.png", settle=0.8)
     target = drop_point_name(win, ["Insert", "Bracket"])
     hit = drag_finish(win, "plastic_white_gloss", target, shift=True)
     info = parts()
@@ -569,7 +783,10 @@ def s_shift_drop():
         assert slots == before[name], (name, slots, before[name])
     toast = mod("ui.library").active_toast()
     log("SHIFT_LINKED_OK", "Bracket+Insert -> white gloss, else untouched", "toast", repr(toast))
-    shot_now("drop_shift.png")
+    shot_rendered("drop_shift.png", settle=1.6)
+    diff = viewport_diff("drop_shift_before.png", "drop_shift.png")
+    log("DROP_SHIFT_VIEW_DIFF", json.dumps(diff))
+    assert diff["changed"] > 200, diff
 
 
 @step
@@ -578,6 +795,7 @@ def s_alt_drop():
     search_for(win, "plastic_yellow_gloss")
     left, region, layout = layout_of(win)
     log("ALT_GRID", [(t["asset"].name, t["asset"].finish_id) for t in layout["thumbs"]])
+    shot_rendered("drop_alt_before.png", settle=0.8)
     target = drop_point_name(win, ["Housing Base", "Gear", "Knob", "Shaft", "Clamp 1"])
     hit = drag_finish(win, "plastic_yellow_gloss", target, alt=True)
     info = parts()
@@ -592,7 +810,10 @@ def s_alt_drop():
     log("ALT_MATERIALS", [(m.name, bool(m.get("plinth_unique_copy"))) for m in copies])
     assert len(copies) == 2, [m.name for m in copies]
     log("ALT_UNIQUE_OK", target, slot["name"], "toast", repr(mod("ui.library").active_toast()))
-    shot_now("drop_alt.png")
+    shot_rendered("drop_alt.png", settle=1.6)
+    diff = viewport_diff("drop_alt_before.png", "drop_alt.png")
+    log("DROP_ALT_VIEW_DIFF", json.dumps(diff))
+    assert diff["changed"] > 200, diff
 
 
 @step
@@ -611,7 +832,7 @@ def s_eyedropper():
     assert second == {"FINISHED"}, second
     assert info["Gear"][0]["finish_id"] == "plastic_red_gloss", info["Gear"]
     log("EYEDROPPER_OK", "Housing Cover finish pasted onto Gear")
-    shot_now("eyedropper.png")
+    shot_rendered("eyedropper.png", settle=1.2)
 
 
 def tree_entry(win, name, attempts=30):
@@ -765,16 +986,44 @@ def s_undo_redo():
     assert after[0]["finish_id"] == "plastic_blue_satin", after
     with Ctx():
         undo = bpy.ops.ed.undo("EXEC_DEFAULT")
+        win.view_layer.update()
+    redraw(win)
     undone = parts()["Housing Cover"]
     log("UNDO_RESULT", undo, json.dumps(undone))
     assert undone == before, (undone, before)
     log("UNDO_OK", "a single undo reverts the whole drop")
     with Ctx():
         redo = bpy.ops.ed.redo("EXEC_DEFAULT")
+        win.view_layer.update()
+    redraw(win)
     redone = parts()["Housing Cover"]
     log("REDO_RESULT", redo, json.dumps(redone))
     assert redone[0]["finish_id"] == "plastic_blue_satin", redone
     log("REDO_OK")
+    # Criterion 2/4: an Alt-drop makes a unique copy; one undo restores the previous finish
+    # on the part (the orphaned unique copy may stay in the file until reload).
+    search_for(win, "plastic_yellow_gloss")
+    before_alt = parts()["Housing Cover"]
+    drag_finish(win, "plastic_yellow_gloss", "Housing Cover", alt=True)
+    after_alt = parts()["Housing Cover"]
+    log("ALT_UNDO_DROP", json.dumps(before_alt), "->", json.dumps(after_alt))
+    assert after_alt[0]["finish_id"] == "plastic_yellow_gloss", after_alt
+    assert after_alt[0]["unique"] is True, after_alt
+    with Ctx():
+        undo_alt = bpy.ops.ed.undo("EXEC_DEFAULT")
+    undone_alt = parts()["Housing Cover"]
+    unique_copies = [
+        material.name for material in bpy.data.materials if material.get("plinth_unique_copy")
+    ]
+    log(
+        "ALT_UNDO_RESULT",
+        undo_alt,
+        json.dumps(undone_alt),
+        "orphan_unique_copies",
+        unique_copies,
+    )
+    assert undone_alt == before_alt, (undone_alt, before_alt)
+    log("ALT_UNDO_OK", "one undo restores the previous finish on the part after an Alt-drop")
     S["quit"] = True
     bpy.ops.wm.quit_blender()
 
@@ -807,6 +1056,7 @@ def _tick():
 
 LOG.write_text("", encoding="utf-8")
 SHOTS.mkdir(parents=True, exist_ok=True)
+log("SPLASH_PREF", bpy.context.preferences.view.show_splash)
 log("ENABLE", bpy.ops.preferences.addon_enable(module=MODULE))
 try:
     log("OPEN_STUDIO", bpy.ops.plinth.open_studio())

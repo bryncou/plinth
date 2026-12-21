@@ -319,6 +319,51 @@ class PLINTH_OT_frame_all(bpy.types.Operator):
     def execute(self, context):
         override = _view3d_override()
         if override is not None:
+            window = override.get("window") or getattr(bpy.context, "window", None)
+            view_layer = getattr(window, "view_layer", None) if window is not None else None
+            scene = getattr(window, "scene", None) if window is not None else None
+            targets: list[Any] = []
+            if view_layer is not None and scene is not None:
+                try:
+                    layer_objects = set(view_layer.objects)
+                    targets = [
+                        obj
+                        for obj in scene.objects
+                        if obj.type == "MESH"
+                        and obj in layer_objects
+                        and not obj.hide_viewport
+                        and not obj.hide_select
+                        and not obj.hide_get()
+                    ]
+                except Exception:  # noqa: BLE001 - fall back to framing everything
+                    targets = []
+            if targets:
+                # Frame the visible parts only: cameras, empties, helper objects and the
+                # non-selectable studio floor must not shrink the product to a speck.
+                previous = []
+                previous_active = None
+                try:
+                    for obj in view_layer.objects:
+                        previous.append((obj, bool(obj.select_get())))
+                    previous_active = view_layer.objects.active
+                    for obj in view_layer.objects:
+                        obj.select_set(False)
+                    for obj in targets:
+                        obj.select_set(True)
+                    view_layer.objects.active = targets[0]
+                    with bpy.context.temp_override(**override):
+                        result = bpy.ops.view3d.view_selected(use_all_regions=False)
+                    if result == {"FINISHED"}:
+                        return {"FINISHED"}
+                except Exception:  # noqa: BLE001 - fall through to view_all
+                    pass
+                finally:
+                    try:
+                        for obj, was_selected in previous:
+                            obj.select_set(was_selected)
+                        view_layer.objects.active = previous_active
+                    except Exception:  # noqa: BLE001
+                        pass
             try:
                 with bpy.context.temp_override(**override):
                     result = bpy.ops.view3d.view_all(center=False)

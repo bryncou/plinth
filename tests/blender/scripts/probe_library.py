@@ -149,7 +149,27 @@ def check_registration(module: str) -> None:
         assert spec is not None and spec.name == asset.name, (asset.name, asset.finish_id)
         assert asset.catalog.startswith("Finishes/"), asset.catalog
         assert asset.kind == library.library_core.KIND_PLINTH
-        assert library.preview_for(asset.key).valid, f"no preview for {asset.name}"
+        preview = library.preview_for(asset.key)
+        assert preview.valid, f"no preview for {asset.name}"
+        assert preview.width >= 64 and preview.height >= 64, (
+            asset.name,
+            preview.width,
+            preview.height,
+        )
+        # Every listed finish has a real rendered preview, not a flat colour placeholder:
+        # check the stored image has varied quantised colours and luminance.
+        colours: set[tuple[int, int, int]] = set()
+        lums: list[float] = []
+        step = max(1, (preview.width * preview.height) // 1500)
+        for pixel in range(0, preview.width * preview.height, step):
+            offset = pixel * 4
+            red, green, blue = preview.rgba[offset : offset + 3]
+            colours.add((red // 8, green // 8, blue // 8))
+            lums.append(0.2126 * red + 0.7152 * green + 0.0722 * blue)
+        mean = sum(lums) / len(lums)
+        variance = sum((value - mean) ** 2 for value in lums) / len(lums)
+        assert len(colours) >= 16, (asset.name, len(colours))
+        assert variance >= 100.0, (asset.name, variance)
     sources = {source.name: source for source in index.sources}
     assert "Essentials" in sources, sorted(sources)
     if library.essentials_dir().is_dir():
@@ -191,6 +211,12 @@ def check_drops(module: str) -> None:
     assert part_a.data.materials[0].get("plinth_finish_id") == "plastic_white_gloss"
     assert part_b.data.materials[0] == base
     assert part_a.get("plinth_finish_locked") is True and not part_b.get("plinth_finish_locked")
+    # The evaluated depsgraph object holds the new finish (so the rendered viewport updates).
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated_a = part_a.evaluated_get(depsgraph)
+    assert evaluated_a.data.materials[0].get("plinth_finish_id") == "plastic_white_gloss"
+    assert evaluated_a.material_slots[0].material.name == part_a.data.materials[0].name
+    assert evaluated_a.material_slots[0].material.get("plinth_finish_id") == "plastic_white_gloss"
 
     # Criterion 1: multi-slot part - the hit location selects the material slot under the cursor.
     target_poly = next(poly for poly in part_c.data.polygons if poly.material_index == 2)
@@ -200,6 +226,13 @@ def check_drops(module: str) -> None:
     ) == {"FINISHED"}
     names = [material.name for material in part_c.data.materials]
     assert names == ["Slot0", "Slot1", "Bead-blasted Aluminium"], names
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated_c = part_c.evaluated_get(depsgraph)
+    assert [material.name for material in evaluated_c.data.materials] == names
+    assert evaluated_c.material_slots[1].material.name == "Slot1"
+    assert evaluated_c.material_slots[2].material.get("plinth_finish_id") == (
+        "aluminium_bead_blast"
+    )
 
     # Criterion 3: dropping the same finish 10 times leaves exactly one material with that id.
     for _ in range(10):
@@ -249,6 +282,85 @@ def check_drops(module: str) -> None:
         "FINISHED"
     }
     print("LIBRARY_DROPS_OK", duplicates, unique.name)
+    final_evaluated = part_a.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    print("LIBRARY_DROPS_EVAL_OK", final_evaluated.material_slots[0].material.name)
+
+
+def check_asset_shelf_drag(module: str) -> None:
+    """The native Asset Shelf drag path (plinth.asset_drag -> perform_drop)."""
+    drops = _sub(module, "ui.drops")
+    _clean_scene()
+    base = bpy.data.materials.new("Shelf Base")
+    part_a = _cube("Shelf Part A", (0.0, 0.0, 0.0), [base])
+    part_b = _cube("Shelf Part B", (3.0, 0.0, 0.0), [base])
+
+    # Asset Shelf references resolve to the indexed material asset (with or without a file
+    # prefix) and non-material drags are ignored.
+    for identifier in (
+        "Material/White Gloss Plastic",
+        "/assets/finishes.blend/Material/White Gloss Plastic",
+    ):
+        asset, source = drops.resolve_asset_reference("CUSTOM", "Plinth Finishes", identifier)
+        assert asset is not None and asset.name == "White Gloss Plastic", (identifier, asset)
+        assert source is not None and source.finish_id == "plastic_white_gloss", source
+    bad_asset, bad_source = drops.resolve_asset_reference("ALL", "", "Object/Some Mesh")
+    assert bad_asset is None and bad_source is None, (bad_asset, bad_source)
+
+    def shelf_drop(part: str, material: str, mode: str = "replace") -> None:
+        result = bpy.ops.plinth.asset_drag(
+            "EXEC_DEFAULT",
+            asset_library_type="CUSTOM",
+            asset_library_identifier="Plinth Finishes",
+            relative_asset_identifier=f"Material/{material}",
+            object_name=part,
+            mode=mode,
+        )
+        assert result == {"FINISHED"}, (part, material, mode, result)
+
+    shelf_drop("Shelf Part A", "White Gloss Plastic")
+    assert part_a.data.materials[0].get("plinth_finish_id") == "plastic_white_gloss"
+    assert part_b.data.materials[0] == base
+    shelf_drop("Shelf Part B", "White Gloss Plastic")
+    # Dropping the same finishing asset again reuses the material instead of duplicating it.
+    repeated = [
+        material.name
+        for material in bpy.data.materials
+        if material.get("plinth_finish_id") == "plastic_white_gloss"
+    ]
+    assert repeated == ["White Gloss Plastic"], repeated
+    # Shift (linked) through the Asset Shelf path changes every part sharing the finish.
+    shelf_drop("Shelf Part A", "Black Matte Plastic", mode="linked")
+    assert part_a.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
+    assert part_b.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated_a = part_a.evaluated_get(depsgraph)
+    assert evaluated_a.material_slots[0].material.get("plinth_finish_id") == (
+        "plastic_black_matte"
+    )
+    evaluated_b = part_b.evaluated_get(depsgraph)
+    assert evaluated_b.material_slots[0].material.get("plinth_finish_id") == (
+        "plastic_black_matte"
+    )
+    # Alt (unique) through the same path makes a private copy for that part only.
+    shelf_drop("Shelf Part A", "Red Gloss Plastic", mode="unique")
+    unique = part_a.data.materials[0]
+    assert unique.get("plinth_finish_id") == "plastic_red_gloss"
+    assert unique.get("plinth_unique_copy") is True, unique.name
+    assert part_b.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
+    # Only the active mesh is a valid target when no part name is given.
+    bpy.context.view_layer.objects.active = part_b
+    assert bpy.ops.plinth.asset_drag(
+        "EXEC_DEFAULT",
+        asset_library_type="CUSTOM",
+        asset_library_identifier="Plinth Finishes",
+        relative_asset_identifier="Material/Red Gloss Plastic",
+    ) == {"FINISHED"}
+    assert part_b.data.materials[0].get("plinth_finish_id") == "plastic_red_gloss"
+    print(
+        "LIBRARY_SHELF_DRAG_OK",
+        "replace/linked/unique via plinth.asset_drag",
+        unique.name,
+    )
 
 
 def check_rules(module: str) -> None:
@@ -317,6 +429,11 @@ def check_rules(module: str) -> None:
     assert bpy.ops.plinth.finish_rules_preset_add(name="Probe Rules") == {"FINISHED"}
     assert "Probe Rules" in finish_rules.rule_set_names()
     assert bpy.ops.plinth.finish_rules_set(name="Probe Rules") == {"FINISHED"}
+    assert bpy.context.scene["plinth_rules_set"] == "Probe Rules"
+    assert bpy.context.scene.plinth_rule_set == "Probe Rules"
+    bpy.context.scene.plinth_rule_set = "Default"
+    assert bpy.context.scene["plinth_rules_set"] == "Default"
+    bpy.context.scene.plinth_rule_set = "Probe Rules"
     assert bpy.context.scene["plinth_rules_set"] == "Probe Rules"
     assert bpy.ops.plinth.finish_rules_add(
         match="name", pattern="*Clamp*", target="rubber_black"
@@ -555,6 +672,7 @@ def main() -> int:
     assert result == {"FINISHED"}, result
     check_registration(module)
     check_drops(module)
+    check_asset_shelf_drag(module)
     check_rules(module)
     check_foreign_library(module)
     check_my_finishes(module)

@@ -28,6 +28,31 @@ from . import finish_rules, library
 
 CLIPBOARD_KEY = "plinth_finish_clipboard"
 
+MODE_ITEMS = (
+    (drops_core.MODE_REPLACE, "Replace", "Replace the finish on this part (or slot) only"),
+    (
+        drops_core.MODE_LINKED,
+        "Linked (Shift)",
+        "Replace that finish on every part using it",
+    ),
+    (
+        drops_core.MODE_UNIQUE,
+        "Unique (Alt)",
+        "Make a unique copy of the material for this part",
+    ),
+)
+
+
+def _tag_redraw(context) -> None:
+    """Ask every viewport to redraw after a drop changed scene data."""
+    try:
+        window = getattr(context, "window", None) or bpy.context.window
+        if window is not None and window.screen is not None:
+            for area in window.screen.areas:
+                area.tag_redraw()
+    except Exception:  # noqa: BLE001 - a missing window must never fail a drop
+        pass
+
 
 def _keymap_config():
     """Return the add-on key configuration (so ``Shift``+click wins over stock selection)."""
@@ -276,6 +301,14 @@ def perform_drop(
         assigned = _unique_copy(material) if change.unique else material
         part.data.materials[change.slot] = assigned
         finish_rules.set_part_locked(part, True)
+        # Tag the mesh, the object and the material so the evaluated depsgraph (and with it
+        # the Cycles rendered viewport) picks up the new finish immediately.
+        try:
+            part.data.update_tag()
+            part.update_tag()
+            assigned.update_tag()
+        except Exception:  # noqa: BLE001 - tagging is best-effort and never fails a drop
+            pass
         changed.append(
             {
                 "part": str(part.name),
@@ -286,6 +319,13 @@ def perform_drop(
         )
         if str(part.name) not in locked:
             locked.append(str(part.name))
+    try:
+        view_layer = getattr(context, "view_layer", None)
+        if view_layer is not None:
+            view_layer.update()
+    except Exception:  # noqa: BLE001 - headless or mid-load contexts may not have one
+        pass
+    _tag_redraw(context)
     if mode == drops_core.MODE_LINKED:
         count = len(changed)
         verb = f"{action} on {count} part" + ("" if count == 1 else "s")
@@ -486,19 +526,7 @@ class PLINTH_OT_drop_finish(bpy.types.Operator):
             "replace: this part/slot only; linked: every part using the same finish; "
             "unique: private copy"
         ),
-        items=(
-            (drops_core.MODE_REPLACE, "Replace", "Replace the finish on this part (or slot) only"),
-            (
-                drops_core.MODE_LINKED,
-                "Linked (Shift)",
-                "Replace that finish on every part using it",
-            ),
-            (
-                drops_core.MODE_UNIQUE,
-                "Unique (Alt)",
-                "Make a unique copy of the material for this part",
-            ),
-        ),
+        items=MODE_ITEMS,
         default=drops_core.MODE_REPLACE,
     )
     object_name: bpy.props.StringProperty(  # type: ignore[valid-type]
@@ -668,6 +696,40 @@ class PLINTH_OT_asset_drag(bpy.types.Operator):
     asset_library_identifier: bpy.props.StringProperty(name="Library", default="")  # type: ignore[valid-type]
     relative_asset_identifier: bpy.props.StringProperty(name="Asset", default="")  # type: ignore[valid-type]
     asset: bpy.props.StringProperty(name="Asset Reference", default="")  # type: ignore[valid-type]
+    mode: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Mode",
+        description=(
+            "replace: this part/slot only; linked: every part using the same finish; "
+            "unique: private copy"
+        ),
+        items=MODE_ITEMS,
+        default=drops_core.MODE_REPLACE,
+    )
+    object_name: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="Part",
+        description=(
+            "Target part object name for a headless/scripted drop "
+            "(empty = the active mesh, or the part under the cursor in the GUI)"
+        ),
+        default="",
+    )
+    face_index: bpy.props.IntProperty(  # type: ignore[valid-type]
+        name="Face Index",
+        description="Polygon hit by the drop raycast (chooses the material slot under the cursor)",
+        default=-1,
+        min=-1,
+    )
+    use_hit_location: bpy.props.BoolProperty(  # type: ignore[valid-type]
+        name="Use Hit Location",
+        description="Find the target part and face from the world-space hit location",
+        default=False,
+    )
+    hit_location: bpy.props.FloatVectorProperty(  # type: ignore[valid-type]
+        name="Hit Location",
+        description="World-space point of the drop on the part",
+        size=3,
+        default=(0.0, 0.0, 0.0),
+    )
 
     def _source(self) -> drops_core.DropSource | None:
         if str(self.asset or "").strip():
@@ -678,6 +740,37 @@ class PLINTH_OT_asset_drag(bpy.types.Operator):
             str(self.relative_asset_identifier),
         )
         return source
+
+    def execute(self, context):
+        """Scripted/headless drop path: resolves the shelf asset and calls perform_drop."""
+        source = self._source()
+        if source is None:
+            self.report({"WARNING"}, "This asset is not a material finish that can be dropped")
+            return {"CANCELLED"}
+        object_name = str(self.object_name or "")
+        use_hit_location = bool(self.use_hit_location)
+        if not object_name and not use_hit_location:
+            active = getattr(context, "active_object", None)
+            if active is not None and getattr(active, "type", "") == "MESH":
+                object_name = str(active.name)
+        if not object_name and not use_hit_location:
+            self.report({"WARNING"}, "Drop a finish onto a mesh part")
+            return {"CANCELLED"}
+        try:
+            summary = perform_drop(
+                context,
+                source,
+                str(self.mode),
+                object_name=object_name,
+                face_index=int(self.face_index),
+                use_hit_location=use_hit_location,
+                hit_location=tuple(self.hit_location),
+            )
+        except (drops_core.DropError, library.LibraryError) as exc:
+            self.report({"ERROR"}, f"Drop failed: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, summary.get("toast") or "Finish dropped")
+        return {"FINISHED"}
 
     def invoke(self, context, event):
         self._source_value = self._source()

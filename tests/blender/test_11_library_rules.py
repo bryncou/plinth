@@ -17,6 +17,8 @@ def test_library_rules_probe() -> None:
     for marker in (
         "LIBRARY_REGISTERED",
         "LIBRARY_DROPS_OK",
+        "LIBRARY_DROPS_EVAL_OK",
+        "LIBRARY_SHELF_DRAG_OK",
         "LIBRARY_RULES_OK",
         "LIBRARY_FOREIGN_OK",
         "LIBRARY_MY_FINISHES_OK",

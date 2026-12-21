@@ -972,24 +972,34 @@ class PLINTH_PT_finish_rules(bpy.types.Panel):
 # Registration
 
 
-def _rule_set_enum_items(self, context):
+def _rule_set_enum_names() -> list[str]:
     names = rule_set_names()
-    if not names:
-        names = [DEFAULT_NAME]
-    return [(name, name, f"Finish Rule set {name}") for name in names]
+    return names or [DEFAULT_NAME]
+
+
+def _rule_set_enum_items(self, context):
+    return [(name, name, f"Finish Rule set {name}") for name in _rule_set_enum_names()]
 
 
 def _get_rule_set_enum(self):
+    # Blender's RNA enum getters return an integer index into the items callback.
     try:
-        return current_rule_set_name(self)
+        name = current_rule_set_name(self)
     except Exception:  # noqa: BLE001
-        return DEFAULT_NAME
+        return 0
+    names = _rule_set_enum_names()
+    return names.index(name) if name in names else 0
 
 
 def _set_rule_set_enum(self, value):
     try:
-        set_scene_rule_set(self, str(value))
-    except rules_core.RuleError:
+        names = _rule_set_enum_names()
+        if isinstance(value, int):
+            name = names[value] if 0 <= value < len(names) else DEFAULT_NAME
+        else:
+            name = str(value)
+        set_scene_rule_set(self, name)
+    except (RulesError, rules_core.RuleError):
         pass
 
 
