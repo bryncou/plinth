@@ -329,6 +329,25 @@ class PLINTH_OT_toggle_toolbar_tool(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class PLINTH_OT_open_graph_workspace(bpy.types.Operator):
+    """Open the selected finish in the Graph workspace's Shader Editor."""
+
+    bl_idname = "plinth.open_graph_workspace"
+    bl_label = "Open graph"
+    bl_description = "Switch to the Graph workspace with this finish's node tree"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        workspace = bpy.data.workspaces.get("Graph")
+        window = _windows(context)
+        if workspace is None or window is None:
+            self.report({"ERROR"}, "The Graph workspace is not available")
+            return {"CANCELLED"}
+        window.workspace = workspace
+        sync_graph_editor(context, workspace)
+        return {"FINISHED"}
+
+
 def tag_redraw() -> None:
     """Redraw every area so the toolbar strip reflects the new ticks."""
     try:
@@ -463,6 +482,7 @@ workspaces_classes: tuple[type[Any], ...] = (
     PLINTH_OT_save_workspace_layout,
     PLINTH_OT_update_workspace_layout,
     PLINTH_OT_toggle_toolbar_tool,
+    PLINTH_OT_open_graph_workspace,
     PLINTH_MT_workspaces,
     PLINTH_MT_update_layout,
     PLINTH_MT_toolbar,

@@ -24,6 +24,7 @@ from . import (
     lighting_ops,
     plinth_props,
     preferences,
+    properties_panel,
     workspaces,
 )
 from .studio_ops import studio_operator_classes
@@ -68,6 +69,7 @@ classes: tuple[type[Any], ...] = (
     *import_ops.import_operator_classes,
     *preferences.preferences_classes,
     *workspaces.workspaces_classes,
+    *properties_panel.properties_panel_classes,
 )
 
 
@@ -109,5 +111,6 @@ def unregister() -> None:
     for cls in reversed(classes):
         if cls.is_registered:
             bpy.utils.unregister_class(cls)
+    properties_panel.unload_previews()
     finish_rules.unregister()
     plinth_props.unregister()

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from helpers import EXTENSION_DIR, REPO_ROOT
 
@@ -134,3 +135,35 @@ def test_design_doc_documents_the_style_rule_and_layout() -> None:
     design = (REPO_ROOT / "docs" / "DESIGN.md").read_text(encoding="utf-8")
     for heading in ("style rule", "Layout", "Icon table"):
         assert heading.lower() in design.lower(), heading
+
+
+def _png_size(path: Path) -> tuple[int, int]:
+    header = path.read_bytes()[:24]
+    assert header[:8] == b"\x89PNG\r\n\x1a\n", path
+    return int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
+
+
+def test_splash_images_exist_in_the_template_at_1x_and_2x() -> None:
+    """Requirement 9: self-made splash.png (501x250) and splash_2x.png (1002x500) ship."""
+    template = EXTENSION_DIR / "app_template" / "plinth_studio"
+    mirror = REPO_ROOT / "app_template" / "plinth_studio"
+    for directory in (template, mirror):
+        assert _png_size(directory / "splash.png") == (501, 250), directory
+        assert _png_size(directory / "splash_2x.png") == (1002, 500), directory
+    assert (REPO_ROOT / "tools" / "make_splash.py").is_file()
+    licences = (EXTENSION_DIR / "assets" / "LICENSES.md").read_text(encoding="utf-8")
+    assert "splash.png" in licences
+    design = (REPO_ROOT / "docs" / "DESIGN.md").read_text(encoding="utf-8")
+    assert "## Splash" in design
+    assert "splash_2x.png" in design
+
+
+def test_splash_tool_uses_no_colour_literals() -> None:
+    """Requirement 9: the splash generator takes its colours from Blender/theme, not literals."""
+    source = (REPO_ROOT / "tools" / "make_splash.py").read_text(encoding="utf-8")
+    offenders = [
+        line.strip()
+        for line in source.splitlines()
+        if not line.strip().startswith("#") and _colour_literals(line)
+    ]
+    assert not offenders, offenders

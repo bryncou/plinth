@@ -180,6 +180,13 @@ def _configure_task_screen(bpy, screen, workspace, task: str, centre_editor: str
                 item.show_region_header = True
             except (AttributeError, TypeError):
                 pass
+    # The right dock shows Blender's own Properties sidebar (Stage 01b requirement 7).
+    for item in right.spaces:
+        if item.type == "VIEW_3D":
+            try:
+                item.show_region_ui = True
+            except (AttributeError, TypeError):
+                pass
     screen.show_statusbar = False
 
 

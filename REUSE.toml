@@ -17,8 +17,12 @@ path = [
     "tools/startup_seed.blend",
     "addon/plinth/app_template/plinth_studio/startup.blend",
     "addon/plinth/app_template/plinth_studio/VERSION",
+    "addon/plinth/app_template/plinth_studio/splash.png",
+    "addon/plinth/app_template/plinth_studio/splash_2x.png",
     "app_template/plinth_studio/startup.blend",
     "app_template/plinth_studio/VERSION",
+    "app_template/plinth_studio/splash.png",
+    "app_template/plinth_studio/splash_2x.png",
     "addon/plinth/assets/factory_layout.blend",
     "addon/plinth/assets/finish_types.blend",
     "addon/plinth/assets/finishes.blend",
@@ -47,6 +51,7 @@ path = [
     "handback/img/STAGE-04/*.png",
     "handback/img/STAGE-05/*.png",
     "handback/img/STAGE-05/*.json",
+    "handback/img/STAGE-01b/*.png",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Plinth contributors"

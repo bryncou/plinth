@@ -44,6 +44,19 @@ palette or font. Only the **layout** is Plinth's own, arranged for a product-ren
 - **Graph** workspace: Blender's own Shader Editor on the active part's finish, with the same
   Properties panel and a small live preview.
 
+## Splash
+
+Plinth Studio's splash is self-made by `tools/make_splash.py` and lives in the app template as
+`splash.png` (501x250, 1x) and `splash_2x.png` (1002x500, 2x), mirrored in `app_template/`:
+
+- background: Blender's default dark splash grey, read from Blender's own bundled splash image
+  (falling back to the active theme's widget background), never a colour literal;
+- wordmark: `assets/icons/wordmark.png` — the word "Plinth" in Blender's built-in UI font;
+- product: one Cycles render of the template's sample product, pushed to the right.
+
+Blender's own splash is not overridden with any API: an app template's `splash.png` replaces
+Blender's splash for that template only, so stock Blender keeps its own splash.
+
 ## Icon table
 
 Every icon choice is made in `addon/plinth/ui/icons.py`. Built-in names come from Blender 5.2's

@@ -453,6 +453,9 @@ def draw_studio_overlay() -> None:
         else:
             _draw_left_panel(context, width, height, scale)
     elif role == studio_core.ROLE_RIGHT:
-        _draw_right_panel(context, width, height, scale)
+        if task == studio_core.STUDIO_TASK:
+            _draw_right_panel(context, width, height, scale)
+        # Task workspaces draw the Properties panel with Blender's own widgets
+        # (properties_panel.PLINTH_PT_properties in the viewport's UI sidebar).
     elif role == studio_core.ROLE_BOTTOM:
         _draw_bottom_bar(context, width, height, scale)

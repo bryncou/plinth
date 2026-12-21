@@ -467,7 +467,9 @@ def _restore_stock_headers() -> None:
     _PATCHED_HEADERS.clear()
 
 
-def _apply_space_studio(space, *, rendered: bool, toolbar: bool = False) -> None:
+def _apply_space_studio(
+    space, *, rendered: bool, toolbar: bool = False, properties: bool = False
+) -> None:
     space.shading.type = "RENDERED" if rendered else "SOLID"
     for flag in (
         "show_region_header",
@@ -486,6 +488,12 @@ def _apply_space_studio(space, *, rendered: bool, toolbar: bool = False) -> None
         # The toolbar strip draws in the centre viewport's header of a task workspace.
         try:
             space.show_region_header = bool(toolbar)
+        except (AttributeError, TypeError):
+            pass
+    if hasattr(space, "show_region_ui"):
+        # Task workspaces show Blender's own Properties sidebar (Stage 01b requirement 7).
+        try:
+            space.show_region_ui = bool(properties)
         except (AttributeError, TypeError):
             pass
     overlay = getattr(space, "overlay", None)
@@ -673,12 +681,18 @@ def apply_studio_viewports(context=None) -> None:
                 task == "graph" and role == studio_core.ROLE_LEFT
             )
             toolbar = role == studio_core.ROLE_CENTER and task != studio_core.STUDIO_TASK
+            properties = role == studio_core.ROLE_RIGHT and task != studio_core.STUDIO_TASK
             _apply_area_with_context(
                 window,
                 screen,
                 area,
-                lambda space=space, rendered=rendered, toolbar=toolbar: _apply_space_studio(
-                    space, rendered=rendered, toolbar=toolbar
+                lambda space=space, rendered=rendered, toolbar=toolbar, properties=properties: (
+                    _apply_space_studio(
+                        space,
+                        rendered=rendered,
+                        toolbar=toolbar,
+                        properties=properties,
+                    )
                 ),
             )
             try:

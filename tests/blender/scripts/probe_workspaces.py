@@ -206,6 +206,53 @@ def _check_toolbar(core, workspaces) -> None:
             assert "UNDO" in cls.bl_options, f"{cls.__name__} is not undoable"
 
 
+def _check_properties_panel(core, module_name: str) -> None:
+    """Requirement 7: the task workspaces show Blender's own Properties panel."""
+    panel_module = importlib.import_module(f"{module_name}.ui.properties_panel")
+    panel = bpy.types.PLINTH_PT_properties
+    assert panel.bl_space_type == "VIEW_3D"
+    assert panel.bl_region_type == "UI"
+    assert panel.bl_category == "Properties"
+    assert panel.is_registered
+    # Family colour-tag icons follow the finish name (Blender's COLORSET_* icons).
+    assert panel_module.family_concept("Polished Aluminium") == "family_metal"
+    assert panel_module.family_concept("Gloss Paint Black") == "family_paint"
+    assert panel_module.family_concept("Clear PC") == "family_glass"
+    assert panel_module.family_concept("Something Else") == "family_other"
+    for name, _task in core.TASK_WORKSPACES:
+        screen = bpy.data.workspaces[name].screens[0]
+        centre, bottom, left, right = list(screen.areas)
+        assert any(getattr(space, "show_region_ui", False) for space in right.spaces), (
+            f"{name}: Properties sidebar hidden"
+        )
+        assert not any(getattr(space, "show_region_ui", False) for space in left.spaces), (
+            f"{name}: library dock should not show the N-panel"
+        )
+    studio_screen = bpy.data.workspaces["Studio"].screens[0]
+    studio_right = list(studio_screen.areas)[3]
+    assert not any(getattr(space, "show_region_ui", False) for space in studio_right.spaces), (
+        "Studio keeps its GPU Inspector"
+    )
+    for operator_id in (
+        "properties_row",
+        "properties_slider",
+        "properties_type",
+        "open_graph_workspace",
+    ):
+        assert hasattr(bpy.ops.plinth, operator_id), operator_id
+    for cls in panel_module.properties_panel_classes:
+        if hasattr(cls, "bl_options"):
+            assert "UNDO" in cls.bl_options, f"{cls.__name__} is not undoable"
+    # Open graph from Properties switches to the Graph workspace's Shader Editor.
+    obj = bpy.data.objects["Speaker Body"]
+    bpy.context.view_layer.objects.active = obj
+    assert bpy.ops.plinth.open_graph_workspace() == {"FINISHED"}
+    screen = bpy.data.workspaces["Graph"].screens[0]
+    node_area = next(area for area in screen.areas if area.type == "NODE_EDITOR")
+    space = next(item for item in node_area.spaces if item.type == "NODE_EDITOR")
+    assert space.node_tree == obj.active_material.node_tree
+
+
 def _check_saved_layout(workspaces, blend_path: str) -> None:
     assert bpy.ops.plinth.switch_workspace(workspace="Lighting") == {"FINISHED"}
     assert bpy.ops.plinth.save_workspace_layout(layout_name="Lit layout") == {"FINISHED"}
@@ -232,6 +279,7 @@ def main() -> None:
     _check_switching(core, workspaces)
     _check_graph_material(core, workspaces)
     _check_toolbar(core, workspaces)
+    _check_properties_panel(core, module_name)
     _check_saved_layout(workspaces, blend_path)
     print("WORKSPACES_PROBE_OK", flush=True)
 

@@ -1242,7 +1242,6 @@ def _check_gizmo_drag_and_scroll(core, builder, softbox, other, gizmo, shell, sc
 
 def _check_gizmo_scroll_and_ui(core, builder, softbox, other, shell):
     """Scroll-wheel controls + top bar tool + H keymap and modal operator."""
-    from types import SimpleNamespace
 
     # Scroll-wheel over a selected Softbox: brightness +-0.1 EV, Ctrl+scroll size x1.1.
     bpy.context.view_layer.objects.active = softbox
@@ -1260,25 +1259,10 @@ def _check_gizmo_scroll_and_ui(core, builder, softbox, other, shell):
     assert bpy.ops.plinth.light_scroll_size_down() == {"FINISHED"}
     _close(float(softbox.data.size), size_before, rel=1e-4)
 
-    # Studio top bar draws the Place Highlight tool; the H key runs the modal operator.
-    class _FakeRow:
-        def __init__(self):
-            self.operators = []
-            self.alignment = "LEFT"
-
-        def menu(self, *args, **kwargs):
-            return None
-
-        def separator(self, *args, **kwargs):
-            return None
-
-        def operator(self, idname, *args, **kwargs):
-            self.operators.append(idname)
-            return SimpleNamespace()
-
     # Stage 01b: task buttons moved from the top bar into the per-workspace toolbar strip;
-    # Place Highlight is the Lighting workspace's default toolbar button.
-    studio_core = core
+    # Place Highlight is the Lighting workspace's default toolbar button, and the H key
+    # still runs the modal operator.
+    studio_core = importlib.import_module(core.__name__.rsplit(".", 1)[0] + ".studio")
     assert "place_highlight" in studio_core.DEFAULT_TOOLBAR["lighting"]
     tool = studio_core.toolbar_tool("place_highlight")
     assert tool is not None and tool[2] == "plinth.place_highlight", tool
