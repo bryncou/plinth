@@ -18,12 +18,14 @@ from . import (
     file_ops,
     finish_inspector,
     finish_rules,
+    image_rig,
     import_ops,
     library,
     lighting_inspector,
     lighting_ops,
     plinth_props,
     preferences,
+    rounded_edges,
 )
 from .studio_ops import studio_operator_classes
 
@@ -59,6 +61,8 @@ classes: tuple[type[Any], ...] = (
     PLINTH_PT_hello,
     *studio_operator_classes,
     *lighting_ops.lighting_operator_classes,
+    *image_rig.image_operator_classes,
+    *rounded_edges.rounded_edges_operator_classes,
     *finish_inspector.inspector_operator_classes,
     *finish_rules.finish_rules_operator_classes,
     *drops.drops_operator_classes,
