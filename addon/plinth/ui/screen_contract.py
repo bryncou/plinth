@@ -21,12 +21,14 @@ from __future__ import annotations
 import bpy
 
 from ..core import studio as studio_core
-from . import library
+from . import library, surround
 
 # Timers: the first applies the editor type once the window exists; the second runs one tick
 # later, after Blender has created the asset-browser params.
 _FIRST_DELAY = 0.1
 _SECOND_DELAY = 0.05
+# The camera-frame watch timer re-fits the camera frame when the centre area is resized.
+_FRAME_WATCH_INTERVAL = 0.5
 
 _ASSETS_STEP = "assets"
 _PARAMS_STEP = "params"
@@ -37,6 +39,9 @@ _PENDING: set[tuple[str, str]] = set()
 _MSGBUS_OWNER = object()
 _MSGBUS_SUBSCRIBED = False
 _NAV_BAR_HIDDEN: set[str] = set()
+# Camera-frame fits already done, keyed by screen/area/size/resolution/camera (GUI only).
+_CAMERA_FIT: dict[tuple, bool] = {}
+_FRAME_WATCH = False
 
 ROLE_TOPBAR = "topbar"
 ROLE_LIBRARY = "library"
@@ -378,6 +383,124 @@ def _region_of_type(area, region_type: str = "WINDOW"):
     return None
 
 
+def _scene_for_screen(screen):
+    """The scene shown by the window that owns ``screen`` (or the active scene)."""
+    try:
+        for window in bpy.context.window_manager.windows:
+            if window.screen == screen and getattr(window, "scene", None) is not None:
+                return window.scene
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        return bpy.context.scene
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _camera_frame_key(screen, area, scene) -> tuple:
+    camera = getattr(scene, "camera", None) if scene is not None else None
+    render = getattr(scene, "render", None) if scene is not None else None
+    return (
+        str(getattr(screen, "name", "")),
+        str(getattr(area, "name", "")),
+        int(getattr(area, "width", 0)),
+        int(getattr(area, "height", 0)),
+        int(getattr(render, "resolution_x", 0)),
+        int(getattr(render, "resolution_y", 0)),
+        str(getattr(camera, "name", "")),
+    )
+
+
+def camera_frame_key(screen, area, scene=None) -> tuple:
+    """Public accessor: the key that changes when the camera frame needs a re-fit."""
+    target = scene if scene is not None else _scene_for_screen(screen)
+    return _camera_frame_key(screen, area, target)
+
+
+def _fit_camera_frame(screen, area) -> bool:
+    """Fit the camera frame to the area with Blender's own ``view3d.view_center_camera`` (GUI)."""
+    window = _window_for_screen(screen)
+    region = _region_of_type(area, "WINDOW")
+    override = {"screen": screen, "area": area}
+    if window is not None:
+        override["window"] = window
+    if region is not None:
+        override["region"] = region
+    try:
+        with bpy.context.temp_override(**override):
+            result = bpy.ops.view3d.view_center_camera()
+    except Exception:  # noqa: BLE001
+        return False
+    return result == {"FINISHED"}
+
+
+def _apply_camera_frame(screen, area, scene=None) -> bool:
+    """Look through the shot camera with a fully opaque passepartout; fit the frame (GUI).
+
+    ``region_3d.view_perspective = 'CAMERA'`` and the camera's ``show_passepartout = True`` /
+    ``passepartout_alpha = 1.0`` are set in every mode (idempotent). In the GUI the frame is
+    also fitted to the region with ``bpy.ops.view3d.view_center_camera`` in a context override;
+    the fit is cached per area size, render resolution and camera, so it only runs again when
+    the area resizes or ``render.resolution_x``/``resolution_y`` changes.
+    """
+    space = getattr(area.spaces, "active", None)
+    if space is None or getattr(space, "type", None) != "VIEW_3D":
+        return False
+    changed = _nested_set(space, "region_3d.view_perspective", "CAMERA")
+    # Blender's Viewport Overlays "Passepartout" toggle must be on for the area outside the
+    # camera frame to be drawn (the camera's own show_passepartout is the second half).
+    overlay = getattr(space, "overlay", None)
+    if overlay is not None and _assign(overlay, "show_camera_passepartout", True):
+        changed = True
+    scene = scene if scene is not None else _scene_for_screen(screen)
+    camera = getattr(scene, "camera", None) if scene is not None else None
+    data = getattr(camera, "data", None) if camera is not None else None
+    if data is not None:
+        if _assign(data, "show_passepartout", True):
+            changed = True
+        if _assign(data, "passepartout_alpha", 1.0):
+            changed = True
+    if bpy.app.background or scene is None or camera is None:
+        return changed
+    key = _camera_frame_key(screen, area, scene)
+    if _CAMERA_FIT.get(key):
+        return changed
+    for stale in [item for item in _CAMERA_FIT if item[:2] == key[:2]]:
+        del _CAMERA_FIT[stale]
+    if _fit_camera_frame(screen, area):
+        _CAMERA_FIT[key] = True
+    return True
+
+
+def _frame_watch_tick():
+    """Re-fit the camera frame when the centre area resized (GUI timer, cheap when unchanged)."""
+    global _FRAME_WATCH
+    if not _ACTIVE:
+        _FRAME_WATCH = False
+        return None
+    try:
+        for screen in _studio_screens():
+            for area in _non_bar_areas(screen):
+                if area_role(screen, area) == ROLE_CENTRE:
+                    _apply_camera_frame(screen, area)
+    except Exception:  # noqa: BLE001 - never break Blender's timer loop
+        pass
+    return _FRAME_WATCH_INTERVAL
+
+
+def _start_frame_watch() -> None:
+    global _FRAME_WATCH
+    if bpy.app.background or _FRAME_WATCH:
+        return
+    try:
+        bpy.app.timers.register(
+            _frame_watch_tick, first_interval=_FRAME_WATCH_INTERVAL, persistent=True
+        )
+        _FRAME_WATCH = True
+    except Exception:  # noqa: BLE001
+        _FRAME_WATCH = False
+
+
 def _apply_region_flag(screen, area, space, flag: str, value: bool) -> bool:
     """Set one ``show_region_*`` flag safely in headless and GUI sessions.
 
@@ -621,11 +744,16 @@ def apply(screen) -> None:
         _apply_space(screen, area, role)
         if role == ROLE_PROJECT:
             _hide_navigation_bar(screen, area)
-        if role == ROLE_CENTRE and not bpy.app.background:
-            try:
-                area.tag_redraw()
-            except Exception:  # noqa: BLE001
-                pass
+        if role == ROLE_CENTRE:
+            _apply_camera_frame(screen, area)
+            if not bpy.app.background:
+                try:
+                    area.tag_redraw()
+                except Exception:  # noqa: BLE001
+                    pass
+    # Studio workspace only: colour the camera-frame surround, restore the user's value
+    # whenever another workspace is active.
+    surround.sync(_scene_for_screen(screen))
 
 
 def _apply_to_studio_screens() -> None:
@@ -668,6 +796,11 @@ def _region_flag_changed(*_args) -> None:
     _workspace_changed()
 
 
+def _camera_frame_changed(*_args) -> None:
+    """Re-fit the camera frame when the render resolution changes (msgbus on resolution_x/y)."""
+    _workspace_changed()
+
+
 def _subscribe_msgbus() -> None:
     global _MSGBUS_SUBSCRIBED
     if _MSGBUS_SUBSCRIBED:
@@ -692,6 +825,15 @@ def _subscribe_msgbus() -> None:
                 owner=owner,
                 args=(),
                 notify=_region_flag_changed,
+                options={"PERSISTENT"},
+            )
+        # The camera frame's aspect ratio is the scene's render resolution.
+        for attr in ("resolution_x", "resolution_y"):
+            bpy.msgbus.subscribe_rna(
+                key=(bpy.types.RenderSettings, attr),
+                owner=owner,
+                args=(),
+                notify=_camera_frame_changed,
                 options={"PERSISTENT"},
             )
         _MSGBUS_SUBSCRIBED = True
@@ -759,6 +901,7 @@ def register() -> None:
         bpy.app.timers.register(_initial_apply, first_interval=_FIRST_DELAY, persistent=True)
     except Exception:  # noqa: BLE001
         pass
+    _start_frame_watch()
 
 
 def unregister() -> None:
@@ -767,7 +910,9 @@ def unregister() -> None:
     _ACTIVE = False
     _PENDING.clear()
     _NAV_BAR_HIDDEN.clear()
+    _CAMERA_FIT.clear()
     _unsubscribe_msgbus()
+    surround.restore()
     handler = _LOAD_HANDLER
     _LOAD_HANDLER = None
     if handler is not None:

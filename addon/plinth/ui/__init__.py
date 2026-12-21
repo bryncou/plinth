@@ -25,6 +25,7 @@ from . import (
     plinth_props,
     preferences,
     screen_contract,
+    surround,
 )
 from .studio_ops import studio_operator_classes
 
@@ -53,6 +54,7 @@ classes: tuple[type[Any], ...] = (
     *file_ops.file_operator_classes,
     *import_ops.import_operator_classes,
     *preferences.preferences_classes,
+    *surround.surround_classes,
 )
 
 

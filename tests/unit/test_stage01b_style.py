@@ -185,13 +185,41 @@ def test_draw_hooks_attach_once_and_remove_cleanly() -> None:
 
 
 def test_no_theme_or_font_preference_writes_in_addon() -> None:
-    """Style rule 1: no preferences.themes / ui_styles / font_path mutations in addon/."""
+    """Criterion 8: no theme/ui_style/font mutations except the Studio-only surround colour.
+
+    The PROJECT RULE in ``tasks/ui3-common.md`` allows the Studio camera-frame surround colour
+    (Bryn's camera-frame item) to set ``theme.view_3d.camera_passepartout`` while the Studio
+    workspace is active; ``ui/surround.py`` is the only module allowed to touch
+    ``preferences.themes`` and must assign nothing but ``camera_passepartout`` on it.
+    """
     pattern = re.compile(r"preferences\.(?:themes|ui_styles)|font_path_ui|font_path_ui_mono")
+    allowed = {"ui/surround.py"}
     offenders: list[str] = []
     for path in sorted(EXTENSION_DIR.rglob("*.py")):
+        relative = path.relative_to(EXTENSION_DIR).as_posix()
+        if relative in allowed:
+            continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             if pattern.search(line):
                 offenders.append(
                     f"{path.relative_to(REPO_ROOT)}:{number}: {line.strip()}"
                 )
     assert not offenders, "\n".join(offenders)
+    surround_text = "\n".join(
+        line.split("#", 1)[0]
+        for line in (EXTENSION_DIR / "ui" / "surround.py")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
+    assignments = re.findall(r"\.\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)", surround_text)
+    theme_attrs = {
+        "camera_passepartout",
+        "space",
+        "grid",
+        "background_type",
+        "high_gradient",
+        "gradient",
+    }
+    written = sorted(attr for attr in set(assignments) if attr in theme_attrs)
+    assert written == ["camera_passepartout"], written
+    assert "ui_styles" not in surround_text

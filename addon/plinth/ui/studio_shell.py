@@ -21,6 +21,7 @@ from . import (
     panel_whitelist,
     screen_contract,
     studio_draw,
+    surround,
 )
 
 # Colours for the Stage 01 navigation Gizmo (kept until Step D replaces it with Blender's).
@@ -100,6 +101,7 @@ def _restore_viewport_info() -> None:
 @bpy.app.handlers.persistent
 def _exit_pre_handler(_dummy) -> None:
     _restore_viewport_info()
+    surround.restore()
 
 
 @bpy.app.handlers.persistent
@@ -436,7 +438,6 @@ def _apply_space_studio(space, *, rendered: bool) -> None:
                 "show_relationship_lines",
                 "show_cursor",
                 "show_camera_guides",
-                "show_camera_passepartout",
                 "show_extras",
                 "show_light_colors",
                 "show_bones",
@@ -657,6 +658,7 @@ def apply_studio_viewports(context=None) -> None:
 def apply_blender_viewports(context=None) -> None:
     """Restore stock Blender viewport chrome for the Open in Blender session mode."""
     _restore_viewport_info()
+    surround.restore()
     studio_screens = _studio_screens()
     for window, screen in _window_screens():
         if studio_screens and screen not in studio_screens:
@@ -1024,6 +1026,7 @@ def unregister_template_ui() -> None:
     _TEMPLATE_ACTIVE = False
     _STUDIO_MODE = False
     _TIMER_PENDING = False
+    surround.restore()
     _remove_stock_menu()
     try:
         if _LOAD_HANDLER is not None and _LOAD_HANDLER in bpy.app.handlers.load_post:
