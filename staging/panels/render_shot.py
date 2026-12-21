@@ -59,7 +59,18 @@ def hide_blender_panels(context: str) -> list[type]:
         if "bl_rna" not in cls.__dict__:
             continue
         name = cls.__name__
-        if name.startswith("PLINTH_") or name == "RENDER_PT_context":
+        if name == "RENDER_PT_context":
+            # Hide Blender's Render Engine selector like the Studio whitelist
+            # does instead of unregistering it: Cycles hooks its device row
+            # onto this class and drops the callback when the add-on's Panel
+            # subclass unregisters at quit.  Overriding poll hides the panel
+            # for the screenshot process without touching the Cycles hook.
+            try:
+                cls.poll = classmethod(lambda _cls, _context: False)
+            except Exception:  # noqa: BLE001
+                pass
+            continue
+        if name.startswith("PLINTH_"):
             continue
         if getattr(cls, "bl_space_type", "") != "PROPERTIES":
             continue
