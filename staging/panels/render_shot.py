@@ -75,6 +75,28 @@ def hide_blender_panels(context: str) -> list[type]:
     return hidden
 
 
+def _join_outliner_into_properties(win: Any) -> None:
+    """Give the Properties editor the whole right column for the shot.
+
+    Blender's factory Layout splits the right column between the Outliner and
+    the Properties editor.  A tall tab that would scroll in the real UI can be
+    captured complete by joining the Outliner into the Properties editor, which
+    keeps the same width and adds the Outliner's height.  This is a screenshot
+    helper only; the real Studio layout is unchanged.
+    """
+    properties = next((area for area in win.screen.areas if area.type == "PROPERTIES"), None)
+    outliner = next((area for area in win.screen.areas if area.type == "OUTLINER"), None)
+    if properties is None or outliner is None:
+        return
+    source = (properties.x + properties.width // 2, properties.y + properties.height // 2)
+    target = (outliner.x + outliner.width // 2, outliner.y + outliner.height // 2)
+    try:
+        with bpy.context.temp_override(window=win, screen=win.screen):
+            bpy.ops.screen.area_join(source_xy=source, target_xy=target)
+    except Exception:  # noqa: BLE001 - a failed join still leaves a usable area
+        pass
+
+
 def _apply_pin(space: Any, pin: Any) -> None:
     """Pin the Properties editor to an ID when the spec says the tab is pinned."""
     if pin is None:
@@ -113,13 +135,16 @@ def run(
     output: str | Path = "screenshot.png",
     redraws: int = 3,
     settle: float = 1.0,
+    join_outliner: bool = False,
 ) -> None:
     """Open ``context`` in the Properties editor, screenshot it and quit.
 
     ``setup`` runs once the GUI context exists; it sets example values and
     creates whatever data the panel needs.  The window is redrawn a few times
     before the screenshot because a Properties context change is applied on a
-    UI draw, not synchronously when ``space.context`` is written.
+    UI draw, not synchronously when ``space.context`` is written.  Pass
+    ``join_outliner=True`` for a tall tab whose screenshot needs the whole
+    right column; see ``_join_outliner_into_properties``.
     """
     configure()
     output_path = Path(output).expanduser()
@@ -129,6 +154,8 @@ def run(
         if setup is not None:
             setup()
         hide_blender_panels(context)
+        if join_outliner:
+            _join_outliner_into_properties(win)
         area = _properties_area(win)
         space = area.spaces.active
         space.context = context
