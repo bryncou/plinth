@@ -30,7 +30,7 @@ from mathutils import Vector
 from ..core import highlight as highlight_core
 from ..core import lighting as core
 from ..core import studio as studio_core
-from . import finish_builder, plinth_props
+from . import finish_builder, plinth_props, scene_collections
 
 LIGHTING_FILE = "lighting.blend"
 THUMBNAILS_SUBDIR = ("thumbnails", "lighting")
@@ -1141,8 +1141,9 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
     collection = _append_preset_collection(preset)
     if collection is None:
         collection = _build_preset_collection_in_scene(scene, preset)
-    elif collection.name not in scene.collection.children:
-        scene.collection.children.link(collection)
+    # Layout-spec §2.3: the Stage 05 rig lives in the scene's Studio collection, created
+    # on the first preset apply (never on open).
+    scene_collections.place_rig_in_studio(scene, collection)
     for obj in list(collection.objects):
         if obj.get(core.KEY_SOFTBOX):
             key = str(obj.get(core.KEY_SOFTBOX_KEY, "") or "")

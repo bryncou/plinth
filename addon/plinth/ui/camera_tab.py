@@ -20,11 +20,11 @@ from typing import Any
 import bpy
 
 from ..core import studio as studio_core
-from . import icons
+from . import icons, scene_collections
 
 # Stage 05c camera names; the Free camera is a real camera object when Stage 05c builds it.
 FREE_CAMERA_NAME = "Free Camera"
-CAMERAS_COLLECTION_NAME = "Cameras"
+CAMERAS_COLLECTION_NAME = scene_collections.CAMERAS_NAME
 
 _SYNCING = False
 
@@ -165,16 +165,16 @@ def _new_camera_name() -> str:
 
 
 def _link_camera_object(scene: Any, obj: Any) -> None:
-    collection = bpy.data.collections.get(CAMERAS_COLLECTION_NAME)
-    if collection is None:
-        collection = scene.collection
-    elif collection != scene.collection and collection.name not in scene.collection.children:
-        try:
-            scene.collection.children.link(collection)
-        except Exception:  # noqa: BLE001 - already linked deeper in the scene
-            pass
+    """Link a new camera into the **Cameras** collection (created on first camera add)."""
+    collection = scene_collections.cameras_collection(scene)
     if obj.name not in collection.objects:
         collection.objects.link(obj)
+    for other in list(obj.users_collection):
+        if other != collection and other == scene.collection:
+            try:
+                other.objects.unlink(obj)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def _view3d_region_3d(context: Any) -> Any:

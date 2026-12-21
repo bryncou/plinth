@@ -242,13 +242,24 @@ def _make_material(bpy, name: str, color: tuple[float, float, float, float], *, 
     return material
 
 
-def _link_mesh_object(bpy, scene, name: str, bm, material):
+def _ensure_template_collection(bpy, scene, name: str):
+    """Top-level collection of the Plinth-created startup file (layout-spec §2.3)."""
+    collection = bpy.data.collections.get(name)
+    if collection is None:
+        collection = bpy.data.collections.new(name)
+    if collection.name not in scene.collection.children:
+        scene.collection.children.link(collection)
+    return collection
+
+
+def _link_mesh_object(bpy, scene, name: str, bm, material, collection=None):
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     bm.free()
     mesh.materials.append(material)
     obj = bpy.data.objects.new(name, mesh)
-    scene.collection.objects.link(obj)
+    target = collection if collection is not None else scene.collection
+    target.objects.link(obj)
     return obj
 
 
@@ -260,6 +271,8 @@ def _build_speaker(bpy, scene):
     shell = _make_material(bpy, "Speaker Shell", (0.52, 0.55, 0.58, 1.0), roughness=0.42)
     driver = _make_material(bpy, "Speaker Driver", (0.035, 0.038, 0.042, 1.0), roughness=0.32)
     floor_mat = _make_material(bpy, "Backdrop Floor", (0.30, 0.31, 0.32, 1.0), roughness=0.75)
+    model = _ensure_template_collection(bpy, scene, "Model")
+    studio = _ensure_template_collection(bpy, scene, "Studio")
 
     # Rounded box body: 120 x 80 x 180 mm, sitting on Z = 0.
     bm = bmesh.new()
@@ -280,7 +293,7 @@ def _build_speaker(bpy, scene):
     for vert in bm.verts:
         vert.co.z += SAMPLE_BODY_CENTRE_Z
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    _link_mesh_object(bpy, scene, "Speaker Body", bm, shell)
+    _link_mesh_object(bpy, scene, "Speaker Body", bm, shell, model)
 
     # Main cylinder driver and small tweeter on the front (-Y) face.
     for name, radius, depth, z_centre, y_centre in (
@@ -309,7 +322,7 @@ def _build_speaker(bpy, scene):
         for face in bm.faces:
             face.smooth = len(face.verts) == 4
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-        _link_mesh_object(bpy, scene, name, bm, driver)
+        _link_mesh_object(bpy, scene, name, bm, driver, model)
 
     # Neutral studio floor so the HDRI produces a soft contact shadow.
     bm = bmesh.new()
@@ -320,7 +333,7 @@ def _build_speaker(bpy, scene):
         bm.verts.new((-2.5, 2.5, 0.0)),
     ]
     bm.faces.new(verts)
-    floor = _link_mesh_object(bpy, scene, "Backdrop Floor", bm, floor_mat)
+    floor = _link_mesh_object(bpy, scene, "Backdrop Floor", bm, floor_mat, studio)
     floor.hide_select = True
 
 
@@ -330,7 +343,8 @@ def _build_camera(bpy, scene):
     camera_data = bpy.data.cameras.new("Shot Camera")
     camera_data.lens = 55.0
     camera = bpy.data.objects.new("Shot Camera", camera_data)
-    scene.collection.objects.link(camera)
+    cameras = _ensure_template_collection(bpy, scene, "Cameras")
+    cameras.objects.link(camera)
     location = Vector(SAMPLE_CAMERA_LOCATION)
     target = Vector(SAMPLE_VIEW_TARGET)
     camera.location = location

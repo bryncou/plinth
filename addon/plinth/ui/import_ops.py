@@ -21,7 +21,7 @@ from ..importers import bootstrap
 from ..importers import cache as cache_core
 from ..importers import client as import_client
 from ..importers import errors as error_core
-from . import draw_hooks
+from . import draw_hooks, scene_collections
 
 IMPORT_LABEL = "STEP / IGES CAD…"
 IMPORT_EXTENSIONS = (".step", ".stp", ".iges", ".igs")
@@ -561,6 +561,12 @@ def _import_glb_and_finalize(
         imported = [obj for obj in list(scene.objects) if obj not in before_objects]
     except Exception:  # noqa: BLE001
         imported = [obj for obj in bpy.data.objects if obj not in before_objects]
+    try:
+        # Layout-spec §2.3: imported parts go into the Model collection (first import
+        # creates it; opening a file never does).
+        scene_collections.place_imported(scene, imported)
+    except Exception:  # noqa: BLE001 - never fail an import over collection placement
+        pass
     _apply_sidecar_fallback(response, imported)
     _mark_and_reuse_materials(imported, before_materials)
     _weld_imported_meshes(imported)

@@ -507,7 +507,10 @@ def check_native_drops(module: str) -> None:
     )
     rigs = [c for c in bpy.data.collections if c.get("plinth_preset_id") == "soft_grey"]
     assert [c.name for c in rigs] == ["Soft grey"], [c.name for c in bpy.data.collections]
-    assert rigs[0].name in scene.collection.children, list(scene.collection.children.keys())
+    studio = bpy.data.collections.get("Studio")
+    assert studio is not None, [c.name for c in bpy.data.collections]
+    assert studio.name in scene.collection.children, list(scene.collection.children.keys())
+    assert rigs[0].name in studio.children, list(studio.children.keys())
     softboxes = lighting_builder.softbox_objects(scene)
     assert len(softboxes) == len(preset.softboxes), [obj.name for obj in softboxes]
     assert sorted(obj.name for obj in softboxes) == sorted(

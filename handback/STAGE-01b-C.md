@@ -485,6 +485,94 @@ Camera pin is the camera Object (see the wording note above); `scene.camera.data
 - `Makefile`: `PLINTH_BLENDER` override for `BLENDER`.
 - `handback/img/STAGE-01b/C-tab-{scene,material,camera}.png`: re-taken.
 
+## Step C items 1–2 (branch `ui-v3`)
+
+Commits: `9dcd87a` (item 2, finish right-click menu) and the item 1 commit that follows
+(Model / Studio / Cameras collections + Outliner). Order per task: item 2 first, then item 1.
+
+### Item 2 — finish right-click menu (`addon/plinth/ui/finish_menus.py`)
+
+- Appended to `OUTLINER_MT_object` and `VIEW3D_MT_object_context_menu` through the shared
+  `ui/draw_hooks.py` helper (once each), **only while Studio is active**: `studio_shell`
+  calls `finish_menus.attach()` in `_setup_studio_ui()` and `finish_menus.detach()` in
+  `_teardown_studio_ui()` (Open in Blender / unregister); `ui.unregister()` detaches again
+  defensively. The draw callback also returns early when Studio is not active.
+- Entries, in spec order, reusing existing Stage 03/01b operators (no duplicated behaviour):
+  1. **Link finish** → `plinth.part_finish_link` (existing)
+  2. **Unlink finish** → `plinth.part_finish_unlink` (existing single-user copy)
+  3. **Select parts with this finish** → `plinth.select_parts_with_finish` (new; selects
+     every scene mesh part whose material shares the active finish's
+     `library.material_identity`, keeping the active part active)
+  4. **Apply finish to all with the same finish** → `plinth.apply_finish_to_same` (new
+     thin wrapper that reuses the Stage 04 linked drop: `drops.perform_drop` with
+     `drops_core.MODE_LINKED` → `plan_drop`, so every part sharing the finish gets the
+     active part's material, with the finish lock and one undo step)
+  5. **Save finish to library…** → `plinth.library_save_finish` (existing)
+- Test: `tests/blender/test_14_finish_context_menu.py` +
+  `tests/blender/scripts/probe_finish_menus.py` — entries present and drawn in order in
+  Studio (one draw function per menu), each maps to a registered operator, the two new
+  operators work on real parts (select 2 of 3 parts, apply re-points the same-finish copy
+  and leaves a different-finish part alone), re-attach idempotent, entries gone after Open
+  in Blender (`_draw_funcs` count 0 and nothing drawn) and restored by Back to Studio, and
+  gone after `addon_disable` (operators unregistered too). Passed on 5.2.2
+  (`FINISH_MENUS_OK`).
+
+### Item 1 — Outliner and Model / Studio / Cameras collections (`addon/plinth/ui/scene_collections.py`)
+
+- **Outliner**: View Layer mode with only the eye (`show_restrict_column_hide`) and
+  selectable (`show_restrict_column_select`) columns is set in `tools/make_startup.py` and
+  `ui/screen_contract.py` (already in place from Step A/C; verified in the startup file).
+- **`scene_collections.py`**: `Model`, `Studio`, `Cameras` constants plus
+  `ensure_collection` / `move_objects` / `place_imported` / `place_rig_in_studio`. Nothing
+  runs on `load_post` or `activate_active_window`: opening an ordinary `.blend` never
+  creates a collection.
+- **Import (Stage 02)** — `import_ops._import_glb_and_finalize` calls
+  `scene_collections.place_imported(scene, imported)` right after the glTF import: the
+  first import creates the top-level **Model** collection and moves the imported parts
+  into it (linked nowhere else; hierarchy below the roots unchanged).
+- **Preset apply (Stage 05)** — `lighting_builder.apply_studio_preset` calls
+  `scene_collections.place_rig_in_studio(scene, collection)`: the first preset apply
+  creates the top-level **Studio** collection and puts the rig collection (Clean white /
+  Soft grey …, with the Softboxes and Ground) under it. `remove_existing_rig` still
+  replaces the rig collection on each apply; Studio stays.
+- **Cameras** — `camera_tab._link_camera_object` uses
+  `scene_collections.cameras_collection(scene)`: Add Camera / Add Camera from View create
+  **Cameras** on first use and put the new camera there.
+- **Files Plinth creates**: `tools/make_startup.py` now builds the same three top-level
+  collections in the Studio template (`Model`: Speaker Body / Driver / Tweeter; `Studio`:
+  Backdrop Floor; `Cameras`: Shot Camera). `startup.blend` regenerated in both template
+  copies (`make startup`, 5.2.2).
+- **Stage 05 test updated, not weakened**: `tests/blender/scripts/probe_library.py` now
+  asserts the rig collection is a child of `Studio` and `Studio` is a child of
+  `scene.collection` (it previously asserted the rig collection was a direct scene child).
+  `probe_lighting.py` still passes unchanged (Ground linked only in the rig collection).
+- Test: `tests/blender/test_15_scene_collections.py` +
+  `tests/blender/scripts/probe_scene_collections.py` — template has the three collections
+  with the right objects; opening `tests/compat/fixtures/stock_scene.blend` in Studio and
+  running `activate_active_window()` leaves only its own `Collection` (never on open); the
+  first preset apply creates only `Studio` and puts the rig collection, 3 Softboxes and 1
+  Ground under it; `plinth.cam_add` creates `Cameras` with the new camera; the import
+  placement call creates `Model` once and moves parts into it. Passed on 5.2.2
+  (`SCENE_COLLECTIONS_OK`).
+
+### Step C items 1–2 tests and checks (branch `ui-v3`)
+
+| Check | Result |
+|---|---|
+| `make test-unit UNIT_PYTHON=/tmp/plinth-camera-venv/bin/python` | 140 passed, 1 skipped (`OCP` not installed) |
+| `ruff check addon importer_service tools tests` | All checks passed |
+| `mypy addon importer_service` | Success: no issues found in 83 source files |
+| `reuse lint` | compliant (REUSE 3.3) |
+| `PLINTH_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender make test-blender` (5.2.2) | 56 passed, 1 failed — only `test_01_environment::test_blender_version_matches_tools_pin` (5.2.2 vs pinned 5.2.6, expected); `test_14_finish_context_menu`, `test_15_scene_collections` and the updated Stage 05 probes PASSED |
+
+### 5.2.2 notes (Step C items 1–2)
+
+- Both new probes pass on 5.2.2. `wm.read_homefile(app_template=...)` inside a
+  factory-startup child process with the extension enabled crashed Cycles'
+  disable/enable cycle (Blender 5.2.2), so `probe_scene_collections.py` inspects the
+  installed template `startup.blend` with `wm.open_mainfile(filepath=...)` and uses
+  `plinth.open_blend` / `plinth.open_studio` for the Studio paths.
+
 ## Known issues / not done in this task
 
 - Environment, Lighting and Image tab panels (Step C item 4 remainder) were completed in
