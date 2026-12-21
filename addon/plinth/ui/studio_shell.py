@@ -19,6 +19,7 @@ from . import (
     finish_inspector,
     lighting_gizmo,
     panel_whitelist,
+    project_tabs,
     screen_contract,
     studio_draw,
 )
@@ -375,6 +376,42 @@ _UISTUDIO_CLASSES: tuple[type[Any], ...] = (
 _PATCHED_HEADERS: list[tuple[type, Any]] = []
 
 
+def _make_properties_header_draw(original_draw):
+    def draw(self, context):
+        project_tabs.draw_properties_header(self, context, original_draw)
+
+    return draw
+
+
+_PATCHED_LABELS: list[tuple[Any, str]] = []
+
+
+def _patch_panel_labels() -> None:
+    """Show Blender's own OBJECT_PT_transform as "Position" while Studio is active."""
+    if _PATCHED_LABELS:
+        return
+    cls = getattr(bpy.types, "OBJECT_PT_transform", None)
+    if cls is None:
+        return
+    label = str(getattr(cls, "bl_label", "") or "")
+    if not label or label == "Position":
+        return
+    try:
+        cls.bl_label = "Position"
+        _PATCHED_LABELS.append((cls, label))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _restore_panel_labels() -> None:
+    while _PATCHED_LABELS:
+        cls, label = _PATCHED_LABELS.pop()
+        try:
+            cls.bl_label = label
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _patch_stock_headers() -> None:
     """Replace stock header draw methods while keeping the classes registered.
 
@@ -401,6 +438,14 @@ def _patch_stock_headers() -> None:
             continue
         _PATCHED_HEADERS.append((cls, cls.draw))
         cls.draw = PLINTH_HT_view3d_header.draw
+    # Properties header: the six Plinth Project tabs replace Blender's breadcrumb in the
+    # Studio Project column only; every other Properties editor keeps its own header.
+    for cls in bl_app_override.class_filter(bpy.types.Header, bl_space_type="PROPERTIES"):
+        if cls.__name__.startswith("PLINTH_"):
+            continue
+        original_draw = cls.draw
+        _PATCHED_HEADERS.append((cls, original_draw))
+        cls.draw = _make_properties_header_draw(original_draw)
 
 
 def _restore_stock_headers() -> None:
@@ -897,12 +942,14 @@ def _ensure_exit_teardown_handler() -> None:
 def _setup_studio_ui() -> None:
     _setup_override()
     _patch_stock_headers()
+    _patch_panel_labels()
     _register_studio_classes()
     _register_keymaps()
     _ensure_exit_teardown_handler()
 
 
 def _teardown_studio_ui() -> None:
+    _restore_panel_labels()
     _unregister_keymaps()
     _unregister_studio_classes()
     _restore_stock_headers()

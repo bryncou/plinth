@@ -1,0 +1,667 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The six Project tabs in the Properties header (layout-spec §2.4, Step C item 3).
+
+``wm.plinth_ui.project_tab`` is a WindowManager property (so it is not a render input). The
+Properties header draws it with ``row.prop(..., expand=True)`` and icons from
+:mod:`plinth.ui.icons`. Each tab sets every Studio Properties editor's ``space.context`` and
+``space.pin_id`` exactly as the spec table says:
+
+============  ============================================  =========================
+Tab           ``space.context``                             Pin
+============  ============================================  =========================
+Scene         ``OBJECT`` (``SCENE`` when nothing is active)  none
+Material      ``MATERIAL``                                  none
+Camera        ``DATA``                                      ``scene.camera`` (Object)
+Environment   ``WORLD``                                     ``scene.world``
+Lighting      ``RENDER``                                    none
+Image         ``OUTPUT``                                    none
+============  ============================================  =========================
+"""
+
+from __future__ import annotations
+
+import bpy
+
+from . import camera_tab, icons, material_tab
+
+TAB_SCENE = "SCENE"
+TAB_MATERIAL = "MATERIAL"
+TAB_CAMERA = "CAMERA"
+TAB_ENVIRONMENT = "ENVIRONMENT"
+TAB_LIGHTING = "LIGHTING"
+TAB_IMAGE = "IMAGE"
+
+TAB_ORDER: tuple[str, ...] = (
+    TAB_SCENE,
+    TAB_MATERIAL,
+    TAB_CAMERA,
+    TAB_ENVIRONMENT,
+    TAB_LIGHTING,
+    TAB_IMAGE,
+)
+
+# Blender EnumProperty items: (identifier, name, description, icon, unique number).
+_TAB_ITEMS = (
+    (
+        TAB_SCENE,
+        "Scene",
+        "What is in this scene: the active part and its position",
+        icons.TAB_SCENE,
+        0,
+    ),
+    (
+        TAB_MATERIAL,
+        "Material",
+        "The active part's finish and the materials in this scene",
+        icons.TAB_MATERIAL,
+        1,
+    ),
+    (
+        TAB_CAMERA,
+        "Camera",
+        "Cameras, lens, depth of field and camera position",
+        icons.TAB_CAMERA,
+        2,
+    ),
+    (
+        TAB_ENVIRONMENT,
+        "Environment",
+        "World and environment settings",
+        icons.TAB_ENVIRONMENT,
+        3,
+    ),
+    (
+        TAB_LIGHTING,
+        "Lighting",
+        "Studio presets, lights and light paths",
+        icons.TAB_LIGHTING,
+        4,
+    ),
+    (
+        TAB_IMAGE,
+        "Image",
+        "Tone mapping, output format and region render",
+        icons.TAB_IMAGE,
+        5,
+    ),
+)
+
+# Context per tab when nothing special applies (Scene depends on the active object).
+TAB_CONTEXT: dict[str, str] = {
+    TAB_SCENE: "OBJECT",
+    TAB_MATERIAL: "MATERIAL",
+    TAB_CAMERA: "DATA",
+    TAB_ENVIRONMENT: "WORLD",
+    TAB_LIGHTING: "RENDER",
+    TAB_IMAGE: "OUTPUT",
+}
+
+# Blender 5.2 gates each Properties context on a ``SpaceProperties.show_properties_*`` flag:
+# the ``space.context`` enum only accepts contexts whose flag is on (the navigation-bar tab
+# visibility toggles). The Studio template leaves most off, so the six Plinth tabs turn on
+# exactly the contexts they drive and turn every other stock context off.
+_TAB_FLAGS: dict[str, bool] = {
+    "show_properties_tool": False,
+    "show_properties_render": True,
+    "show_properties_output": True,
+    "show_properties_view_layer": False,
+    "show_properties_scene": True,
+    "show_properties_world": True,
+    "show_properties_collection": False,
+    "show_properties_object": True,
+    "show_properties_modifiers": False,
+    "show_properties_effects": False,
+    "show_properties_particles": False,
+    "show_properties_physics": False,
+    "show_properties_constraints": False,
+    "show_properties_data": True,
+    "show_properties_bone": False,
+    "show_properties_bone_constraints": False,
+    "show_properties_material": True,
+    "show_properties_texture": False,
+    "show_properties_strip": False,
+    "show_properties_strip_modifier": False,
+}
+
+# Width (in points) below which the six tab buttons drop to icons only, with the tab name in
+# the tooltip, so the row never clips in the narrow Project column.
+_LABEL_MIN_WIDTH = 470.0
+
+_UPDATING = False
+_RETRY_PENDING = False
+_RETRY_RUNNING = False
+_RETRY_ATTEMPTS = 0
+_RETRY_INTERVAL = 0.1
+_RETRY_MAX = 8
+_REFRESH_PENDING = False
+_REFRESH_INTERVAL = 0.05
+
+
+def _context_window(context):
+    window = getattr(context, "window", None)
+    if window is not None:
+        return window
+    try:
+        windows = bpy.context.window_manager.windows
+        return windows[0] if len(windows) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _active_scene(context):
+    scene = getattr(context, "scene", None)
+    if scene is not None:
+        return scene
+    window = _context_window(context)
+    if window is not None:
+        try:
+            return window.scene
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        return bpy.context.scene
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _active_view_layer(context):
+    view_layer = getattr(context, "view_layer", None)
+    if view_layer is not None:
+        return view_layer
+    window = _context_window(context)
+    if window is not None:
+        try:
+            return window.view_layer
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        return bpy.context.view_layer
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _has_active_object(context) -> bool:
+    view_layer = _active_view_layer(context)
+    if view_layer is None:
+        return False
+    try:
+        return view_layer.objects.active is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def tab_target(tab: str, context) -> tuple[str, object | None]:
+    """Return ``(space_context, pin_id)`` for ``tab`` from the spec table."""
+    scene = _active_scene(context)
+    if tab == TAB_SCENE:
+        if _has_active_object(context):
+            return "OBJECT", None
+        return "SCENE", None
+    if tab == TAB_MATERIAL:
+        return "MATERIAL", None
+    if tab == TAB_CAMERA:
+        camera = getattr(scene, "camera", None) if scene is not None else None
+        if camera is not None and getattr(camera, "type", "") == "CAMERA":
+            # Blender's Properties editor pins to the camera Object; its DATA context then
+            # shows that camera's data (lens, DOF, sensor) and our camera panels.
+            return "DATA", camera
+        return "DATA", None
+    if tab == TAB_ENVIRONMENT:
+        return "WORLD", getattr(scene, "world", None) if scene is not None else None
+    if tab == TAB_LIGHTING:
+        return "RENDER", None
+    if tab == TAB_IMAGE:
+        return "OUTPUT", None
+    return "OBJECT", None
+
+
+def studio_screens() -> list:
+    """Screens of the Plinth Studio workspace."""
+    try:
+        workspace = bpy.data.workspaces.get("Studio")
+        if workspace is not None:
+            return list(workspace.screens)
+    except Exception:  # noqa: BLE001
+        pass
+    return []
+
+
+def is_studio_screen(screen) -> bool:
+    if screen is None:
+        return False
+    try:
+        return any(item == screen for item in studio_screens())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def is_project_area(screen, area) -> bool:
+    """Whether ``area`` is the Studio Project column (the Properties editor)."""
+    if not is_studio_screen(screen) or area is None:
+        return False
+    return getattr(area, "type", "") == "PROPERTIES" or getattr(area, "ui_type", "") == "PROPERTIES"
+
+
+def _apply_tab_flags(space) -> bool:
+    """Enable exactly the Properties context tabs the six Plinth tabs use."""
+    changed = False
+    for attr, value in _TAB_FLAGS.items():
+        try:
+            if hasattr(space, attr) and bool(getattr(space, attr)) != value:
+                setattr(space, attr, value)
+                changed = True
+        except Exception:  # noqa: BLE001
+            pass
+    return changed
+
+
+def _apply_space(space, context_str: str, pin) -> bool:
+    """Enable the context tab flags, set the pin, then set ``space.context``.
+
+    Blender's ``SpaceProperties.context`` enum is dynamic: the contexts it accepts depend on
+    the ``show_properties_*`` tab flags and on the ID type of the current pin (or the active
+    object when unpinned). Enabling the flags and pinning the camera object or world before
+    switching context is therefore what makes ``DATA`` / ``WORLD`` settable; unpinning first
+    is what allows ``OBJECT`` / ``MATERIAL`` / ``SCENE`` again. ``pin_id`` also refuses a
+    new ID type while it still holds the previous one, so clear it before re-pinning.
+    """
+    changed = _apply_tab_flags(space)
+    if pin is not None:
+        try:
+            if space.pin_id != pin:
+                if space.use_pin_id:
+                    space.use_pin_id = False
+                    changed = True
+                if space.pin_id is not None:
+                    space.pin_id = None
+                    changed = True
+                space.pin_id = pin
+                changed = True
+            if not space.use_pin_id:
+                space.use_pin_id = True
+                changed = True
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        try:
+            if space.use_pin_id:
+                space.use_pin_id = False
+                changed = True
+            if space.pin_id is not None:
+                space.pin_id = None
+                changed = True
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        if space.context != context_str:
+            space.context = context_str
+            changed = True
+    except Exception:  # noqa: BLE001
+        pass
+    return changed
+
+
+def _refresh_project_areas():
+    """Re-init each Project area so Blender 5.2.2 redraws the newly selected context.
+
+    In 5.2.2 assigning ``space.context`` updates the RNA value but the Properties region keeps
+    drawing the previous context's panels; 5.2.6 redraws on its own. Cycling the area type
+    away and straight back preserves the same ``SpaceProperties`` (context and pin intact)
+    while forcing the region to rebuild its panels, and ``spacedata_cleanup`` drops the
+    temporary space so the area is left exactly as it was.
+    """
+    global _REFRESH_PENDING
+    _REFRESH_PENDING = False
+    if bpy.app.background:
+        return None
+    context = bpy.context
+    window = _context_window(context)
+    if window is None:
+        return None
+    for screen in studio_screens():
+        for area in getattr(screen, "areas", ()):
+            if not is_project_area(screen, area):
+                continue
+            space = getattr(area.spaces, "active", None)
+            if space is None or getattr(space, "type", "") != "PROPERTIES":
+                continue
+            try:
+                with context.temp_override(window=window, screen=screen, area=area):
+                    bpy.ops.screen.space_type_set_or_cycle(space_type="VIEW_3D")
+                    bpy.ops.screen.space_type_set_or_cycle(space_type="PROPERTIES")
+                    bpy.ops.screen.spacedata_cleanup()
+                    area.tag_redraw()
+            except Exception:  # noqa: BLE001
+                try:
+                    if getattr(area, "type", "") != "PROPERTIES":
+                        area.type = "PROPERTIES"
+                except Exception:  # noqa: BLE001
+                    pass
+    return None
+
+
+def _request_refresh() -> None:
+    """Schedule the Properties area refresh for the next event-loop tick."""
+    global _REFRESH_PENDING
+    if bpy.app.background or _REFRESH_PENDING:
+        return
+    _REFRESH_PENDING = True
+    try:
+        bpy.app.timers.register(
+            _refresh_project_areas, first_interval=_REFRESH_INTERVAL, persistent=True
+        )
+    except Exception:  # noqa: BLE001
+        _REFRESH_PENDING = False
+
+
+def apply_screen(screen, context, tab: str | None = None) -> None:
+    """Set ``context`` and the pin on every Properties area of ``screen``."""
+    if screen is None:
+        return
+    if tab is None:
+        tab = current_tab(context)
+    context_str, pin = tab_target(tab, context)
+    needs_retry = False
+    for area in getattr(screen, "areas", ()):
+        if not is_project_area(screen, area):
+            continue
+        space = getattr(area.spaces, "active", None)
+        if space is None or getattr(space, "type", "") != "PROPERTIES":
+            continue
+        if _apply_space(space, context_str, pin):
+            try:
+                area.tag_redraw()
+            except Exception:  # noqa: BLE001
+                pass
+            _request_refresh()
+        if getattr(space, "context", None) != context_str:
+            needs_retry = True
+    if needs_retry:
+        # In the GUI the Properties context table is refreshed one event-loop tick after an
+        # object becomes active. Programmatic flows that select a part and switch tab in the
+        # same callback therefore see the Object/Material/Data contexts rejected once; retry
+        # on a timer to pick them up as soon as Blender has refreshed the table.
+        _request_retry()
+
+
+def current_tab(context) -> str:
+    """The selected Project tab (defaults to Scene when the property is unavailable)."""
+    try:
+        tab = str(context.window_manager.plinth_ui.project_tab)
+        if tab in TAB_ORDER:
+            return tab
+    except Exception:  # noqa: BLE001
+        pass
+    return TAB_SCENE
+
+
+def apply(context, tab: str | None = None) -> None:
+    """Apply the selected tab to every Studio screen (idempotent)."""
+    resolved = tab if tab in TAB_ORDER else current_tab(context)
+    for screen in studio_screens():
+        apply_screen(screen, context, resolved)
+
+
+def set_tab(context, tab: str) -> None:
+    """Select ``tab`` on ``wm.plinth_ui`` and apply it (used by Edit buttons/tests)."""
+    if tab not in TAB_ORDER:
+        return
+    try:
+        wm = context.window_manager
+        if wm.plinth_ui.project_tab != tab:
+            wm.plinth_ui.project_tab = tab
+            # the property update callback also applies the tab; apply again so a stale
+            # context enum or a callback without a window can never leave the tab unapplied
+    except Exception:  # noqa: BLE001
+        pass
+    apply(context, tab)
+
+
+def _request_retry() -> None:
+    """Schedule a deferred re-apply after a transient context-enum rejection (GUI only)."""
+    global _RETRY_PENDING, _RETRY_ATTEMPTS
+    if bpy.app.background or _RETRY_PENDING or _RETRY_RUNNING:
+        return
+    _RETRY_ATTEMPTS = _RETRY_MAX
+    _RETRY_PENDING = True
+    try:
+        bpy.app.timers.register(_retry_apply, first_interval=_RETRY_INTERVAL, persistent=True)
+    except Exception:  # noqa: BLE001
+        _RETRY_PENDING = False
+
+
+def _retry_apply():
+    global _RETRY_PENDING, _RETRY_RUNNING, _RETRY_ATTEMPTS
+    _RETRY_PENDING = False
+    _RETRY_RUNNING = True
+    try:
+        context = bpy.context
+        tab = current_tab(context)
+        for screen in studio_screens():
+            apply_screen(screen, context, tab)
+    except Exception:  # noqa: BLE001
+        pass
+    finally:
+        _RETRY_RUNNING = False
+    try:
+        _RETRY_ATTEMPTS -= 1
+        context = bpy.context
+        tab = current_tab(context)
+        if _RETRY_ATTEMPTS > 0 and _needs_retry(context, tab):
+            _RETRY_PENDING = True
+            bpy.app.timers.register(
+                _retry_apply, first_interval=_RETRY_INTERVAL, persistent=True
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _needs_retry(context, tab: str) -> bool:
+    context_str, _pin = tab_target(tab, context)
+    for screen in studio_screens():
+        for area in getattr(screen, "areas", ()):
+            if not is_project_area(screen, area):
+                continue
+            space = getattr(area.spaces, "active", None)
+            if space is None or getattr(space, "type", "") != "PROPERTIES":
+                continue
+            if getattr(space, "context", None) != context_str:
+                return True
+    return False
+
+
+def _on_tab_changed(self, context) -> None:
+    global _UPDATING
+    if _UPDATING:
+        return
+    _UPDATING = True
+    try:
+        tab = str(self.project_tab)
+        for screen in studio_screens():
+            apply_screen(screen, context, tab)
+    except Exception:  # noqa: BLE001
+        pass
+    finally:
+        _UPDATING = False
+
+
+def _on_cameras_index(self, context) -> None:
+    """Select the matching camera object as ``scene.camera`` (real camera data)."""
+    camera_tab.select_camera_from_index(int(self.cameras_index), context)
+
+
+def _on_camera_locked(self, context) -> None:
+    """Write the lock to the active camera object (``plinth_locked`` + lock flags)."""
+    camera_tab.apply_lock(bool(self.camera_locked), context)
+
+
+class PLINTH_PG_window(bpy.types.PropertyGroup):
+    """``wm.plinth_ui``: Studio UI-only state (never a render input)."""
+
+    project_tab: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Tab",
+        description="Project tab shown in the Properties editor",
+        items=_TAB_ITEMS,
+        default=TAB_SCENE,
+        update=_on_tab_changed,
+    )
+    cameras_index: bpy.props.IntProperty(  # type: ignore[valid-type]
+        name="Active Camera Row",
+        description="Selected row of the Cameras list (mirrors scene.camera)",
+        default=0,
+        min=0,
+        update=_on_cameras_index,
+    )
+    camera_locked: bpy.props.BoolProperty(  # type: ignore[valid-type]
+        name="Lock camera",
+        description=(
+            "Lock the active camera object against transforms (Free camera can't be locked)"
+        ),
+        default=False,
+        update=_on_camera_locked,
+    )
+    in_scene_material_index: bpy.props.IntProperty(  # type: ignore[valid-type]
+        name="In this Scene Material",
+        description="Selected row of the In this scene materials list",
+        default=0,
+        min=0,
+    )
+    finish_proxy: bpy.props.PointerProperty(type=material_tab.PLINTH_PG_finish_proxy)  # type: ignore[valid-type]
+
+
+def _backing_scale(context) -> float:
+    """Backing-pixel scale of the window (2.0 on Retina macOS, 1.0 elsewhere)."""
+    try:
+        from . import studio_draw
+
+        scale = float(studio_draw.ui_scale(context) or 1.0)
+    except Exception:  # noqa: BLE001
+        scale = 1.0
+    window = _context_window(context)
+    screen = getattr(context, "screen", None)
+    if window is not None and screen is not None:
+        try:
+            window_width = float(window.width)
+            right_edge = 0.0
+            for area in screen.areas:
+                right_edge = max(right_edge, float(area.x) + float(area.width))
+            if window_width > 0.0 and right_edge > 0.0:
+                # Screen areas are in backing pixels while Window.width is in points; the
+                # rightmost area edge over the window width is the Retina scale (2.0 here).
+                scale = right_edge / window_width
+        except Exception:  # noqa: BLE001
+            pass
+    return max(1.0, scale)
+
+
+def _pt_width(context) -> float:
+    region = getattr(context, "region", None)
+    area = getattr(context, "area", None)
+    if region is None or area is None:
+        return 360.0
+    width = float(getattr(region, "width", 0) or 0)
+    if width <= 0.0:
+        return 360.0
+    return width / _backing_scale(context)
+
+
+def draw_tab_row(layout, context) -> None:
+    """Draw the six Project tabs (expanded enum with icons) in the Properties header."""
+    try:
+        ui = context.window_manager.plinth_ui
+    except Exception:  # noqa: BLE001
+        return
+    row = layout.row(align=True)
+    icon_only = _pt_width(context) < _LABEL_MIN_WIDTH
+    row.prop(ui, "project_tab", expand=True, icon_only=icon_only)
+
+
+def draw_properties_header(self, context, fallback_draw) -> None:
+    """Replacement for ``PROPERTIES_HT_header`` while Studio is active.
+
+    Only the Studio Project column gets the Plinth tab row; every other Properties editor
+    (the stock Layout workspace, Open in Blender) keeps Blender's own header.
+    """
+    try:
+        from . import studio_shell
+
+        if studio_shell.is_studio_mode() and is_project_area(
+            getattr(context, "screen", None), getattr(context, "area", None)
+        ):
+            draw_tab_row(self.layout, context)
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    if fallback_draw is not None:
+        fallback_draw(self, context)
+
+
+_CLASSES: tuple[type, ...] = (PLINTH_PG_window,)
+_WM_PROP = "plinth_ui"
+_MSGBUS_OWNER = object()
+
+
+def _on_target_changed(*_args) -> None:
+    """Re-apply the active tab when the active object, scene camera or world changes."""
+    if _UPDATING:
+        return
+    try:
+        apply(bpy.context)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _subscribe_msgbus() -> None:
+    try:
+        for key in (
+            (bpy.types.LayerObjects, "active"),
+            (bpy.types.Scene, "camera"),
+            (bpy.types.Scene, "world"),
+        ):
+            bpy.msgbus.subscribe_rna(
+                key=key,
+                owner=_MSGBUS_OWNER,
+                args=(),
+                notify=_on_target_changed,
+                options={"PERSISTENT"},
+            )
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _unsubscribe_msgbus() -> None:
+    try:
+        bpy.msgbus.clear_by_owner(_MSGBUS_OWNER)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def register() -> None:
+    for cls in _CLASSES:
+        if not getattr(cls, "is_registered", False):
+            try:
+                bpy.utils.register_class(cls)
+            except Exception:  # noqa: BLE001
+                pass
+    if not hasattr(bpy.types.WindowManager, _WM_PROP):
+        bpy.types.WindowManager.plinth_ui = bpy.props.PointerProperty(  # type: ignore[attr-defined]
+            type=PLINTH_PG_window
+        )
+    _subscribe_msgbus()
+
+
+def unregister() -> None:
+    _unsubscribe_msgbus()
+    if hasattr(bpy.types.WindowManager, _WM_PROP):
+        try:
+            delattr(bpy.types.WindowManager, _WM_PROP)
+        except Exception:  # noqa: BLE001
+            pass
+    for cls in reversed(_CLASSES):
+        if getattr(cls, "is_registered", False):
+            try:
+                bpy.utils.unregister_class(cls)
+            except Exception:  # noqa: BLE001
+                pass

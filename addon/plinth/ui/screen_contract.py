@@ -18,6 +18,8 @@ touching the asset params when ``bpy.app.background`` is set).
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import bpy
 
 from ..core import studio as studio_core
@@ -27,6 +29,57 @@ from . import library
 # later, after Blender has created the asset-browser params.
 _FIRST_DELAY = 0.1
 _SECOND_DELAY = 0.05
+
+
+@contextmanager
+def _temporary_active_object():
+    """Give the view layer a temporary active object for layout edits, then restore it.
+
+    Blender 5.2: changing the Library sidebar and toggling the Properties navigation bar
+    while there is no active object corrupts the ``SpaceProperties.context`` enum (Object,
+    Material and Data are rejected afterwards). Doing those edits with an active object
+    present keeps the enum intact; the caller's real active object (usually none) is put
+    back on exit. Yields whether a temporary object was set.
+    """
+    view_layer = None
+    changed = False
+    try:
+        view_layer = getattr(bpy.context, "view_layer", None)
+        scene = getattr(bpy.context, "scene", None)
+        window = getattr(bpy.context, "window", None)
+        if window is None:
+            try:
+                windows = bpy.context.window_manager.windows
+                window = windows[0] if len(windows) else None
+            except Exception:  # noqa: BLE001
+                window = None
+        if view_layer is None and window is not None:
+            view_layer = getattr(window, "view_layer", None)
+        if scene is None and window is not None:
+            scene = getattr(window, "scene", None)
+        if (
+            scene is not None
+            and view_layer is not None
+            and view_layer.objects.active is None
+        ):
+            candidate = next(
+                (obj for obj in scene.objects if not getattr(obj, "hide_select", False)),
+                None,
+            )
+            if candidate is not None:
+                view_layer.objects.active = candidate
+                changed = True
+    except Exception:  # noqa: BLE001
+        view_layer = None
+        changed = False
+    try:
+        yield changed
+    finally:
+        if changed and view_layer is not None:
+            try:
+                view_layer.objects.active = None
+            except Exception:  # noqa: BLE001
+                pass
 
 _ASSETS_STEP = "assets"
 _PARAMS_STEP = "params"
@@ -532,7 +585,8 @@ def _do_set_assets(screen_name: str) -> None:
         return
     if area.ui_type != "ASSETS":
         try:
-            area.ui_type = "ASSETS"
+            with _temporary_active_object():
+                area.ui_type = "ASSETS"
         except Exception:  # noqa: BLE001
             return
         try:
@@ -550,7 +604,8 @@ def _do_configure_params(screen_name: str) -> None:
     area = _library_area(screen)
     if area is None or area.ui_type != "ASSETS":
         return
-    _configure_assets(screen, area)
+    with _temporary_active_object():
+        _configure_assets(screen, area)
 
 
 def _register_step(step: str, screen_name: str, delay: float) -> None:
@@ -583,13 +638,14 @@ def _register_step(step: str, screen_name: str, delay: float) -> None:
 def _apply_library(screen, area) -> None:
     """Apply the Library area contract (GUI asset conversion is timer-based)."""
     if bpy.app.background:
-        if area.ui_type != AREA_TABLE[ROLE_LIBRARY]["ui_type"]:
-            try:
-                area.ui_type = AREA_TABLE[ROLE_LIBRARY]["ui_type"]
-            except Exception:  # noqa: BLE001
-                pass
-        if area.ui_type == "ASSETS":
-            _configure_assets(screen, area)
+        with _temporary_active_object():
+            if area.ui_type != AREA_TABLE[ROLE_LIBRARY]["ui_type"]:
+                try:
+                    area.ui_type = AREA_TABLE[ROLE_LIBRARY]["ui_type"]
+                except Exception:  # noqa: BLE001
+                    pass
+            if area.ui_type == "ASSETS":
+                _configure_assets(screen, area)
         return
     if area.ui_type != "ASSETS":
         _register_step(_ASSETS_STEP, screen.name, _FIRST_DELAY)
@@ -611,21 +667,38 @@ def apply(screen) -> None:
         return
     if not _is_studio_screen(screen):
         return
-    for area in _non_bar_areas(screen):
-        role = area_role(screen, area)
-        if role is None:
-            continue
-        if role == ROLE_LIBRARY:
-            _apply_library(screen, area)
-            continue
-        _apply_space(screen, area, role)
-        if role == ROLE_PROJECT:
-            _hide_navigation_bar(screen, area)
-        if role == ROLE_CENTRE and not bpy.app.background:
-            try:
-                area.tag_redraw()
-            except Exception:  # noqa: BLE001
-                pass
+    # Blender 5.2: the layout edits below corrupt the Properties context enum when made
+    # with no active object (see _temporary_active_object); re-apply the Project tabs
+    # afterwards so the Scene tab matches the restored "nothing active" state.
+    with _temporary_active_object() as restore_active:
+        for area in _non_bar_areas(screen):
+            role = area_role(screen, area)
+            if role is None:
+                continue
+            if role == ROLE_LIBRARY:
+                _apply_library(screen, area)
+                continue
+            _apply_space(screen, area, role)
+            if role == ROLE_PROJECT:
+                _hide_navigation_bar(screen, area)
+                try:
+                    from . import project_tabs
+
+                    project_tabs.apply_screen(screen, bpy.context)
+                except Exception:  # noqa: BLE001
+                    pass
+            if role == ROLE_CENTRE and not bpy.app.background:
+                try:
+                    area.tag_redraw()
+                except Exception:  # noqa: BLE001
+                    pass
+    if restore_active:
+        try:
+            from . import project_tabs
+
+            project_tabs.apply_screen(screen, bpy.context)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _apply_to_studio_screens() -> None:
@@ -714,17 +787,13 @@ def _unsubscribe_msgbus() -> None:
 def _load_post_handler(_dummy) -> None:
     if not _ACTIVE:
         return
+    # Blender 5.2: changing editor/region state inside load_post (toggling the Properties
+    # navigation bar and hiding the Library sidebar while the screen is still loading)
+    # corrupts the SpaceProperties ``context`` enum, after which Object / Material / Data
+    # are rejected. Defer the contract to a timer in the GUI and to the explicit
+    # ``activate_active_window()`` call that open_studio / open_blend make in headless runs.
     if bpy.app.background:
-        try:
-            _apply_to_studio_screens()
-        except Exception:  # noqa: BLE001
-            pass
         return
-    try:
-        _apply_to_studio_screens()
-    except Exception:  # noqa: BLE001
-        pass
-    # The screen geometry may still be unlaid-out during load_post; apply again next tick.
     _schedule_apply()
 
 

@@ -13,6 +13,7 @@ from typing import Any
 import bpy
 
 from . import (
+    camera_tab,
     drops,
     file_compat,
     file_ops,
@@ -22,8 +23,11 @@ from . import (
     library,
     lighting_inspector,
     lighting_ops,
+    material_tab,
     plinth_props,
     preferences,
+    project_tabs,
+    scene_tab,
     screen_contract,
 )
 from .studio_ops import studio_operator_classes
@@ -71,6 +75,10 @@ def register() -> None:
     drops.register_keymaps()
     lighting_ops.register()
     lighting_inspector.register()
+    material_tab.register()
+    camera_tab.register()
+    scene_tab.register()
+    project_tabs.register()
     screen_contract.register()
 
 
@@ -79,6 +87,10 @@ def unregister() -> None:
     import sys
 
     screen_contract.unregister()
+    project_tabs.unregister()
+    scene_tab.unregister()
+    camera_tab.unregister()
+    material_tab.unregister()
     drops.unregister_keymaps()
     library.unregister_asset_libraries()
     library.invalidate_index()
