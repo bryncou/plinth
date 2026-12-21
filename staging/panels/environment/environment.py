@@ -229,7 +229,7 @@ class PLINTH_STAGING_OT_world_add(bpy.types.Operator):
         scene = context.scene
         world = bpy.data.worlds.new("Environment")
         scene.world = world
-        scene.plinth_staging_environment.plinth_active_index = len(bpy.data.worlds) - 1
+        scene.plinth_staging_environment.plinth_active_index = list(bpy.data.worlds).index(world)
         return {"FINISHED"}
 
 
@@ -250,7 +250,7 @@ class PLINTH_STAGING_OT_world_duplicate(bpy.types.Operator):
         world = source.copy()
         world.name = f"{source.name} Copy"
         scene.world = world
-        scene.plinth_staging_environment.plinth_active_index = len(bpy.data.worlds) - 1
+        scene.plinth_staging_environment.plinth_active_index = list(bpy.data.worlds).index(world)
         return {"FINISHED"}
 
 

@@ -76,6 +76,9 @@ scene units (metres / radians) when writing the node/object values.
   Stage 05b "open HDRI" operator).
 - Cycles panels are left out of the screenshot: the staging shot uses factory EEVEE
   and unregisters `bl_ui`'s world panels to emulate Studio's whitelist.
+- `bpy.data.worlds` is name-sorted, not creation-ordered, so New and Duplicate set
+  `plinth_active_index` with `list(bpy.data.worlds).index(world)` rather than
+  `len(bpy.data.worlds) - 1`; the list highlight always follows the active world.
 
 ## How to drop it in
 
