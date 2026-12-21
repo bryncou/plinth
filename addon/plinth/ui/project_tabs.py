@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import bpy
 
-from . import camera_tab, icons, material_tab
+from . import asset_browser, camera_tab, icons, material_tab
 
 TAB_SCENE = "SCENE"
 TAB_MATERIAL = "MATERIAL"
@@ -497,6 +497,14 @@ def _on_camera_locked(self, context) -> None:
     camera_tab.apply_lock(bool(self.camera_locked), context)
 
 
+def _library_category_updated(self, context) -> None:
+    """Apply a Library category button to the Studio Asset Browser's params (spec §2.1)."""
+    try:
+        asset_browser.apply_category(context, self.library_category)
+    except Exception:  # noqa: BLE001 - never break a property update
+        pass
+
+
 class PLINTH_PG_window(bpy.types.PropertyGroup):
     """``wm.plinth_ui``: Studio UI-only state (never a render input)."""
 
@@ -529,6 +537,19 @@ class PLINTH_PG_window(bpy.types.PropertyGroup):
         min=0,
     )
     finish_proxy: bpy.props.PointerProperty(type=material_tab.PLINTH_PG_finish_proxy)  # type: ignore[valid-type]
+    library_category: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Library Category",
+        description="Which category of the Plinth asset library the Library shows",
+        items=asset_browser.CATEGORY_ENUM_ITEMS,
+        default="ALL",
+        update=_library_category_updated,
+    )
+    drop_mode: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Drop applies to",
+        description="What an asset dropped from the Library changes",
+        items=asset_browser.DROP_MODE_ITEMS,
+        default="replace",
+    )
 
 
 def _backing_scale(context) -> float:

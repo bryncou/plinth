@@ -403,6 +403,22 @@ _STOCK_PANEL_TUNING: tuple[tuple[str, str | None, int], ...] = (
     ("DATA_PT_camera", None, 30),
     ("DATA_PT_camera_safe_areas", None, 40),
     ("DATA_PT_camera_stereoscopy", None, 50),
+    # Environment tab: Plinth Environments (0) and Settings (10), then Blender's World
+    # Surface (20) and Settings (30).
+    ("CYCLES_WORLD_PT_surface", None, 20),
+    ("CYCLES_WORLD_PT_settings", None, 30),
+    # Lighting tab: Plinth Studio (0), Lights (10) and LightMix (20), then Blender's Light
+    # Paths (30) and sub-panels (31-34), then Sampling (40).
+    ("CYCLES_RENDER_PT_light_paths", None, 30),
+    ("CYCLES_RENDER_PT_light_paths_max_bounces", None, 31),
+    ("CYCLES_RENDER_PT_light_paths_clamping", None, 32),
+    ("CYCLES_RENDER_PT_light_paths_caustics", None, 33),
+    ("CYCLES_RENDER_PT_light_paths_fast_gi", None, 34),
+    ("CYCLES_RENDER_PT_sampling", None, 40),
+    # Image tab: Blender's Format (10), Plinth Tone mapping (20) and Region render (30),
+    # then Blender's Output (40).
+    ("RENDER_PT_format", None, 10),
+    ("RENDER_PT_output", None, 40),
 )
 
 # (original registration index, class, original bl_label, had bl_order, original bl_order)
