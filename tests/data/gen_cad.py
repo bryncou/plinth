@@ -26,7 +26,7 @@ from OCP.BRep import BRep_Builder
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
-from OCP.gp import gp_Trsf, gp_Vec
+from OCP.gp import gp_Pnt, gp_Trsf, gp_Vec
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.IGESCAFControl import IGESCAFControl_Writer
 from OCP.IGESControl import IGESControl_Controller
@@ -421,30 +421,106 @@ def generate_assembly_colours(out_dir: Path) -> dict[str, Any]:
     }
 
 
-def generate_units_inch(out_dir: Path) -> dict[str, Any]:
-    # Geometry is authored in millimetres, but the file declares INCH; the STEP
-    # writer converts coordinates to 4/25.4 inch etc. and the importer must
-    # bring the physical size back to a 4 x 3 x 2 mm bounding box.
+def _generate_units_block(
+    out_dir: Path,
+    *,
+    filename: str,
+    name: str,
+    size_mm: tuple[float, float, float],
+    unit_string: str,
+    unit_name: str,
+    color: RGB,
+) -> dict[str, Any]:
     doc, shape_tool, color_tool = new_document(UnitsMethods_LengthUnit_Millimeter)
-    shape = make_box(4.0, 3.0, 2.0)
-    part = PartDef("Inch Block", shape, (46, 204, 113), bbox=shape_bbox(shape))
+    shape = make_box(*size_mm)
+    part = PartDef(name, shape, color, bbox=shape_bbox(shape))
     add_part_label(shape_tool, color_tool, part)
-    path = out_dir / "units_inch.step"
-    write_step(doc, path, "INCH")
+    path = out_dir / filename
+    write_step(doc, path, unit_string)
     bbox = transformed_bbox(part.bbox, (0, 0, 0))
     return {
         "path": path.name,
-        "units": "inch",
+        "units": unit_name,
         "object_count": 1,
         "mesh_count": 1,
         "empty_count": 0,
         "part_count": 1,
         "part_definition_count": 1,
         "max_empty_depth": 0,
-        "names": ["Inch Block"],
+        "names": [name],
         "unique_colors": 1,
         "color_hexes": [rgb_hex(part.color)],
         "bbox_size_mm": bbox_size_mm(bbox),
+        "instanced_part": None,
+        "face_color_part": None,
+    }
+
+
+def generate_units_inch(out_dir: Path) -> dict[str, Any]:
+    # A real 4 x 3 x 2 inch block: geometry is 101.6 x 76.2 x 50.8 mm, written
+    # with STEP length unit INCH so the file contains 4 x 3 x 2 inch coordinates.
+    return _generate_units_block(
+        out_dir,
+        filename="units_inch.step",
+        name="Inch Block",
+        size_mm=(101.6, 76.2, 50.8),
+        unit_string="INCH",
+        unit_name="inch",
+        color=(46, 204, 113),
+    )
+
+
+def generate_units_cm(out_dir: Path) -> dict[str, Any]:
+    # A real 10 x 5 x 2 cm block (100 x 50 x 20 mm).
+    return _generate_units_block(
+        out_dir,
+        filename="units_cm.step",
+        name="Cm Block",
+        size_mm=(100.0, 50.0, 20.0),
+        unit_string="CM",
+        unit_name="cm",
+        color=(52, 152, 219),
+    )
+
+
+def generate_units_m(out_dir: Path) -> dict[str, Any]:
+    # A real 0.5 x 0.2 x 0.1 m block (500 x 200 x 100 mm).
+    return _generate_units_block(
+        out_dir,
+        filename="units_m.step",
+        name="Metre Block",
+        size_mm=(500.0, 200.0, 100.0),
+        unit_string="M",
+        unit_name="m",
+        color=(155, 89, 182),
+    )
+
+
+def generate_offset_part(out_dir: Path) -> dict[str, Any]:
+    doc, shape_tool, color_tool = new_document(UnitsMethods_LengthUnit_Millimeter)
+    # Bake the offset into the geometry so the file is one part named
+    # "Offset Box" whose bounding box is deliberately off-origin.
+    shape = BRepPrimAPI_MakeBox(gp_Pnt(500.0, -200.0, 75.0), 40.0, 30.0, 20.0).Shape()
+    part = PartDef("Offset Box", shape, (231, 76, 60), bbox=shape_bbox(shape))
+    add_part_label(shape_tool, color_tool, part)
+    path = out_dir / "offset_part.step"
+    write_step(doc, path, "MM")
+    bbox = transformed_bbox(part.bbox, (0, 0, 0))
+    return {
+        "path": path.name,
+        "units": "mm",
+        "object_count": 1,
+        "mesh_count": 1,
+        "empty_count": 0,
+        "part_count": 1,
+        "part_definition_count": 1,
+        "max_empty_depth": 0,
+        "names": ["Offset Box"],
+        "unique_colors": 1,
+        "color_hexes": [rgb_hex(part.color)],
+        "bbox_size_mm": bbox_size_mm(bbox),
+        "source_bbox_min_mm": [round(value * 1.0, 4) for value in bbox[0]],
+        "source_bbox_max_mm": [round(value * 1.0, 4) for value in bbox[1]],
         "instanced_part": None,
         "face_color_part": None,
     }
@@ -569,6 +645,9 @@ def main() -> int:
             "simple_box.igs": generate_simple_box_iges(out_dir),
             "assembly_colours.step": generate_assembly_colours(out_dir),
             "units_inch.step": generate_units_inch(out_dir),
+            "units_cm.step": generate_units_cm(out_dir),
+            "units_m.step": generate_units_m(out_dir),
+            "offset_part.step": generate_offset_part(out_dir),
             "fillets_smooth.step": generate_fillets_smooth(out_dir),
             "big_assembly.step": generate_big_assembly(out_dir),
         },

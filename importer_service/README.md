@@ -66,12 +66,92 @@ Options: `--linear-mm`, `--angular-deg` override the quality preset per file;
 `--no-brep` skips the B-rep cache; `--glb`/`--sidecar` set explicit output
 paths. Inputs: STEP AP203/AP214/AP242 and IGES.
 
+## Worker environment and bootstrap
+
+The worker runs from a private CPython 3.12 virtual environment; the add-on
+never falls back to Blender's bundled Python or a random `python3` because
+those do not contain OCP. `find_worker_python()` resolves in this order:
+
+1. `PLINTH_WORKER_PYTHON` (or `PLINTH_IMPORTER_PYTHON`) override;
+2. the bootstrapped venv at `bpy.utils.extension_path_user(...)/worker-venv`;
+3. a clear `worker_not_installed` error with instructions to repair it in
+   Preferences > Add-ons > Plinth.
+
+`importer_service/requirements.lock` pins the exact versions and SHA-256 hashes
+for `cadquery-ocp-novtk==8.0.1.1.0`, `cadquery-ocp-proxy`, `numpy` and the
+CPython 3.12 macOS arm64, Windows x64 and Linux x64 wheels. Regenerate it with
+`uv pip compile --generate-hashes` (or `pip-compile --generate-hashes`), keeping
+the CPython 3.12 wheels for those three platforms, for example:
+
+```sh
+uv pip compile --generate-hashes --python-version 3.12 \
+  --python-platform aarch64-apple-darwin \
+  --python-platform x86_64-pc-windows-msvc \
+  --python-platform x86_64-unknown-linux-gnu \
+  requirements.in -o requirements.lock
+```
+
+A copy of the same lock is shipped beside the add-on as
+`addon/plinth/requirements.lock` so installed extensions can read it. Install
+it directly with:
+
+```sh
+pip install --require-hashes -r importer_service/requirements.lock
+```
+
+### Offline bundled wheels
+
+If `<extension>/wheels/` contains the matching `.whl` files for all packages in
+the lock, the first import installs them offline:
+
+```sh
+<worker-venv>/bin/python -m pip install --require-hashes --no-index \
+  --find-links <extension>/wheels -r <extension>/requirements.lock
+```
+
+On Windows use `<worker-venv>\Scripts\python.exe` and the same pip arguments.
+The bootstrap creates the venv with a real CPython 3.12 (Blender's bundled
+Python only if it is 3.12 and its `venv` module works; otherwise `python3.12`
+on PATH), runs modally with progress and never blocks Blender's UI.
+
+### PyPI path (with consent)
+
+If no bundled wheels are present, the add-on shows a popup asking for consent
+(the extension manifest declares the `network` permission). On consent the
+bootstrap runs:
+
+```sh
+<worker-venv>/bin/python -m pip install --require-hashes \
+  -r importer_service/requirements.lock
+```
+
+The add-on Preferences panel shows worker status, the venv path, an
+**Install / Repair worker** button and the worker memory cap (default 8000 MB).
+
+## Progress, cancellation, memory and errors
+
+While importing, the worker emits JSON progress lines before the final
+response: `{"event":"progress","stage":"read|heal|mesh|write","done":n,"total":m}`.
+The modal operator drains these on a 0.1 s timer, updates the Plinth HUD and
+`window_manager.progress_update`. Esc kills the worker process tree, removes
+the partial output dir and leaves the scene untouched. The final glTF import
+runs on Blender's main thread; a synchronous `import_cad_into_scene()` helper
+remains for tests and scripts.
+
+The worker memory cap defaults to 8000 MB (Preferences > Plinth). On Linux the
+client sets `RLIMIT_AS`; on macOS and Windows an RSS watchdog polls the child
+(with `psutil` when available, `/proc` or `ps` on POSIX, and
+`GetProcessMemoryInfo` on Windows) and kills the process tree when over budget.
+A memory kill produces `code="out_of_memory"`. Other worker failures show a
+friendly popup with **Copy details** (code, stderr tail, command) and **Close**.
+
 ## Dependencies and licensing
 
 The package itself is GPL-3.0-or-later and has no mandatory Python
 dependencies (`dependencies = []`); install the optional worker environment
-with `pip install -e .[occt]` (or `pip install cadquery-ocp-novtk==8.0.1.1.0
-numpy`). External runtime libraries are not bundled with the add-on:
+with `pip install -e .[occt]` or the hash-locked
+`importer_service/requirements.lock`. External runtime libraries are not
+bundled with the add-on:
 
 - **OCP (`cadquery-ocp-novtk` 8.0.1.1.0)** — BSD-2-Clause, Python bindings to
   OCCT (LGPL-2.1 with exception); run out of process here.

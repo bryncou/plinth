@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Subprocess client for the Plinth importer service (Stage 02).
 
-The add-on never links OCCT.  It starts ``python -m plinth_importer --stdio``
-using a separate Python environment and exchanges one JSON request/response per
-line.  A worker crash or timeout only raises :class:`WorkerError`; Blender keeps
-running.
+The add-on never links OCCT. It starts ``python -m plinth_importer --stdio``
+using the private OCP worker venv and exchanges one JSON request/response per
+line. A worker crash, timeout or memory-limit kill only raises
+:class:`WorkerError`; Blender keeps running.
 """
 
 from __future__ import annotations
@@ -13,14 +13,15 @@ from __future__ import annotations
 import json
 import os
 import queue
-import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any
+
+from . import process_limit
+from .bootstrap import worker_venv_exists, worker_venv_python
 
 DEFAULT_TIMEOUT = 300.0
 
@@ -34,10 +35,23 @@ class WorkerError(RuntimeError):
         *,
         code: str = "worker_error",
         response: dict[str, Any] | None = None,
-    ):
+        command: list[str] | None = None,
+        stderr_tail: str = "",
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.response = response or {}
+        self.command = list(command or [])
+        self.stderr_tail = stderr_tail
+
+    def details_text(self) -> str:
+        lines = [f"code: {self.code}", f"message: {self}"]
+        if self.command:
+            lines.append("command: " + " ".join(self.command))
+        if self.stderr_tail:
+            lines.append("stderr tail:")
+            lines.append(self.stderr_tail)
+        return "\n".join(lines)
 
 
 def importer_service_dir() -> Path | None:
@@ -46,6 +60,7 @@ def importer_service_dir() -> Path | None:
     candidates = [
         here.parents[3] / "importer_service" if len(here.parents) > 3 else None,
         here.parents[2] / "importer_service" if len(here.parents) > 2 else None,
+        here.parents[1] / "importer_service",
         Path.cwd() / "importer_service",
     ]
     for candidate in candidates:
@@ -54,67 +69,25 @@ def importer_service_dir() -> Path | None:
     return None
 
 
-def _blender_python() -> str | None:
-    try:
-        import bpy
-
-        binary = Path(str(getattr(bpy.app, "binary_path", "") or "")).resolve()
-        resources = binary.parent.parent / "Resources"
-        for root in (resources, binary.parent, binary.parent.parent):
-            bin_dir = root / "python" / "bin"
-            if bin_dir.is_dir():
-                for pattern in ("python3*", "python"):
-                    for candidate in sorted(bin_dir.glob(pattern)):
-                        if candidate.is_file():
-                            return str(candidate)
-            for candidate in sorted(root.glob("python*/bin/python*")):
-                if candidate.is_file():
-                    return str(candidate)
-        try:
-            import bpy.utils
-
-            scripts = bpy.utils.system_resource("SCRIPTS")
-            if scripts:
-                bin_dir = Path(str(scripts)).parent / "python" / "bin"
-                for candidate in sorted(bin_dir.glob("python*")):
-                    if candidate.is_file():
-                        return str(candidate)
-        except Exception:  # noqa: BLE001
-            pass
-    except Exception:  # noqa: BLE001
-        pass
-    return None
-
-
 def find_worker_python() -> str:
     """Return the Python executable used to launch the importer service.
 
-    Order: ``PLINTH_WORKER_PYTHON`` / ``PLINTH_IMPORTER_PYTHON``, a Python
-    launched by the current interpreter when not inside Blender, Blender's
-    bundled Python, then ``python3``/``python`` on PATH.
+    Order: explicit environment override, then the bootstrapped private worker
+    venv, then a clear error. We never fall back to Blender's Python or a random
+    ``python3`` because those do not contain OCP.
     """
     for env_name in ("PLINTH_WORKER_PYTHON", "PLINTH_IMPORTER_PYTHON"):
         value = os.environ.get(env_name, "").strip()
         if value:
-            return value
-    executable = Path(sys.executable or "")
-    if executable.name.lower().startswith("python"):
-        return str(executable)
-    for env_name in ("PLINTH_IMPORTER_VENV", "PLINTH_WORKER_VENV"):
-        venv = os.environ.get(env_name, "").strip()
-        if venv:
-            for name in ("python", "python3", "python.exe"):
-                candidate = Path(venv) / "bin" / name
-                if candidate.is_file():
-                    return str(candidate)
-    bundled = _blender_python()
-    if bundled:
-        return bundled
-    for name in ("python3", "python"):
-        found = shutil.which(name)
-        if found:
-            return found
-    return sys.executable or "python3"
+            return str(Path(value).expanduser())
+    if worker_venv_exists():
+        python = worker_venv_python()
+        return str(python)
+    raise WorkerError(
+        "Plinth's CAD worker is not installed. Open Preferences > Add-ons > "
+        "Plinth > Install / Repair worker, or set PLINTH_WORKER_PYTHON.",
+        code="worker_not_installed",
+    )
 
 
 def worker_environment() -> dict[str, str]:
@@ -141,7 +114,7 @@ def _decode_response(stdout: str) -> dict[str, Any]:
         if line.startswith("{"):
             try:
                 parsed = json.loads(line)
-                if isinstance(parsed, dict):
+                if isinstance(parsed, dict) and parsed.get("event") != "progress":
                     return parsed
             except json.JSONDecodeError:
                 continue
@@ -157,12 +130,23 @@ def _timeout_value(timeout: float | None) -> float:
         return DEFAULT_TIMEOUT
 
 
+def _memory_limit(limit_mb: int | None) -> int:
+    return int(limit_mb) if limit_mb is not None else process_limit.memory_limit_mb()
+
+
+def _looks_like_memory_failure(stderr: str) -> bool:
+    text = (stderr or "").lower()
+    markers = ("memoryerror", "bad_alloc", "cannot allocate", "out of memory", "std::bad_alloc")
+    return any(marker in text for marker in markers)
+
+
 def run_request(
     payload: dict[str, Any],
     *,
     python: str | None = None,
     timeout: float | None = None,
     env: dict[str, str] | None = None,
+    memory_limit_mb: int | None = None,
 ) -> dict[str, Any]:
     """Run one request in a fresh worker process and return its response dict."""
     request = dict(payload)
@@ -170,6 +154,7 @@ def run_request(
     line = json.dumps(request, separators=(",", ":"), ensure_ascii=False)
     service_dir = importer_service_dir()
     command = worker_command(python)
+    limit_mb = _memory_limit(memory_limit_mb)
     try:
         process = subprocess.Popen(
             command,
@@ -180,15 +165,19 @@ def run_request(
             encoding="utf-8",
             cwd=str(service_dir) if service_dir is not None else None,
             env=env or worker_environment(),
+            **process_limit.popen_memory_kwargs(limit_mb),
         )
     except OSError as exc:
         raise WorkerError(
-            f"Could not start importer worker: {exc}", code="worker_start_failed"
+            f"Could not start importer worker: {exc}",
+            code="worker_start_failed",
+            command=command,
         ) from exc
+    watchdog = process_limit.MemoryWatchdog(process, limit_mb).start()
     try:
         stdout, stderr = process.communicate(line + "\n", timeout=_timeout_value(timeout))
     except subprocess.TimeoutExpired as exc:
-        process.kill()
+        process_limit.kill_process_tree(process)
         try:
             process.communicate(timeout=5)
         except Exception:  # noqa: BLE001
@@ -196,14 +185,35 @@ def run_request(
         raise WorkerError(
             f"Importer worker timed out after {_timeout_value(timeout):.1f}s",
             code="timeout",
+            command=command,
         ) from exc
+    finally:
+        watchdog.stop()
+    if watchdog.exceeded or (
+        memory_limit_mb is not None
+        and process.returncode != 0
+        and (not stdout.strip() or _looks_like_memory_failure(stderr or ""))
+    ):
+        raise WorkerError(
+            f"Importer worker exceeded the {limit_mb} MB memory limit and was stopped",
+            code="out_of_memory",
+            command=command,
+            stderr_tail=(stderr or "")[-800:],
+        )
     if not stdout.strip():
         tail = (stderr or "").strip()[-800:]
         raise WorkerError(
             f"Importer worker exited without a response (code {process.returncode}): {tail}",
             code="worker_crashed",
+            command=command,
+            stderr_tail=tail,
         )
-    return _decode_response(stdout)
+    try:
+        return _decode_response(stdout)
+    except WorkerError as exc:
+        exc.command = command
+        exc.stderr_tail = (stderr or "")[-800:]
+        raise
 
 
 def import_file(
@@ -216,6 +226,7 @@ def import_file(
     include_brep: bool = True,
     python: str | None = None,
     timeout: float | None = None,
+    memory_limit_mb: int | None = None,
 ) -> dict[str, Any]:
     """Import a CAD file in a worker process; return the parsed response."""
     request: dict[str, Any] = {
@@ -230,16 +241,226 @@ def import_file(
         request["linear_mm"] = float(linear_mm)
     if angular_deg is not None:
         request["angular_deg"] = float(angular_deg)
-    response = run_request(request, python=python, timeout=timeout)
+    response = run_request(
+        request, python=python, timeout=timeout, memory_limit_mb=memory_limit_mb
+    )
     if not response.get("ok"):
         error = response.get("error") or {}
         raise WorkerError(
             str(error.get("message") or response.get("message") or "Import failed"),
             code=str(error.get("code") or "import_failed"),
             response=response,
+            command=worker_command(python),
         )
     return response
 
+
+class ImportProcess:
+    """A streaming worker process for the modal import operator.
+
+    JSON lines are queued by a reader thread; the UI timer drains the queue on
+    the main thread. Progress lines arrive before the final response.
+    """
+
+    def __init__(
+        self,
+        request: dict[str, Any],
+        *,
+        python: str | None = None,
+        env: dict[str, str] | None = None,
+        memory_limit_mb: int | None = None,
+        output_dir: Path | None = None,
+    ) -> None:
+        self.request = dict(request)
+        self.request.setdefault("id", "import")
+        self.command = worker_command(python)
+        self.explicit_limit = memory_limit_mb is not None
+        self.limit_mb = _memory_limit(memory_limit_mb)
+        self.events: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        self.stderr_lines: list[str] = []
+        self.final: dict[str, Any] | None = None
+        self.error: WorkerError | None = None
+        self.cancelled = False
+        self.finished = False
+        self.output_dir = output_dir
+        service_dir = importer_service_dir()
+        line = json.dumps(self.request, separators=(",", ":"), ensure_ascii=False) + "\n"
+        try:
+            self.process = subprocess.Popen(
+                self.command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                bufsize=1,
+                cwd=str(service_dir) if service_dir is not None else None,
+                env=env or worker_environment(),
+                **process_limit.popen_memory_kwargs(self.limit_mb),
+            )
+        except OSError as exc:
+            raise WorkerError(
+                f"Could not start importer worker: {exc}",
+                code="worker_start_failed",
+                command=self.command,
+            ) from exc
+        self.watchdog = process_limit.MemoryWatchdog(self.process, self.limit_mb).start()
+        assert self.process.stdin is not None
+        try:
+            self.process.stdin.write(line)
+            self.process.stdin.flush()
+        except Exception as exc:  # noqa: BLE001
+            self.cancel()
+            raise WorkerError(
+                f"Could not write to importer worker: {exc}",
+                code="worker_crashed",
+                command=self.command,
+            ) from exc
+        threading.Thread(target=self._read_stdout, daemon=True).start()
+        threading.Thread(target=self._read_stderr, daemon=True).start()
+        self.started_at = time.monotonic()
+
+    @property
+    def pid(self) -> int:
+        return int(self.process.pid)
+
+    def _read_stdout(self) -> None:
+        process = self.process
+        try:
+            if process.stdout is not None:
+                for raw in process.stdout:
+                    text = raw.strip()
+                    if not text:
+                        continue
+                    try:
+                        parsed = json.loads(text)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(parsed, dict):
+                        self.events.put(parsed)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            self.events.put(None)
+
+    def _read_stderr(self) -> None:
+        process = self.process
+        try:
+            if process.stderr is not None:
+                for raw in process.stderr:
+                    self.stderr_lines.append(raw.rstrip())
+                    if len(self.stderr_lines) > 300:
+                        del self.stderr_lines[:150]
+        except Exception:  # noqa: BLE001
+            pass
+
+    def stderr_tail(self, count: int = 20) -> str:
+        return "\n".join(self.stderr_lines[-count:])[-2000:]
+
+    def peak_rss_bytes(self) -> int:
+        try:
+            return int(self.watchdog.sample())
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def poll_event(self, timeout: float = 0.0) -> dict[str, Any] | None:
+        try:
+            event = self.events.get(timeout=timeout) if timeout > 0 else self.events.get_nowait()
+        except queue.Empty:
+            return None
+        if event is None:
+            return {"event": "__eof__"}
+        return event
+
+    def classify_eof(self) -> WorkerError:
+        tail = self.stderr_tail()
+        if self.watchdog.exceeded or (
+            self.explicit_limit
+            and self.process.returncode not in (0, None)
+            and not self.final
+            and _looks_like_memory_failure(tail)
+        ):
+            return WorkerError(
+                f"Importer worker exceeded the {self.limit_mb} MB memory limit and was stopped",
+                code="out_of_memory",
+                command=self.command,
+                stderr_tail=tail,
+            )
+        if self.error is not None:
+            return self.error
+        return WorkerError(
+            f"Importer worker crashed or closed stdout (code {self.process.poll()}): {tail}",
+            code="worker_crashed",
+            command=self.command,
+            stderr_tail=tail,
+        )
+
+
+    def cancel(self) -> None:
+        """Kill the worker process tree and discard queued events."""
+        self.cancelled = True
+        try:
+            self.watchdog.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        process_limit.kill_process_tree(self.process)
+        try:
+            if self.process.stdin is not None:
+                self.process.stdin.close()
+        except Exception:  # noqa: BLE001
+            pass
+        self.finished = True
+
+    def wait_result(self, timeout: float = DEFAULT_TIMEOUT) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.cancel()
+                raise WorkerError(
+                    "Importer worker timed out",
+                    code="timeout",
+                    command=self.command,
+                    stderr_tail=self.stderr_tail(),
+                )
+            event = self.poll_event(timeout=min(remaining, 0.25))
+            if event is None:
+                if self.process.poll() is not None and self.events.empty():
+                    self.finished = True
+                    error = self.classify_eof()
+                    self.error = error
+                    raise error
+                continue
+            if event.get("event") == "__eof__":
+                if self.process.poll() is None:
+                    try:
+                        self.process.wait(timeout=3)
+                    except Exception:  # noqa: BLE001
+                        pass
+                self.finished = True
+                if self.final is not None:
+                    return self.final
+                error = self.classify_eof()
+                self.error = error
+                raise error
+            if event.get("event") == "progress":
+                continue
+            if "ok" in event or "error" in event:
+                self.final = event
+                self.finished = True
+                self.watchdog.stop()
+                if not event.get("ok"):
+                    error_info = event.get("error") or {}
+                    error = WorkerError(
+                        str(error_info.get("message") or event.get("message") or "Import failed"),
+                        code=str(error_info.get("code") or "import_failed"),
+                        response=event,
+                        command=self.command,
+                        stderr_tail=self.stderr_tail(),
+                    )
+                    self.error = error
+                    raise error
+                return event
 
 
 class WorkerClient:
@@ -251,11 +472,14 @@ class WorkerClient:
         python: str | None = None,
         timeout: float | None = None,
         env: dict[str, str] | None = None,
+        memory_limit_mb: int | None = None,
     ) -> None:
         self.python = python
         self.timeout = timeout
         self.env = env
+        self.memory_limit_mb = memory_limit_mb
         self._process: subprocess.Popen[str] | None = None
+        self._watchdog: process_limit.MemoryWatchdog | None = None
         self._lines: queue.Queue[str | None] = queue.Queue()
         self._stderr_lines: list[str] = []
         self._counter = 0
@@ -264,6 +488,7 @@ class WorkerClient:
         if self._process is not None and self._process.poll() is None:
             return self
         service_dir = importer_service_dir()
+        limit_mb = _memory_limit(self.memory_limit_mb)
         try:
             self._process = subprocess.Popen(
                 worker_command(self.python),
@@ -275,11 +500,13 @@ class WorkerClient:
                 bufsize=1,
                 cwd=str(service_dir) if service_dir is not None else None,
                 env=self.env or worker_environment(),
+                **process_limit.popen_memory_kwargs(limit_mb),
             )
         except OSError as exc:
             raise WorkerError(
                 f"Could not start importer worker: {exc}", code="worker_start_failed"
             ) from exc
+        self._watchdog = process_limit.MemoryWatchdog(self._process, limit_mb).start()
         threading.Thread(target=self._read_stdout, daemon=True).start()
         threading.Thread(target=self._read_stderr, daemon=True).start()
         return self
@@ -296,6 +523,7 @@ class WorkerClient:
         finally:
             self._lines.put(None)
 
+
     def _read_stderr(self) -> None:
         process = self._process
         if process is None or process.stderr is None:
@@ -307,6 +535,9 @@ class WorkerClient:
                     del self._stderr_lines[:100]
         except Exception:  # noqa: BLE001
             pass
+
+    def _stderr_tail(self) -> str:
+        return "\n".join(self._stderr_lines[-10:])
 
     def request(self, payload: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         if self._process is None or self._process.poll() is not None:
@@ -334,15 +565,30 @@ class WorkerClient:
                 line = self._lines.get(timeout=min(remaining, 0.5))
             except queue.Empty:
                 if self._process is not None and self._process.poll() is not None:
-                    tail = "\n".join(self._stderr_lines[-10:])
+                    if self._watchdog is not None and self._watchdog.exceeded:
+                        raise WorkerError(
+                            "Importer worker exceeded the memory limit and was stopped",
+                            code="out_of_memory",
+                            stderr_tail=self._stderr_tail(),
+                        ) from None
                     raise WorkerError(
-                        f"Importer worker crashed: {tail}", code="worker_crashed"
+                        f"Importer worker crashed: {self._stderr_tail()}",
+                        code="worker_crashed",
+                        stderr_tail=self._stderr_tail(),
                     ) from None
                 continue
             if line is None:
-                tail = "\n".join(self._stderr_lines[-10:])
+                if self._watchdog is not None and self._watchdog.exceeded:
+                    raise WorkerError(
+                        "Importer worker exceeded the memory limit and was stopped",
+                        code="out_of_memory",
+                        stderr_tail=self._stderr_tail(),
+                    )
+                tail = self._stderr_tail()
                 raise WorkerError(
-                    f"Importer worker closed stdout: {tail}", code="worker_crashed"
+                    f"Importer worker closed stdout: {tail}",
+                    code="worker_crashed",
+                    stderr_tail=tail,
                 )
             text = line.strip()
             if not text:
@@ -352,8 +598,9 @@ class WorkerClient:
             except json.JSONDecodeError:
                 continue
             if isinstance(parsed, dict):
+                if parsed.get("event") == "progress":
+                    continue
                 return parsed
-
 
     def import_file(self, filepath: str | Path, **kwargs: Any) -> dict[str, Any]:
         request: dict[str, Any] = {
@@ -381,12 +628,17 @@ class WorkerClient:
                 str(error.get("message") or response.get("message") or "Import failed"),
                 code=str(error.get("code") or "import_failed"),
                 response=response,
+                stderr_tail=self._stderr_tail(),
             )
         return response
 
     def close(self) -> None:
         process = self._process
         self._process = None
+        watchdog = self._watchdog
+        self._watchdog = None
+        if watchdog is not None:
+            watchdog.stop()
         if process is None:
             return
         try:
@@ -405,11 +657,7 @@ class WorkerClient:
             try:
                 process.wait(timeout=2.0)
             except subprocess.TimeoutExpired:
-                process.terminate()
-                try:
-                    process.wait(timeout=2.0)
-                except subprocess.TimeoutExpired:
-                    process.kill()
+                process_limit.kill_process_tree(process)
         except Exception:  # noqa: BLE001
             pass
 
@@ -431,4 +679,6 @@ def ping(*, python: str | None = None, timeout: float | None = None) -> dict[str
 def temp_output_dir(prefix: str = "plinth-import-") -> str:
     return tempfile.mkdtemp(prefix=prefix)
 
-    raise WorkerError("Importer worker returned no JSON response", code="bad_response")
+
+
+

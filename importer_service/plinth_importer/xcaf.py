@@ -19,9 +19,9 @@ from OCP.collections import Sequence_TDF_Label
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Quantity import Quantity_Color
 from OCP.STEPCAFControl import STEPCAFControl_Reader
-from OCP.TCollection import TCollection_ExtendedString
+from OCP.TCollection import TCollection_AsciiString, TCollection_ExtendedString
 from OCP.TDataStd import TDataStd_Name
-from OCP.TDF import TDF_Label
+from OCP.TDF import TDF_Label, TDF_Tool
 from OCP.TDocStd import TDocStd_Document
 from OCP.TopAbs import TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
@@ -42,6 +42,10 @@ from .units import read_step_units
 Vec = tuple[float, float, float]
 RGB = tuple[int, int, int]
 Matrix4 = list[float]  # row-major 16 floats
+
+class CadImportError(ValueError):
+    """Raised when a CAD file cannot be read or contains no importable shapes."""
+
 
 IDENTITY: Matrix4 = [
     1.0, 0.0, 0.0, 0.0,
@@ -142,7 +146,21 @@ class CadDocument:
     file_hash: str
     source_name: str
     source_path: str
+    file_sha1: str = ""
     heal_changes: int = 0
+
+
+def entry_of(label: TDF_Label) -> str:
+    """Return the XCAF label entry path (e.g. ``0:1:1:1``)."""
+    try:
+        entry = TCollection_AsciiString()
+        TDF_Tool.Entry_s(label, entry)
+        text = str(entry.ToCString())
+        if text:
+            return text
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
 
 
 def name_of(label: TDF_Label) -> str:
@@ -323,7 +341,7 @@ class _Reader:
             return existing
         original = self.shape_tool.GetShape_s(ref_label)
         if original is None or original.IsNull():
-            raise ValueError(f"XCAF shape label {product_name!r} has no shape")
+            raise CadImportError(f"XCAF shape label {product_name!r} has no shape")
         shape_for_mesh = original
         if not original.Location().IsIdentity():
             shape_for_mesh = original.Located(TopLoc_Location())
@@ -460,8 +478,12 @@ class _Reader:
             product_name = clean_name(ref_raw, instance_name)
             local = transform_for_label(self.shape_tool, component)
             global_matrix = matrix_mul(parent_global, local)
-            segment = self._raw_segment(comp_raw, ref_raw, instance_name)
-            cad_path = "/".join([*raw_stack, segment])
+            segment = (
+                entry_of(component)
+                or entry_of(ref)
+                or self._raw_segment(comp_raw, ref_raw, instance_name)
+            )
+            cad_path = "/".join([*raw_stack, segment]) if raw_stack else segment
             if ref_assembly:
                 node = self._add_node(
                     kind="empty",
@@ -510,6 +532,7 @@ class _Reader:
                 label_assembly = False
                 label_simple = False
             local = transform_for_label(self.shape_tool, label)
+            root_entry = entry_of(label) or raw or product_name
             if label_assembly:
                 node = self._add_node(
                     kind="empty",
@@ -519,7 +542,7 @@ class _Reader:
                     parent=None,
                     local_matrix=local,
                     global_matrix=local,
-                    cad_path=raw or product_name,
+                    cad_path=root_entry,
                     product_path=product_name,
                     source_name=raw,
                 )
@@ -528,7 +551,7 @@ class _Reader:
                     node.node_id,
                     local,
                     [product_name],
-                    [raw or product_name],
+                    [root_entry],
                     [product_name],
                 )
             elif label_simple:
@@ -540,7 +563,7 @@ class _Reader:
                     product_name=product_name,
                     instance_name=product_name,
                     product_stack=[],
-                    cad_path=raw or product_name,
+                    cad_path=root_entry,
                     source_name=raw,
                 )
 
@@ -550,7 +573,9 @@ def read_cad(path: str | Path) -> CadDocument:
     file_path = Path(path).resolve()
     if not file_path.is_file():
         raise FileNotFoundError(f"CAD file not found: {file_path}")
-    data_hash = hashlib.sha256(file_path.read_bytes()).hexdigest()
+    source_bytes = file_path.read_bytes()
+    data_hash = hashlib.sha256(source_bytes).hexdigest()
+    data_sha1 = hashlib.sha1(source_bytes).hexdigest()
     units = read_step_units(file_path)
     app = XCAFApp_Application.GetApplication_s()
     doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
@@ -580,15 +605,15 @@ def read_cad(path: str | Path) -> CadDocument:
     try:
         status = reader.ReadFile(str(file_path))
     except Exception as exc:  # noqa: BLE001
-        raise ValueError(f"OCCT could not read {file_path.name}: {exc}") from exc
+        raise CadImportError(f"OCCT could not read {file_path.name}: {exc}") from exc
     if status != IFSelect_RetDone:
-        raise ValueError(f"OCCT could not read {file_path.name} (status {status})")
+        raise CadImportError(f"OCCT could not read {file_path.name} (status {status})")
     try:
         transferred = bool(reader.Transfer(doc))
     except Exception as exc:  # noqa: BLE001
-        raise ValueError(f"OCCT could not transfer {file_path.name}: {exc}") from exc
+        raise CadImportError(f"OCCT could not transfer {file_path.name}: {exc}") from exc
     if not transferred:
-        raise ValueError(
+        raise CadImportError(
             f"OCCT could not transfer {format_name} data from {file_path.name}"
         )
     model = _Reader(file_path)
@@ -596,7 +621,7 @@ def read_cad(path: str | Path) -> CadDocument:
     model.color_tool = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())
     model.visit_roots()
     if not model.nodes:
-        raise ValueError(f"{file_path.name} contains no importable shapes")
+        raise CadImportError(f"{file_path.name} contains no importable shapes")
     for node in model.nodes:
         if node.kind == "part":
             definition = model.definitions.get(node.definition_id)
@@ -611,5 +636,6 @@ def read_cad(path: str | Path) -> CadDocument:
         file_hash=data_hash,
         source_name=file_path.name,
         source_path=str(file_path),
+        file_sha1=data_sha1,
         heal_changes=model.heal_changes,
     )

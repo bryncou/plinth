@@ -45,6 +45,32 @@ jobs:
       - name: Install dev tools
         run: python -m pip install -r requirements-dev.txt
 
+      # The worker venv is the one Python environment used by the OCP unit tests
+      # and by the Blender test suite's out-of-process worker on every OS.
+      - name: Cache worker venv
+        uses: actions/cache@v4
+        with:
+          path: .worker-venv
+          key: ${{ runner.os }}-${{ runner.arch }}-worker-${{ hashFiles('importer_service/requirements.lock', 'requirements-dev.txt') }}
+
+      - name: Install worker environment (CPython 3.12, hash-locked OCP)
+        shell: bash
+        run: |
+          python -m venv .worker-venv
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            VENV_BIN="$PWD/.worker-venv/Scripts"
+            PY="$VENV_BIN/python.exe"
+          else
+            VENV_BIN="$PWD/.worker-venv/bin"
+            PY="$VENV_BIN/python"
+          fi
+          "$PY" -m pip install --disable-pip-version-check --require-hashes -r importer_service/requirements.lock
+          "$PY" -m pip install --disable-pip-version-check -r requirements-dev.txt
+          echo "$VENV_BIN" >> "$GITHUB_PATH"
+          echo "PLINTH_WORKER_PYTHON=$("$PY" -c "from pathlib import Path; print(Path('.worker-venv').resolve().joinpath('Scripts/python.exe' if __import__('os').name == 'nt' else 'bin/python').as_posix())")" >> "$GITHUB_ENV"
+          echo "PLINTH_REQUIRE_OCP=1" >> "$GITHUB_ENV"
+          "$PY" -c "import OCP, numpy; print('worker OCP ready', numpy.__version__)"
+
       # Cache the verified Blender 5.2.6 build between runs (keyed by OS/arch and pin).
       - name: Cache Blender download
         uses: actions/cache@v4

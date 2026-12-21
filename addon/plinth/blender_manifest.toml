@@ -18,8 +18,9 @@ copyright = ["2026 Plinth contributors"]
 
 [permissions]
 files = "Import CAD files and read/write finish libraries and renders"
-# Declared now because Stage 11 (LiveLinks) runs a local link server for CAD-side plugins.
-network = "LiveLinks: local link server for CAD-side plugins (Stage 11)"
+# CAD worker bootstrap may download the hash-locked OCP runtime from PyPI; Stage 11 (LiveLinks)
+# also runs a local link server for CAD-side plugins.
+network = "CAD worker PyPI bootstrap; LiveLinks link server (Stage 11)"
 
 [build]
 paths_exclude_pattern = ["__pycache__/", "*.pyc", ".*"]

@@ -6,7 +6,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +19,28 @@ from .mesh import MeshedDefinition, tessellate_definition
 from .quality import preset_values
 from .sidecar import build_sidecar
 from .xcaf import CadDocument, read_cad
+
+ProgressCallback = Callable[[dict[str, Any]], None]
+
+
+def _emit(
+    progress: ProgressCallback | None,
+    stage: str,
+    done: int,
+    total: int,
+) -> None:
+    if progress is not None:
+        try:
+            progress({"stage": stage, "done": int(done), "total": int(total)})
+        except Exception:  # noqa: BLE001
+            pass
+    # Test hook: slow the worker down so the modal UI timer can be exercised.
+    raw = os.environ.get("PLINTH_IMPORTER_FAKE_DELAY", "").strip()
+    if raw:
+        try:
+            time.sleep(max(0.0, float(raw)) / 8.0)
+        except ValueError:
+            pass
 
 
 def _write_brep(definition: Any, output_dir: Path) -> str:
@@ -52,6 +78,55 @@ def _fingerprint_file(path: Path) -> str:
         return ""
 
 
+def _round_relative(value: float, relative: float = 1e-6) -> float:
+    """Round to ``relative * 1e-6`` precision for stable JSON fingerprints."""
+    if not value or value != value:
+        return 0.0
+    magnitude = 10.0 ** math.floor(math.log10(abs(value)))
+    step = magnitude * relative
+    rounded = round(value / step) * step
+    # Keep a clean float without binary noise in the JSON representation.
+    return float(f"{rounded:.12g}")
+
+
+def geometric_fingerprint(shape: Any) -> dict[str, Any]:
+    """Return volume/area/bbox/centroid fingerprint in mm units (1e-6 relative)."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    from .mesh import shape_bbox
+
+    volume_props = GProp_GProps()
+    surface_props = GProp_GProps()
+    try:
+        BRepGProp.VolumeProperties_s(shape, volume_props)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        BRepGProp.SurfaceProperties_s(shape, surface_props)
+    except Exception:  # noqa: BLE001
+        pass
+    volume_m3 = abs(float(volume_props.Mass()))
+    area_m2 = abs(float(surface_props.Mass()))
+    center = volume_props.CentreOfMass() if volume_m3 > 1e-18 else surface_props.CentreOfMass()
+    bbox_min, bbox_max = shape_bbox(shape)
+    bbox_mm = [
+        _round_relative((bbox_max[axis] - bbox_min[axis]) * 1000.0)
+        for axis in range(3)
+    ]
+    centroid_mm = [
+        _round_relative(float(center.X()) * 1000.0),
+        _round_relative(float(center.Y()) * 1000.0),
+        _round_relative(float(center.Z()) * 1000.0),
+    ]
+    return {
+        "volume": _round_relative(volume_m3 * 1e9),
+        "area": _round_relative(area_m2 * 1e6),
+        "bbox": bbox_mm,
+        "centroid": centroid_mm,
+    }
+
+
 def run_import(
     source_path: str | Path,
     *,
@@ -62,6 +137,7 @@ def run_import(
     include_brep: bool = True,
     glb_name: str | None = None,
     sidecar_name: str | None = None,
+    progress: ProgressCallback | None = None,
 ) -> dict[str, Any]:
     """Import one CAD file, writing GLB + sidecar + optional B-rep cache."""
     preset_values(quality)  # validate early with a clear error
@@ -72,14 +148,23 @@ def run_import(
     source = Path(source_path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(f"CAD file not found: {source}")
+    source_sha1 = hashlib.sha1(source.read_bytes()).hexdigest()
     if output_dir is None:
         out_dir = Path(tempfile.mkdtemp(prefix="plinth-import-"))
     else:
         out_dir = Path(output_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    _emit(progress, "read", 0, 1)
     document: CadDocument = read_cad(source)
+    _emit(progress, "read", 1, 1)
+    _emit(progress, "heal", 0, 1)
+    _emit(progress, "heal", 1, 1)
     meshed_definitions: list[MeshedDefinition] = []
-    for definition in document.definitions.values():
+    definitions = list(document.definitions.values())
+    total_definitions = max(1, len(definitions))
+    _emit(progress, "mesh", 0, total_definitions)
+    for index, definition in enumerate(definitions, start=1):
+        definition.fp["geometric"] = geometric_fingerprint(definition.shape)
         if include_brep:
             definition.brep_file = _write_brep(definition, out_dir)
             brep_path = out_dir / definition.brep_file
@@ -103,9 +188,11 @@ def run_import(
         definition.fp["vertex_count"] = meshed.vertex_count
         meshed.finger_print = str(definition.fp["fingerprint"])
         meshed_definitions.append(meshed)
+        _emit(progress, "mesh", index, total_definitions)
     stem = source.stem
     glb_path = out_dir / (glb_name or f"{stem}.glb")
     sidecar_path = out_dir / (sidecar_name or f"{stem}.json")
+    _emit(progress, "write", 0, 1)
     glb_summary = build_glb(document, meshed_definitions, glb_path)
     sidecar = build_sidecar(
         document,
@@ -130,6 +217,7 @@ def run_import(
     sidecar_path.write_text(
         json.dumps(sidecar, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
+    _emit(progress, "write", 1, 1)
     summary: dict[str, Any] = {
         "glb_path": str(glb_path),
         "sidecar_path": str(sidecar_path),
@@ -138,6 +226,8 @@ def run_import(
         "source_path": str(source),
         "source_name": source.name,
         "source_hash": document.file_hash,
+        "source_sha1": source_sha1,
+        "file_sha1": source_sha1,
         "units": document.units,
         "quality": sidecar["quality"],
         "counts": sidecar["counts"],

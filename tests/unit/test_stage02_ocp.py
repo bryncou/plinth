@@ -5,18 +5,30 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import math
 import os
+import signal
 import struct
 import subprocess
 import sys
+import time
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-pytest.importorskip("OCP")
+try:
+    import OCP  # noqa: F401
+except ModuleNotFoundError:
+    if os.environ.get("PLINTH_REQUIRE_OCP", "").strip() not in ("", "0", "false", "False"):
+        raise AssertionError(
+            "PLINTH_REQUIRE_OCP is set but OCP is not importable; the locked worker "
+            "environment must be installed before running the Stage 02 OCP tests"
+        ) from None
+    pytest.skip("could not import 'OCP'", allow_module_level=True)
 
 from helpers import IMPORTER_ROOT, REPO_ROOT  # noqa: E402
 from plinth_importer.pipeline import run_import  # noqa: E402
@@ -269,15 +281,19 @@ def test_worker_stdio_protocol_and_cli(tmp_path: Path) -> None:
     )
     assert completed.returncode == 0, completed.stderr
     lines = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
-    assert [line.get("id") for line in lines] == ["p1", "i1", "bad", "s1"]
-    assert lines[0]["ok"] is True
-    assert lines[1]["ok"] is True
-    assert Path(lines[1]["glb_path"]).is_file()
-    assert Path(lines[1]["sidecar_path"]).is_file()
-    assert lines[1]["counts"]["part_count"] == 1
-    assert lines[2]["ok"] is False
-    assert lines[2]["error"]["code"] == "not_found"
-    assert lines[3]["ok"] is True and lines[3]["shutdown"] is True
+    progress = [line for line in lines if line.get("event") == "progress"]
+    assert progress, "worker did not emit progress lines"
+    assert {line["stage"] for line in progress} >= {"read", "heal", "mesh", "write"}
+    responses = [line for line in lines if line.get("event") != "progress"]
+    assert [line.get("id") for line in responses] == ["p1", "i1", "bad", "s1"]
+    assert responses[0]["ok"] is True
+    assert responses[1]["ok"] is True
+    assert Path(responses[1]["glb_path"]).is_file()
+    assert Path(responses[1]["sidecar_path"]).is_file()
+    assert responses[1]["counts"]["part_count"] == 1
+    assert responses[2]["ok"] is False
+    assert responses[2]["error"]["code"] == "not_found"
+    assert responses[3]["ok"] is True and responses[3]["shutdown"] is True
 
     direct_dir = tmp_path / "direct"
     direct = subprocess.run(
@@ -303,7 +319,7 @@ def test_worker_stdio_protocol_and_cli(tmp_path: Path) -> None:
     payload = json.loads(direct.stdout.strip().splitlines()[-1])
     assert payload["ok"] is True
     assert payload["units"]["name"] == "inch"
-    assert payload["bbox_size_mm"] == pytest.approx([4.0, 3.0, 2.0], abs=0.01)
+    assert payload["bbox_size_mm"] == pytest.approx([101.6, 76.2, 50.8], abs=0.01)
     assert Path(payload["glb_path"]).is_file()
 
 
@@ -321,7 +337,7 @@ def test_addon_client_one_shot_and_persistent(tmp_path: Path) -> None:
         timeout=180,
     )
     assert response["units"]["name"] == "inch"
-    assert response["bbox_size_mm"] == pytest.approx([4.0, 3.0, 2.0], abs=0.01)
+    assert response["bbox_size_mm"] == pytest.approx([101.6, 76.2, 50.8], abs=0.01)
     with import_client.WorkerClient(python=sys.executable, timeout=180) as worker_client:
         first = worker_client.import_file(
             DATA / "simple_box.step", output_dir=tmp_path / "persist"
@@ -381,5 +397,289 @@ def test_big_assembly_counts_hierarchy_and_performance(tmp_path: Path) -> None:
     gltf, _binary = _parse_glb(Path(result["glb_path"]))
     assert len(gltf["nodes"]) == expected["object_count"]
     assert len(gltf["meshes"]) == expected["part_definition_count"]
+
+
+def _glb_corners(
+    glb_path: Path,
+) -> list[tuple[tuple[float, float, float], tuple[float, float, float], int]]:
+    gltf, binary = _parse_glb(glb_path)
+    corners: list[tuple[tuple[float, float, float], tuple[float, float, float], int]] = []
+    for mesh in gltf["meshes"]:
+        for primitive in mesh["primitives"]:
+            positions = _read_accessor(gltf, binary, primitive["attributes"]["POSITION"])
+            normals = _read_accessor(gltf, binary, primitive["attributes"]["NORMAL"])
+            indices = _read_accessor(gltf, binary, primitive["indices"])
+            face_ids = _read_accessor(
+                gltf, binary, primitive["extensions"]["TM_brep_faces"]["faceIndices"]
+            )
+            for tri in range(len(indices) // 3):
+                ids = indices[tri * 3 : tri * 3 + 3]
+                face_id = int(face_ids[tri])
+                for vertex_index in ids:
+                    corners.append(
+                        (
+                            tuple(float(v) for v in positions[vertex_index]),
+                            tuple(float(v) for v in normals[vertex_index]),
+                            face_id,
+                        )
+                    )
+    return corners
+
+
+def _max_corner_angle(corners: list[tuple[Any, Any, int]]) -> float:
+    worst = 0.0
+    for index in range(0, len(corners), 3):
+        tri = corners[index : index + 3]
+        if len(tri) < 3:
+            break
+        p0, p1, p2 = tri[0][0], tri[1][0], tri[2][0]
+        e1 = [p1[k] - p0[k] for k in range(3)]
+        e2 = [p2[k] - p0[k] for k in range(3)]
+        geometric = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ]
+        glen = math.sqrt(sum(v * v for v in geometric))
+        if glen <= 1e-18:
+            continue
+        geometric = [v / glen for v in geometric]
+        for _p, normal, _face_id in tri:
+            nlen = math.sqrt(sum(v * v for v in normal))
+            if nlen <= 1e-12:
+                return 180.0
+            dot = max(-1.0, min(1.0, sum(geometric[k] * normal[k] / nlen for k in range(3))))
+            worst = max(worst, math.degrees(math.acos(dot)))
+    return worst
+
+
+def test_no_corner_normal_over_90_degrees_all_fixtures_presets(tmp_path: Path) -> None:
+    for name in EXPECTED:
+        for preset in ("draft", "standard", "high", "ultra"):
+            result = run_import(
+                DATA / name,
+                output_dir=tmp_path / f"{Path(name).stem}-{preset}",
+                quality=preset,
+            )
+            corners = _glb_corners(Path(result["glb_path"]))
+            assert corners
+            worst = _max_corner_angle(corners)
+            assert worst <= 90.001, f"{name} at {preset}: corner normal {worst:.3f} deg from face"
+
+
+def _fillet_metrics(glb_path: Path) -> tuple[float, float, float]:
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepLProp import BRepLProp_SLProps
+    from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
+    from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_REVERSED
+    from plinth_importer.xcaf import face_shapes
+
+    document = read_cad(DATA / "fillets_smooth.step")
+    definition = next(iter(document.definitions.values()))
+    faces = face_shapes(definition.shape)
+    corners = _glb_corners(glb_path)
+    worst_polygon = _max_corner_angle(corners)
+    groups: dict[tuple[float, float, float], list[tuple[float, float, float]]] = defaultdict(list)
+    for position, normal, _face_id in corners:
+        length = math.sqrt(sum(value * value for value in normal))
+        unit = (normal[0] / length, normal[1] / length, normal[2] / length)
+        groups[tuple(round(value, 6) for value in position)].append(unit)
+    worst_join = 0.0
+    for normals in groups.values():
+        unique: list[tuple[float, float, float]] = []
+        for normal in normals:
+            same = any(
+                sum(normal[k] * other[k] for k in range(3)) > 1.0 - 1e-12
+                for other in unique
+            )
+            if not same:
+                unique.append(normal)
+        for i in range(len(unique)):
+            for j in range(i + 1, len(unique)):
+                dot = max(-1.0, min(1.0, sum(unique[i][k] * unique[j][k] for k in range(3))))
+                worst_join = max(worst_join, math.degrees(math.acos(dot)))
+    step = max(1, len(corners) // 200)
+    samples = corners[::step][:200]
+    worst_analytic = 0.0
+    for position, normal, face_id in samples:
+        cad_point = (position[0], -position[2], position[1])
+        cad_normal = (normal[0], -normal[2], normal[1])
+        face = faces[face_id]
+        surface = BRep_Tool.Surface_s(face)
+        projection = GeomAPI_ProjectPointOnSurf(gp_Pnt(*cad_point), surface)
+        assert projection.IsDone(), f"projection failed on face {face_id}"
+        u, v = projection.LowerDistanceParameters()
+        props = BRepLProp_SLProps(BRepAdaptor_Surface(face), 2, 1e-7)
+        props.SetParameters(u, v)
+        if not props.IsNormalDefined():
+            props.SetParameters(u + 1e-6, v)
+            assert props.IsNormalDefined()
+        nv = props.Normal()
+        sign = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
+        analytic = (nv.X() * sign, nv.Y() * sign, nv.Z() * sign)
+        alen = math.sqrt(sum(value * value for value in analytic))
+        nlen = math.sqrt(sum(value * value for value in cad_normal))
+        dot = max(
+            -1.0,
+            min(1.0, sum(analytic[k] * cad_normal[k] for k in range(3)) / (alen * nlen)),
+        )
+        worst_analytic = max(worst_analytic, math.degrees(math.acos(dot)))
+    return worst_polygon, worst_join, worst_analytic
+
+
+def test_fillets_smooth_high_criterion_5_smoothness_numbers(tmp_path: Path) -> None:
+    result = run_import(
+        DATA / "fillets_smooth.step",
+        output_dir=tmp_path / "fillets-high",
+        quality="high",
+    )
+    worst_polygon, worst_join, worst_analytic = _fillet_metrics(Path(result["glb_path"]))
+    print(
+        f"[smoothness] fillets_smooth.step high: max polygon-normal angle "
+        f"{worst_polygon:.6f} deg; max shared-position join angle {worst_join:.6f} deg; "
+        f"max analytic deviation over 200 samples {worst_analytic:.6f} deg"
+    )
+    assert worst_polygon <= 90.001
+    assert worst_join <= 2.0
+    assert worst_analytic <= 1.0
+
+
+def _load_gen_cad():
+    path = REPO_ROOT / "tests" / "data" / "gen_cad.py"
+    spec = importlib.util.spec_from_file_location("plinth_test_gen_cad", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _fp_from_import(result: dict[str, Any]) -> dict[str, Any]:
+    definitions = result["metadata"]["definitions"]
+    definition = next(iter(definitions.values()))
+    return json.loads(definition["plinth_fp"])
+
+
+def test_geometric_fingerprint_stable_and_sensitive_to_1mm_change(tmp_path: Path) -> None:
+    gen_cad = _load_gen_cad()
+    first_dir = tmp_path / "first"
+    second_dir = tmp_path / "second"
+    first_dir.mkdir()
+    second_dir.mkdir()
+    first_expected = gen_cad.generate_simple_box(first_dir)
+    second_expected = gen_cad.generate_simple_box(second_dir)
+    first = run_import(first_dir / first_expected["path"], output_dir=tmp_path / "a")
+    second = run_import(second_dir / second_expected["path"], output_dir=tmp_path / "b")
+    first_fp = _fp_from_import(first)
+    second_fp = _fp_from_import(second)
+    assert first_fp == second_fp
+    assert set(first_fp) == {"volume", "area", "bbox", "centroid"}
+    assert first_fp["bbox"] == pytest.approx([100.0, 60.0, 40.0], rel=1e-6)
+    assert first_fp["volume"] == pytest.approx(240000.0, rel=1e-6)
+    assert first_fp["area"] == pytest.approx(24800.0, rel=1e-6)
+
+    longer_dir = tmp_path / "longer"
+    longer_dir.mkdir()
+    doc, shape_tool, color_tool = gen_cad.new_document(gen_cad.UnitsMethods_LengthUnit_Millimeter)
+    shape = gen_cad.make_box(101.0, 60.0, 40.0)
+    part = gen_cad.PartDef("Longer Box", shape, (64, 128, 192))
+    gen_cad.add_part_label(shape_tool, color_tool, part)
+    path = longer_dir / "longer_box.step"
+    gen_cad.write_step(doc, path, "MM")
+    longer = run_import(path, output_dir=tmp_path / "longer-out")
+    longer_fp = _fp_from_import(longer)
+    assert longer_fp != first_fp
+    assert longer_fp["bbox"] == pytest.approx([101.0, 60.0, 40.0], rel=1e-6)
+
+
+def test_cad_path_is_xcaf_label_entry_and_product_path_is_names(tmp_path: Path) -> None:
+    document = read_cad(DATA / "assembly_colours.step")
+    root = document.nodes[0]
+    assert root.cad_path.count(":") >= 3
+    assert root.product_path == "Assembly Colours"
+    child = next(node for node in document.nodes if node.name == "Housing Base")
+    assert child.cad_path.startswith(root.cad_path + "/")
+    assert child.cad_path != child.product_path
+    assert child.product_path == "Assembly Colours/Housing/Housing Base"
+    result = run_import(DATA / "simple_box.step", output_dir=tmp_path / "cadpath")
+    node = result["metadata"]["nodes"][0]
+    assert node["cad_path"].count(":") >= 3
+    assert node["product_path"] == "Simple Box"
+    gltf, _binary = _parse_glb(Path(result["glb_path"]))
+    extras = gltf["nodes"][0]["extras"]
+    assert extras["plinth_cad_path"].count(":") >= 3
+    assert extras["plinth_product_path"] == "Simple Box"
+    assert extras["plinth_brep_sha"] == result["file_sha1"]
+    assert json.loads(extras["plinth_fp"])["bbox"] == pytest.approx([100.0, 60.0, 40.0])
+
+
+def test_corrupt_step_import_failed_and_popup_data(tmp_path: Path) -> None:
+    from plinth.importers import client as import_client
+    from plinth.importers import errors as import_errors
+
+    corrupt = tmp_path / "corrupt.step"
+    corrupt.write_text("this is not a STEP file\n", encoding="utf-8")
+    with pytest.raises(import_client.WorkerError) as info:
+        import_client.import_file(corrupt, output_dir=tmp_path / "out", python=sys.executable)
+    assert info.value.code == "import_failed"
+    data = import_errors.friendly_error(info.value)
+    assert data["code"] == "import_failed"
+    assert data["copy_button"] == "Copy details"
+    assert data["close_button"] == "Close"
+    assert "import_failed" in data["details"]
+
+
+def test_kill_worker_mid_import_gives_worker_crashed(tmp_path: Path) -> None:
+    from plinth.importers import client as import_client
+
+    env = os.environ.copy()
+    env["PLINTH_IMPORTER_FAKE_DELAY"] = "2"
+    process = import_client.ImportProcess(
+        {
+            "command": "import",
+            "path": str(DATA / "simple_box.step"),
+            "output_dir": str(tmp_path / "killed"),
+            "quality": "draft",
+        },
+        python=sys.executable,
+        env=env,
+        output_dir=tmp_path / "killed",
+    )
+    try:
+        time.sleep(0.5)
+        assert process.process.poll() is None
+        if os.name == "nt":
+            process.process.kill()
+        else:
+            os.kill(process.pid, signal.SIGKILL)
+        with pytest.raises(import_client.WorkerError) as info:
+            process.wait_result(timeout=20)
+        assert info.value.code == "worker_crashed"
+        assert process.process.poll() is not None
+    finally:
+        process.cancel()
+
+
+def test_memory_cap_50mb_on_big_assembly_is_out_of_memory(tmp_path: Path) -> None:
+    from plinth.importers import client as import_client
+
+    with pytest.raises(import_client.WorkerError) as info:
+        import_client.import_file(
+            DATA / "big_assembly.step",
+            output_dir=tmp_path / "memory",
+            quality="draft",
+            python=sys.executable,
+            timeout=120,
+            memory_limit_mb=50,
+        )
+    assert info.value.code == "out_of_memory"
+
+
+# PART_TESTS4
+
+
+
 
 

@@ -1,0 +1,251 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Worker process memory limits and cross-platform RSS watchdog (Stage 02).
+
+Linux honours ``RLIMIT_AS`` directly; macOS does not reliably enforce it, and
+Windows has no ``resource`` module, so a lightweight watchdog polls the child's
+RSS and kills the whole process tree when it exceeds the configured budget.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+DEFAULT_MEMORY_LIMIT_MB = 8000
+
+
+def memory_limit_mb() -> int:
+    """Return the configured worker memory cap in megabytes."""
+    env = os.environ.get("PLINTH_WORKER_MEMORY_MB", "").strip()
+    if env:
+        try:
+            value = int(float(env))
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+    try:
+        import bpy
+
+        for module_name in list(bpy.context.preferences.addons.keys()):
+            if module_name == "plinth" or module_name.endswith(".plinth"):
+                addon = bpy.context.preferences.addons.get(module_name)
+                prefs = getattr(addon, "preferences", None)
+                prefs_value = getattr(prefs, "memory_limit_mb", None)
+                if prefs_value:
+                    return int(prefs_value)
+    except Exception:  # noqa: BLE001
+        pass
+    return DEFAULT_MEMORY_LIMIT_MB
+
+
+def _posix_preexec(limit_bytes: int):
+    def _set_limits() -> None:
+        try:
+            import resource
+
+            _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+            target = limit_bytes
+            if hard != resource.RLIM_INFINITY:
+                target = min(target, hard)
+            try:
+                resource.setrlimit(resource.RLIMIT_AS, (target, hard))
+            except (ValueError, OSError):
+                pass
+        except Exception:  # noqa: BLE001
+            pass
+
+    return _set_limits
+
+
+def popen_memory_kwargs(limit_mb: int | None) -> dict[str, Any]:
+    """Return Popen kwargs for the process limits on this platform."""
+    if os.name == "nt":
+        return {}
+    kwargs: dict[str, Any] = {"start_new_session": True}
+    if limit_mb is not None and limit_mb > 0 and sys.platform.startswith("linux"):
+        # RLIMIT_AS is enforced on Linux; on macOS it is not reliably enforced,
+        # so the RSS watchdog below handles the cap there.
+        kwargs["preexec_fn"] = _posix_preexec(int(limit_mb) * 1024 * 1024)
+    return kwargs
+
+
+def kill_process_tree(process: subprocess.Popen[Any] | None) -> None:
+    """Kill a worker process and all of its children; never raises."""
+    if process is None:
+        return
+    try:
+        if process.poll() is not None:
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        process.kill()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        process.wait(timeout=2.0)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _windows_rss_bytes(pid: int) -> int:
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage2", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        process_query_limited_information = 0x1000
+        process_vm_read = 0x0010
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        psapi = ctypes.windll.psapi  # type: ignore[attr-defined]
+        access = process_query_limited_information | process_vm_read
+        handle = kernel32.OpenProcess(access, False, pid)
+        if not handle:
+            return 0
+        try:
+            counters = PROCESS_MEMORY_COUNTERS()
+            counters.cb = ctypes.sizeof(counters)
+            if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                return int(counters.WorkingSetSize)
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
+def rss_bytes(pid: int) -> int:
+    """Return the resident set size of a process in bytes (0 when unavailable)."""
+    if pid <= 0:
+        return 0
+    try:
+        import psutil  # type: ignore[import-not-found]
+
+        try:
+            return int(psutil.Process(pid).memory_info().rss)
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception:  # noqa: BLE001
+        pass
+    if os.name == "nt":
+        return _windows_rss_bytes(pid)
+    try:
+        status = Path(f"/proc/{pid}/status")
+        if status.is_file():
+            for line in status.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) * 1024
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "rss=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        text = result.stdout.strip().split()
+        if text:
+            return int(text[0]) * 1024
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
+class MemoryWatchdog:
+    """Poll a child process's RSS and kill its process tree over the cap."""
+
+    def __init__(
+        self,
+        process: subprocess.Popen[Any],
+        limit_mb: int | None,
+        *,
+        poll_interval: float = 0.05,
+        on_exceed: Any = None,
+    ) -> None:
+        self.process = process
+        self.limit_mb = int(limit_mb) if limit_mb and limit_mb > 0 else 0
+        self.limit_bytes = self.limit_mb * 1024 * 1024
+        self.poll_interval = poll_interval
+        self.on_exceed = on_exceed
+        self.exceeded = False
+        self.peak_bytes = 0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> MemoryWatchdog:
+        if self.limit_bytes <= 0:
+            return self
+        self._thread = threading.Thread(
+            target=self._run, name="plinth-worker-rss-watchdog", daemon=True
+        )
+        self._thread.start()
+        return self
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            if self.process.poll() is not None:
+                return
+            value = rss_bytes(self.process.pid)
+            if value > self.peak_bytes:
+                self.peak_bytes = value
+            if value > self.limit_bytes:
+                self.exceeded = True
+                kill_process_tree(self.process)
+                if callable(self.on_exceed):
+                    try:
+                        self.on_exceed()
+                    except Exception:  # noqa: BLE001
+                        pass
+                return
+            self._stop.wait(self.poll_interval)
+
+    def stop(self) -> None:
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=0.5)
+
+    def sample(self) -> int:
+        if self.process.poll() is None:
+            value = rss_bytes(self.process.pid)
+            if value > self.peak_bytes:
+                self.peak_bytes = value
+        return self.peak_bytes
+

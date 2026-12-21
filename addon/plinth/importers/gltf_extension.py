@@ -123,11 +123,13 @@ class glTF2ImportUserExtension:
                 ("plinth_cad_path", "cad_path"),
                 ("plinth_product_name", "product_name"),
                 ("plinth_instance_name", "instance_name"),
+                ("plinth_fp", "fp"),
+                ("plinth_brep_sha", "brep_sha"),
             ):
                 value = _extra(extras, key)
                 if value is not None:
                     try:
-                        obj[attr] = str(value)
+                        obj[attr] = str(value) if not isinstance(value, str) else value
                     except Exception:  # noqa: BLE001
                         pass
 

@@ -300,6 +300,12 @@ class GLBBuilder:
                         "plinth_part_key": node.part_key,
                         "plinth_definition_id": node.definition_id,
                         "plinth_fingerprint": fingerprint,
+                        "plinth_brep_sha": document.file_sha1,
+                        "plinth_fp": json.dumps(
+                            (definition.fp.get("geometric", {}) if definition else {}),
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ),
                         "plinth_brep_cache": brep_file,
                         "plinth_occurrence_index": int(node.occurrence_index or 0),
                         "plinth_face_count": int(definition.face_count) if definition else 0,

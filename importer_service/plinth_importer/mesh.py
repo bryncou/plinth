@@ -98,7 +98,10 @@ def _dot(a: Vec, b: Vec) -> float:
 def shape_bbox(shape: Any) -> tuple[Vec, Vec]:
     """Return the inclusive CAD bounding box of a shape in metres."""
     box = Bnd_Box()
-    BRepBndLib.Add_s(shape, box)
+    try:
+        BRepBndLib.AddOptimal_s(shape, box, False, False)
+    except Exception:  # noqa: BLE001
+        BRepBndLib.Add_s(shape, box)
     lo = box.CornerMin()
     hi = box.CornerMax()
     return ((lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z()))
@@ -149,6 +152,14 @@ def _surface_normal(
         return None
 
 
+def _sum_vectors(vectors: list[Vec]) -> Vec:
+    return (
+        sum(item[0] for item in vectors),
+        sum(item[1] for item in vectors),
+        sum(item[2] for item in vectors),
+    )
+
+
 def _face_mesh(face: Any, face_index: int, rgb: RGB) -> tuple[PrimitiveData | None, FaceInfo]:
     location = TopLoc_Location()
     triangulation = BRep_Tool.Triangulation_s(face, location)
@@ -174,7 +185,8 @@ def _face_mesh(face: Any, face_index: int, rgb: RGB) -> tuple[PrimitiveData | No
         uvs.append((u, v))
         normals.append(_surface_normal(props, u, v, sign, location))
     primitive = PrimitiveData(rgb=rgb, positions=positions, uvs=uvs)
-    triangles: list[tuple[int, int, int, Vec, Vec]] = []
+    # (i1, i2, i3, geometric, centroid, area_vector, uv_centroid)
+    triangles: list[tuple[int, int, int, Vec, Vec, Vec, tuple[float, float]]] = []
     for tri_index in range(1, triangulation.NbTriangles() + 1):
         try:
             n1, n2, n3 = triangulation.Triangle(tri_index).Get()
@@ -189,39 +201,74 @@ def _face_mesh(face: Any, face_index: int, rgb: RGB) -> tuple[PrimitiveData | No
             continue
         known: list[Vec] = []
         for index in (i1, i2, i3):
-            candidate = normals[index]
-            if candidate is not None:
-                known.append(candidate)
-        if known:
-            average = _normalize(
-                (
-                    sum(item[0] for item in known),
-                    sum(item[1] for item in known),
-                    sum(item[2] for item in known),
-                )
-            )
-        else:
-            cu = (uvs[i1][0] + uvs[i2][0] + uvs[i3][0]) / 3.0
-            cv = (uvs[i1][1] + uvs[i2][1] + uvs[i3][1]) / 3.0
-            average = _surface_normal(props, cu, cv, sign, location) or _normalize(cross)
+            node_normal = normals[index]
+            if node_normal is not None:
+                known.append(node_normal)
+        cu = (uvs[i1][0] + uvs[i2][0] + uvs[i3][0]) / 3.0
+        cv = (uvs[i1][1] + uvs[i2][1] + uvs[i3][1]) / 3.0
+        # Prefer the surface normal at the triangle centroid: a node normal at
+        # a degenerate pole can be reported as defined yet point the wrong way.
+        average = _surface_normal(props, cu, cv, sign, location)
+        if average is None:
+            average = _normalize(_sum_vectors(known)) if known else _normalize(cross)
         if _dot(cross, average) < 0.0:
             i2, i3 = i3, i2
             p2, p3 = p3, p2
             cross = _cross(_sub(p2, p1), _sub(p3, p1))
-        geometric = _normalize(cross)
         centroid = (
             (p1[0] + p2[0] + p3[0]) / 3.0,
             (p1[1] + p2[1] + p3[1]) / 3.0,
             (p1[2] + p2[2] + p3[2]) / 3.0,
         )
-        triangles.append((i1, i2, i3, geometric, centroid))
+        triangles.append((i1, i2, i3, _normalize(cross), centroid, cross, (cu, cv)))
     if not triangles:
         return None, info
-    fallback = triangles[0][3]
-    primitive.normals = [normal if normal is not None else fallback for normal in normals]
+    node_triangles: dict[int, list[int]] = {}
+    for tri_index, (i1, i2, i3, *_rest) in enumerate(triangles):
+        for node_index in (i1, i2, i3):
+            node_triangles.setdefault(node_index, []).append(tri_index)
+    resolved: list[Vec] = []
+    for node_index in range(count):
+        adjacent = node_triangles.get(node_index, [])
+        if adjacent:
+            geometric_hint = _normalize(
+                _sum_vectors([triangles[index][5] for index in adjacent])
+            )
+        else:
+            geometric_hint = _normalize(_sum_vectors([item[5] for item in triangles]))
+        normal = normals[node_index]
+        if normal is not None and _dot(normal, geometric_hint) > 0.0:
+            resolved.append(normal)
+            continue
+        fallback: Vec | None = None
+        if adjacent:
+            uv_centroids = [triangles[index][6] for index in adjacent]
+            centroid_u = sum(item[0] for item in uv_centroids) / len(uv_centroids)
+            centroid_v = sum(item[1] for item in uv_centroids) / len(uv_centroids)
+            u, v = uvs[node_index]
+            for fraction in (0.005, 0.02, 0.05, 0.2, 0.5, 1.0):
+                nu = u + (centroid_u - u) * fraction
+                nv = v + (centroid_v - v) * fraction
+                candidate = _surface_normal(props, nu, nv, sign, location)
+                # At a pole the triangulation UV can be a placeholder (for
+                # example (0, 0)); a tiny nudge from it may land on a valid but
+                # unrelated/opposite part of the surface. Only accept a nudged
+                # normal that agrees with the local oriented geometry.
+                if candidate is not None and _dot(candidate, geometric_hint) > 0.0:
+                    fallback = candidate
+                    break
+            if fallback is None:
+                # Area-weighted average of the oriented geometric normals of
+                # the triangles that actually use this node. Never an
+                # unrelated triangle.
+                fallback = geometric_hint
+        else:
+            fallback = geometric_hint
+        resolved.append(fallback)
+    primitive.normals = resolved
     normal_sum = (0.0, 0.0, 0.0)
     origin_sum = (0.0, 0.0, 0.0)
-    for i1, i2, i3, normal_vec, centroid in triangles:
+    for i1, i2, i3, normal_vec, centroid, _area, _uv in triangles:
         primitive.indices.append((i1, i2, i3))
         primitive.face_indices.append(face_index)
         normal_sum = (

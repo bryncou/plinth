@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Hash-locked worker runtime for CPython 3.12 on macOS arm64, Windows x64 and Linux x64.
+# Install with: pip install --require-hashes -r importer_service/requirements.lock
+
+cadquery-ocp-novtk==8.0.1.1.0 \
+    --hash=sha256:b76212dcda2ea19a501b26225f5d36ae1a5eed35e594c2af948a534e7f82a908 \
+    --hash=sha256:9df1e3700016bee819c0a8627880f37de47540eef63e8adb368f659a0fdeff78 \
+    --hash=sha256:af3ecbeaf28ee4df17a07c8a3b88e3009bb820c7f4c7d7d1732745d064c96781
+
+cadquery-ocp-proxy==8.0.1.1.0 \
+    --hash=sha256:98c71bb60cfb651afe179b134ab88580fd75384fce0cc6d633f727002cd18abd
+
+numpy==2.2.6 \
+    --hash=sha256:de749064336d37e340f640b05f24e9e3dd678c57318c7289d222a8a2f543e90c \
+    --hash=sha256:fd83c01228a688733f1ded5201c678f0c53ecc1006ffbc404db9f7a899ac6249 \
+    --hash=sha256:c1f9540be57940698ed329904db803cf7a402f3fc200bfe599334c9bd84a40b2

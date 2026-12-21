@@ -52,9 +52,8 @@ class PLINTH_PG_object(bpy.types.PropertyGroup):
     )
     brep_cache: bpy.props.StringProperty(  # type: ignore[valid-type]
         name="B-rep Cache",
-        description="Optional relative path to the B-rep cache for this object",
+        description="Optional Blender-relative path to the B-rep cache for this object",
         default="",
-        subtype="FILE_PATH",
     )
 
 

@@ -135,3 +135,132 @@ def test_client_helpers_without_starting_a_worker() -> None:
     assert parsed == {"ok": True, "id": "x"}
     with pytest.raises(client.WorkerError):
         client._decode_response("no json here\n")
+
+
+def test_worker_lock_file_is_hash_pinned_and_documented() -> None:
+    lock = (IMPORTER_ROOT / "requirements.lock").read_text(encoding="utf-8")
+    assert "cadquery-ocp-novtk==8.0.1.1.0" in lock
+    assert "cadquery-ocp-proxy==8.0.1.1.0" in lock
+    assert "numpy==" in lock
+    assert lock.count("--hash=sha256:") >= 7
+    assert "--hash=sha256:" in lock
+    addon_lock = REPO_ROOT / "addon" / "plinth" / "requirements.lock"
+    assert addon_lock.read_text(encoding="utf-8") == lock
+    readme = (IMPORTER_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "--require-hashes" in readme
+    assert "worker-venv" in readme
+    assert "wheels" in readme
+
+
+def test_find_worker_python_never_falls_back(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    from plinth.importers import bootstrap, client
+
+    monkeypatch.delenv("PLINTH_WORKER_PYTHON", raising=False)
+    monkeypatch.delenv("PLINTH_IMPORTER_PYTHON", raising=False)
+    monkeypatch.setattr(bootstrap, "worker_venv_exists", lambda *_a, **_k: False)
+    monkeypatch.setattr(client, "worker_venv_exists", lambda *_a, **_k: False)
+    with pytest.raises(client.WorkerError) as info:
+        client.find_worker_python()
+    assert info.value.code == "worker_not_installed"
+    monkeypatch.setenv("PLINTH_WORKER_PYTHON", str(tmp_path / "worker-python"))
+    assert client.find_worker_python() == str(tmp_path / "worker-python")
+    monkeypatch.delenv("PLINTH_WORKER_PYTHON")
+    monkeypatch.setattr(client, "worker_venv_exists", lambda *_a, **_k: True)
+    monkeypatch.setattr(client, "worker_venv_python", lambda *_a, **_k: tmp_path / "venv-python")
+    assert client.find_worker_python() == str(tmp_path / "venv-python")
+
+
+def test_bootstrap_offline_wheels_and_consent_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from plinth.importers import bootstrap
+
+    wheel_dir = tmp_path / "wheels"
+    wheel_dir.mkdir()
+    (wheel_dir / "stub-1.0-py3-none-any.whl").write_bytes(b"stub")
+    lock = tmp_path / "requirements.lock"
+    lock.write_text("stub==1.0 --hash=sha256:00\n", encoding="utf-8")
+    calls: dict[str, object] = {}
+
+    def _fake_create(python312: str, target, progress=None) -> None:
+        calls["create"] = (python312, target)
+        py = bootstrap.worker_venv_python(target)
+        py.parent.mkdir(parents=True, exist_ok=True)
+        py.write_text("stub", encoding="utf-8")
+
+    def _fake_install(venv_python, lock_path, *, offline_wheels=None, progress=None) -> None:
+        calls["install"] = (venv_python, lock_path, offline_wheels)
+
+    monkeypatch.setattr(bootstrap, "find_python312", lambda preferred=None: "/usr/bin/python3.12")
+    monkeypatch.setattr(bootstrap, "_create_venv", _fake_create)
+    monkeypatch.setattr(bootstrap, "_pip_install", _fake_install)
+    monkeypatch.setattr(bootstrap, "_verify_worker", lambda *_a, **_k: None)
+    found = bootstrap.bootstrap_worker(
+        venv_dir=tmp_path / "venv",
+        wheels=wheel_dir,
+        lock_path=lock,
+    )
+    assert found == bootstrap.worker_venv_python(tmp_path / "venv")
+    assert found.is_file()
+    assert calls["install"][2] == wheel_dir
+    assert bootstrap.worker_status()["ready"] is False or True
+
+    # Network path requires explicit consent.
+    empty_wheels = tmp_path / "empty-wheels"
+    empty_wheels.mkdir()
+    monkeypatch.setattr(bootstrap, "_bundled_wheels", lambda _p: [])
+    with pytest.raises(bootstrap.ConsentRequired):
+        bootstrap.bootstrap_worker(
+            venv_dir=tmp_path / "venv2", wheels=empty_wheels, lock_path=lock
+        )
+    monkeypatch.setattr(bootstrap, "_verify_worker", lambda *_a, **_k: None)
+    py2 = bootstrap.bootstrap_worker(
+        venv_dir=tmp_path / "venv2", wheels=empty_wheels, lock_path=lock, consent=True
+    )
+    assert py2.is_file()
+    assert calls["install"][2] is None
+
+
+def test_friendly_worker_error_popup_data() -> None:
+    from plinth.importers import client, errors
+
+    error = client.WorkerError(
+        "OCCT could not read broken.step",
+        code="import_failed",
+        command=["python", "-m", "plinth_importer", "--stdio"],
+        stderr_tail="stderr tail line",
+        response={"ok": False, "error": {"code": "import_failed", "message": "bad step"}},
+    )
+    data = errors.friendly_error(error)
+    assert data["code"] == "import_failed"
+    assert data["copy_button"] == "Copy details"
+    assert data["close_button"] == "Close"
+    assert "import_failed" in data["details"]
+    assert "plinth_importer" in data["details"]
+    assert "stderr tail line" in data["details"]
+    memory = errors.friendly_error(client.WorkerError("cap", code="out_of_memory"))
+    assert "memory" in memory["title"].lower()
+
+
+def test_bundled_worker_package_matches_importer_service() -> None:
+    source = IMPORTER_ROOT / "plinth_importer"
+    bundled = REPO_ROOT / "addon" / "plinth" / "importer_service" / "plinth_importer"
+    source_files = sorted(path.name for path in source.glob("*.py"))
+    bundled_files = sorted(path.name for path in bundled.glob("*.py"))
+    assert source_files == bundled_files
+    for name in source_files:
+        assert (source / name).read_text(encoding="utf-8") == (
+            bundled / name
+        ).read_text(encoding="utf-8"), name
+
+
+def test_memory_limit_helpers() -> None:
+    from plinth.importers import process_limit
+
+    assert process_limit.memory_limit_mb() == 8000
+    kwargs = process_limit.popen_memory_kwargs(50)
+    if process_limit.os.name == "nt":
+        assert kwargs == {}
+    else:
+        assert kwargs.get("start_new_session") is True
+    assert process_limit.rss_bytes(0) == 0

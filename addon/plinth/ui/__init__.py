@@ -12,7 +12,7 @@ from typing import Any
 
 import bpy
 
-from . import file_compat, file_ops, import_ops, plinth_props
+from . import file_compat, file_ops, import_ops, plinth_props, preferences
 from .studio_ops import studio_operator_classes
 
 
@@ -48,6 +48,7 @@ classes: tuple[type[Any], ...] = (
     *studio_operator_classes,
     *file_ops.file_operator_classes,
     *import_ops.import_operator_classes,
+    *preferences.preferences_classes,
 )
 
 

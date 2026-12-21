@@ -14,7 +14,13 @@ import bpy
 from ..core import compat as compat_core
 from ..core import migrations
 from ..core import studio as studio_core
+from ..importers import cache as cache_core
 from . import plinth_props
+
+
+def brep_cache_available(obj) -> bool:
+    """Whether an object's B-rep cache is present; never raises."""
+    return cache_core.brep_cache_available(obj)
 
 ASSET_LAYOUT = Path(__file__).resolve().parents[1] / "assets" / "factory_layout.blend"
 
@@ -450,7 +456,7 @@ def on_load_post(*_args) -> None:
 
 
 @bpy.app.handlers.persistent
-def on_save_pre(*_args) -> None:
+def on_save_pre(*args) -> None:
     """Save hook: never rewrite ordinary files; add Layout fallback and Plinth metadata.
 
     Ordinary files: do nothing except adding the Layout fallback when the Studio workspace is
@@ -474,17 +480,40 @@ def on_save_pre(*_args) -> None:
                 plinth_props.set_scene_schema_version(scene, migrations.CURRENT_SCHEMA_VERSION)
         except Exception:  # noqa: BLE001
             pass
+    target_dir: str | None = None
+    for argument in args:
+        if isinstance(argument, str) and argument.lower().endswith(".blend"):
+            target_dir = str(Path(argument).expanduser().resolve().parent)
+            break
     try:
-        relativize_external_paths()
+        cache_core.migrate_cache_to_saved_blend(target_dir)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        relativize_external_paths(target_dir)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+@bpy.app.handlers.persistent
+def on_save_post(*_args) -> None:
+    """Save hook: move an unsaved import's B-rep cache next to the saved .blend."""
+    try:
+        cache_core.migrate_cache_to_saved_blend()
     except Exception:  # noqa: BLE001
         pass
 
 
 def register_hooks() -> None:
-    """Install the persistent save_pre/load_post hooks (idempotent)."""
+    """Install the persistent save_pre/save_post/load_post hooks (idempotent)."""
     try:
         if on_save_pre not in bpy.app.handlers.save_pre:
             bpy.app.handlers.save_pre.append(on_save_pre)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if on_save_post not in bpy.app.handlers.save_post:
+            bpy.app.handlers.save_post.append(on_save_post)
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -495,9 +524,10 @@ def register_hooks() -> None:
 
 
 def unregister_hooks() -> None:
-    """Remove the save_pre/load_post hooks (idempotent)."""
+    """Remove the save_pre/save_post/load_post hooks (idempotent)."""
     for handler, collection in (
         (on_save_pre, bpy.app.handlers.save_pre),
+        (on_save_post, bpy.app.handlers.save_post),
         (on_load_post, bpy.app.handlers.load_post),
     ):
         try:

@@ -14,9 +14,11 @@ import json
 import os
 import sys
 import traceback
+from collections.abc import Callable
 from typing import Any, TextIO
 
 PROTOCOL_VERSION = 1
+ProgressEmit = Callable[[dict[str, Any]], None]
 
 
 def capabilities() -> dict[str, Any]:
@@ -46,6 +48,7 @@ def handle_request(
     request: dict[str, Any],
     *,
     request_id: Any = None,
+    emit: ProgressEmit | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """Handle one parsed request; return ``(response, should_shutdown)``."""
     command = str(request.get("command", request.get("cmd", "import")) or "import").strip().lower()
@@ -88,12 +91,15 @@ def handle_request(
             include_brep=bool(include_brep),
             glb_name=glb_name,
             sidecar_name=sidecar_name,
+            progress=emit,
         )
     except Exception as exc:  # noqa: BLE001
         message = str(exc) or exc.__class__.__name__
         code = "import_failed"
         if isinstance(exc, FileNotFoundError):
             code = "not_found"
+        elif exc.__class__.__name__ == "CadImportError":
+            code = "import_failed"
         elif isinstance(exc, ValueError):
             code = "bad_request"
         response = _error(base, code, message, exc.__class__.__name__)
@@ -135,6 +141,10 @@ def serve_stdio(
             input_stream = default_in
         if output_stream is None:
             output_stream = default_out
+
+    def _emit(payload: dict[str, Any]) -> None:
+        _write_line(output_stream, {"event": "progress", **payload})
+
     for raw_line in input_stream:
         line = raw_line.strip()
         if not line:
@@ -159,7 +169,9 @@ def serve_stdio(
             )
             continue
         request_id = parsed.get("id", parsed.get("request_id"))
-        response, should_shutdown = handle_request(parsed, request_id=request_id)
+        response, should_shutdown = handle_request(
+            parsed, request_id=request_id, emit=_emit
+        )
         try:
             _write_line(output_stream, response)
         except BrokenPipeError:

@@ -34,15 +34,15 @@ def _remove_objects(before: set) -> None:
                 pass
 
 
-def _ping_worker(client) -> dict | None:
+def _ping_worker(client) -> dict:
     try:
         response = client.ping(timeout=30)
     except Exception as exc:  # noqa: BLE001
-        print(f"[test_07] skipping CAD worker tests: {exc}", flush=True)
-        return None
-    if not response.get("ok"):
-        print(f"[test_07] skipping CAD worker tests: {response}", flush=True)
-        return None
+        raise AssertionError(
+            f"CAD worker is unreachable; set PLINTH_WORKER_PYTHON to the bootstrapped "
+            f"venv python (or install it in preferences): {exc}"
+        ) from exc
+    assert response.get("ok"), response
     return response
 
 
@@ -68,8 +68,7 @@ def test_cad_import_assembly_creates_parts_metadata_and_face_ids() -> None:
 
     module_name = extension_module()
     client = importlib.import_module(module_name + ".importers.client")
-    if _ping_worker(client) is None:
-        return
+    _ping_worker(client)
     ops = importlib.import_module(module_name + ".ui.import_ops")
     data_dir = repo_root() / "tests" / "data"
     expected = json.loads((data_dir / "expected.json").read_text(encoding="utf-8"))[
@@ -108,8 +107,9 @@ def test_cad_import_assembly_creates_parts_metadata_and_face_ids() -> None:
         assert len({obj["plinth_definition_id"] for obj in clamps}) == 1
         for obj in clamps:
             assert obj.plinth.part_key
-            assert obj.plinth.brep_cache and Path(obj.plinth.brep_cache).is_file()
-            assert Path(obj.plinth.brep_cache).resolve().is_relative_to(temp.resolve())
+            cache_path = Path(bpy.path.abspath(obj.plinth.brep_cache))
+            assert obj.plinth.brep_cache and cache_path.is_file()
+            assert obj["plinth_brep_sha"]
         face_plate = by_name["Face Plate"]
         material_names = {material.name for material in face_plate.data.materials}
         expected_face_colors = {
@@ -126,7 +126,9 @@ def test_cad_import_assembly_creates_parts_metadata_and_face_ids() -> None:
         assert len(set(face_ids)) == 6
         assert face_plate.plinth.part_key
         assert face_plate.plinth.fingerprint
-        assert face_plate.plinth.brep_cache and Path(face_plate.plinth.brep_cache).is_file()
+        assert face_plate.plinth.brep_cache and Path(
+            bpy.path.abspath(face_plate.plinth.brep_cache)
+        ).is_file()
         coords = []
         for obj in meshes:
             coords.extend(obj.matrix_world @ Vector(corner) for corner in obj.bound_box)
@@ -151,8 +153,7 @@ def test_cad_import_operator_finishes_and_imports_simple_box() -> None:
 
     module_name = extension_module()
     client = importlib.import_module(module_name + ".importers.client")
-    if _ping_worker(client) is None:
-        return
+    _ping_worker(client)
     data_dir = repo_root() / "tests" / "data"
     before = set(bpy.data.objects)
     try:

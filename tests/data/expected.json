@@ -153,9 +153,91 @@
         "#2ECC71"
       ],
       "bbox_size_mm": [
-        4.0,
-        3.0,
-        2.0
+        101.6,
+        76.2,
+        50.8
+      ],
+      "instanced_part": null,
+      "face_color_part": null
+    },
+    "units_cm.step": {
+      "path": "units_cm.step",
+      "units": "cm",
+      "object_count": 1,
+      "mesh_count": 1,
+      "empty_count": 0,
+      "part_count": 1,
+      "part_definition_count": 1,
+      "max_empty_depth": 0,
+      "names": [
+        "Cm Block"
+      ],
+      "unique_colors": 1,
+      "color_hexes": [
+        "#3498DB"
+      ],
+      "bbox_size_mm": [
+        100.0,
+        50.0,
+        20.0
+      ],
+      "instanced_part": null,
+      "face_color_part": null
+    },
+    "units_m.step": {
+      "path": "units_m.step",
+      "units": "m",
+      "object_count": 1,
+      "mesh_count": 1,
+      "empty_count": 0,
+      "part_count": 1,
+      "part_definition_count": 1,
+      "max_empty_depth": 0,
+      "names": [
+        "Metre Block"
+      ],
+      "unique_colors": 1,
+      "color_hexes": [
+        "#9B59B6"
+      ],
+      "bbox_size_mm": [
+        500.0,
+        200.0,
+        100.0
+      ],
+      "instanced_part": null,
+      "face_color_part": null
+    },
+    "offset_part.step": {
+      "path": "offset_part.step",
+      "units": "mm",
+      "object_count": 1,
+      "mesh_count": 1,
+      "empty_count": 0,
+      "part_count": 1,
+      "part_definition_count": 1,
+      "max_empty_depth": 0,
+      "names": [
+        "Offset Box"
+      ],
+      "unique_colors": 1,
+      "color_hexes": [
+        "#E74C3C"
+      ],
+      "bbox_size_mm": [
+        40.0,
+        30.0,
+        20.0
+      ],
+      "source_bbox_min_mm": [
+        500.0,
+        -200.0,
+        75.0
+      ],
+      "source_bbox_max_mm": [
+        540.0,
+        -170.0,
+        95.0
       ],
       "instanced_part": null,
       "face_color_part": null

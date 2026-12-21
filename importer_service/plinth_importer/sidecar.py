@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .keys import cad_color_name
@@ -109,6 +110,10 @@ def build_sidecar(
             "product_path": definition.product_path,
             "brep_cache": definition.brep_file,
             "fingerprint": str(definition.fp.get("fingerprint", "")),
+            "geometric_fingerprint": definition.fp.get("geometric", {}),
+            "plinth_fp": json.dumps(
+                definition.fp.get("geometric", {}), sort_keys=True, separators=(",", ":")
+            ),
             "node_count": int(definition.node_count),
             "occurrence_indices": [int(value) for value in definition.occurrence_indices],
             "face_count": int(definition.face_count),
@@ -177,6 +182,7 @@ def build_sidecar(
             "definition_id": node.definition_id,
             "source_name": node.source_name,
             "brep_cache": node_brep,
+            "brep_sha": document.file_sha1,
         }
         if node_definition is not None:
             node_entry["fingerprint"] = str(node_definition.fp.get("fingerprint", ""))
@@ -198,6 +204,7 @@ def build_sidecar(
             "name": document.source_name,
             "path": document.source_path,
             "hash": document.file_hash,
+            "sha1": document.file_sha1,
             "units": document.units,
         },
         "units": document.units,
