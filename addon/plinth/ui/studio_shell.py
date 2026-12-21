@@ -279,7 +279,10 @@ class PLINTH_HT_topbar(bpy.types.Header):
         row.operator("plinth.select", text="Select", icon="RESTRICT_SELECT_OFF")
         row.operator("plinth.move", text="Move", icon="OBJECT_ORIGIN")
         row.operator("plinth.place_highlight", text="Place Highlight", icon="LIGHT_SUN")
-        row.operator("plinth.frame_all", text="Frame", icon="ZOOM_ALL")
+        row.operator("plinth.cam_select", text="Camera", icon="CAMERA_DATA")
+        row.menu("PLINTH_MT_camera_target", text="Set target", icon="CURSOR")
+        row.operator("plinth.cam_frame", text="Frame", icon="ZOOM_ALL")
+        row.operator("plinth.cam_walk", text="Walkthrough", icon="FORWARD")
         try:
             if context is not None and context.scene.render.engine != "CYCLES":
                 row.separator(type="LINE")
@@ -369,6 +372,20 @@ def _restore_stock_headers() -> None:
 
 def _apply_space_studio(space, *, rendered: bool) -> None:
     space.shading.type = "RENDERED" if rendered else "SOLID"
+    # Stage 05c: the Studio always looks through a camera; Blender's own navigation
+    # gizmo and Walkthrough move the camera because lock_camera is on.
+    try:
+        space.lock_camera = True
+    except (AttributeError, TypeError):
+        pass
+    if rendered:
+        try:
+            region_3d = space.region_3d
+            scene = bpy.context.scene
+            if region_3d is not None and getattr(scene, "camera", None) is not None:
+                region_3d.view_perspective = "CAMERA"
+        except (AttributeError, TypeError):
+            pass
     for flag in (
         "show_region_header",
         "show_region_tool_header",
@@ -457,6 +474,10 @@ def _apply_space_blender(space) -> None:
     overlay = getattr(space, "overlay", None)
     if overlay is not None:
         overlay.show_overlays = True
+    try:
+        space.lock_camera = False
+    except (AttributeError, TypeError):
+        pass
     space.show_gizmo = True
     for flag in ("show_gizmo_navigate", "show_gizmo_context", "show_gizmo_tool"):
         if hasattr(space, flag):
@@ -560,6 +581,14 @@ def apply_studio_viewports(context=None) -> None:
                 screen.show_statusbar = False
         except Exception:  # noqa: BLE001
             pass
+    # Stage 05c: the Navigate tool is the Studio's default; locked cameras hide the gizmo.
+    try:
+        from . import camera_builder, camera_ops
+
+        camera_ops.activate_navigate_tool(context)
+        camera_builder.sync_lock_gizmo(context)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def apply_blender_viewports(context=None) -> None:

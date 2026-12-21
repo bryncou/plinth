@@ -1057,13 +1057,124 @@ class PLINTH_OT_scene_tree_isolate(bpy.types.Operator):
 # Keymaps (Shift-click eyedropper in the 3D Viewport)
 
 
-_KEYMAP_ITEMS: list[tuple[Any, Any]] = []
+# Signatures added to the add-on "3D View" keymap. We store plain tuples, never RNA
+# pointers: opening the Studio template can rebuild keyconfigs, which would leave stored
+# KeyMapItem references dangling and crash on unregister.
+_KEYMAP_SIGNATURES: set[tuple] = set()
+
+
+def _camera_view_bindings() -> list[tuple[str, dict[str, Any]]]:
+    bindings: list[tuple[str, dict[str, Any]]] = []
+    for key in ("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN"):
+        for mod in ("ctrl", "oskey"):
+            bindings.append(
+                ("plinth.cam_view", {"type": key, "value": "PRESS", mod: True, "alt": True})
+            )
+    for number in range(1, 8):
+        for mod in ("ctrl", "oskey"):
+            bindings.append(
+                (
+                    "plinth.cam_view",
+                    {"type": f"NUMPAD_{number}", "value": "PRESS", mod: True, "alt": True},
+                )
+            )
+    return bindings
+
+
+def camera_keymap_bindings() -> list[tuple[str, dict[str, Any]]]:
+    """All Studio camera bindings except the Navigate tool's LMB drag/click (Stage 05c)."""
+    bindings: list[tuple[str, dict[str, Any]]] = [
+        # Pan: MMB drag, Ctrl/Cmd+Shift+LMB drag.
+        ("plinth.cam_pan", {"type": "MIDDLEMOUSE", "value": "PRESS"}),
+        ("plinth.cam_pan", {"type": "LEFTMOUSE", "value": "PRESS", "shift": True, "ctrl": True}),
+        ("plinth.cam_pan", {"type": "LEFTMOUSE", "value": "PRESS", "shift": True, "oskey": True}),
+        # Dolly: wheel, Alt+RMB drag, Alt+Shift+LMB drag, trackpad two-finger swipe.
+        ("plinth.cam_dolly", {"type": "WHEELUPMOUSE", "value": "PRESS"}),
+        ("plinth.cam_dolly", {"type": "WHEELDOWNMOUSE", "value": "PRESS"}),
+        ("plinth.cam_dolly", {"type": "RIGHTMOUSE", "value": "PRESS", "alt": True}),
+        (
+            "plinth.cam_dolly",
+            {"type": "LEFTMOUSE", "value": "PRESS", "alt": True, "shift": True},
+        ),
+        ("plinth.cam_dolly", {"type": "TRACKPADPAN", "value": "ANY", "any": True}),
+        # Field of view: Alt+wheel, trackpad pinch.
+        ("plinth.cam_fov", {"type": "WHEELUPMOUSE", "value": "PRESS", "alt": True}),
+        ("plinth.cam_fov", {"type": "WHEELDOWNMOUSE", "value": "PRESS", "alt": True}),
+        ("plinth.cam_fov", {"type": "TRACKPADZOOM", "value": "ANY", "any": True}),
+        # Twist: Ctrl/Cmd+Alt+wheel.
+        (
+            "plinth.cam_twist",
+            {"type": "WHEELUPMOUSE", "value": "PRESS", "ctrl": True, "alt": True},
+        ),
+        (
+            "plinth.cam_twist",
+            {"type": "WHEELDOWNMOUSE", "value": "PRESS", "ctrl": True, "alt": True},
+        ),
+        (
+            "plinth.cam_twist",
+            {"type": "WHEELUPMOUSE", "value": "PRESS", "oskey": True, "alt": True},
+        ),
+        (
+            "plinth.cam_twist",
+            {"type": "WHEELDOWNMOUSE", "value": "PRESS", "oskey": True, "alt": True},
+        ),
+        # Set target (Point) and cameras.
+        (
+            "plinth.cam_set_target",
+            {"type": "RIGHTMOUSE", "value": "PRESS", "ctrl": True, "alt": True},
+        ),
+        (
+            "plinth.cam_set_target",
+            {"type": "RIGHTMOUSE", "value": "PRESS", "oskey": True, "alt": True},
+        ),
+        ("plinth.cam_add", {"type": "P", "value": "PRESS"}),
+        ("plinth.cam_cycle", {"type": "N", "value": "PRESS", "shift": True}),
+        ("plinth.cam_frame", {"type": "HOME", "value": "PRESS"}),
+        ("plinth.cam_frame", {"type": "NUMPAD_PERIOD", "value": "PRESS"}),
+    ]
+    bindings.extend(_camera_view_bindings())
+    return bindings
+
+
+def _keymap_signature(idname: str, spec: dict[str, Any]) -> tuple:
+    return (
+        idname,
+        str(spec.get("type", "")),
+        str(spec.get("value", "")),
+        bool(spec.get("any", False)),
+        bool(spec.get("shift", False)),
+        bool(spec.get("ctrl", False)),
+        bool(spec.get("alt", False)),
+        bool(spec.get("oskey", False)),
+    )
+
+
+def _item_flag(item, name: str) -> bool:
+    """Read a keymap item modifier flag; Blender reports ``-1`` for an unset flag."""
+    return int(getattr(item, name, 0) or 0) > 0
+
+
+def _item_signature(item) -> tuple:
+    return (
+        str(item.idname),
+        str(item.type),
+        str(item.value),
+        _item_flag(item, "any"),
+        _item_flag(item, "shift"),
+        _item_flag(item, "ctrl"),
+        _item_flag(item, "alt"),
+        _item_flag(item, "oskey"),
+    )
 
 
 def register_keymaps() -> None:
-    """Map Shift+click in the 3D Viewport to the pick/paste finish operator (GUI only)."""
-    if bpy.app.background:
-        return
+    """Register the add-on 3D View bindings once: Shift+click eyedropper and the cameras.
+
+    Stage 05c puts every Studio camera keymap item that is not part of the Navigate tool in
+    this one add-on keymap. Registration is idempotent: existing matching items are not
+    duplicated, and ``unregister_keymaps`` removes exactly what this function added. The
+    camera operators poll False outside the Studio workspace, so Layout keeps stock Blender.
+    """
     kc = _keymap_config()
     if kc is None:
         return
@@ -1071,29 +1182,60 @@ def register_keymaps() -> None:
         km = kc.keymaps.get("3D View")
         if km is None:
             km = kc.keymaps.new(name="3D View", space_type="VIEW_3D")
-        if any(item.idname == "plinth.pick_finish" for item in km.keymap_items):
-            return
-        kmi = km.keymap_items.new(
-            "plinth.pick_finish",
-            type="LEFTMOUSE",
-            value="PRESS",
-            any=False,
-            shift=True,
-            ctrl=False,
-            alt=False,
-        )
-        _KEYMAP_ITEMS.append((km, kmi))
+        existing = {_item_signature(item) for item in km.keymap_items}
+        pick_spec = {
+            "type": "LEFTMOUSE",
+            "value": "PRESS",
+            "any": False,
+            "shift": True,
+            "ctrl": False,
+            "alt": False,
+        }
+        bindings: list[tuple[str, dict[str, Any]]] = [("plinth.pick_finish", pick_spec)]
+        bindings.extend(camera_keymap_bindings())
+        for idname, spec in bindings:
+            signature = _keymap_signature(idname, spec)
+            if signature in existing:
+                continue
+            kwargs: dict[str, Any] = {
+                "type": spec.get("type", "PRESS"),
+                "value": spec.get("value", "PRESS"),
+                "any": bool(spec.get("any", False)),
+                "shift": bool(spec.get("shift", False)),
+                "ctrl": bool(spec.get("ctrl", False)),
+                "alt": bool(spec.get("alt", False)),
+                "oskey": bool(spec.get("oskey", False)),
+            }
+            km.keymap_items.new(idname, **kwargs)
+            _KEYMAP_SIGNATURES.add(signature)
+            existing.add(signature)
     except Exception:  # noqa: BLE001
         return
 
 
 def unregister_keymaps() -> None:
-    for km, kmi in _KEYMAP_ITEMS:
-        try:
-            km.keymap_items.remove(kmi)
-        except Exception:  # noqa: BLE001
-            pass
-    _KEYMAP_ITEMS.clear()
+    global _KEYMAP_SIGNATURES
+    signatures = set(_KEYMAP_SIGNATURES)
+    _KEYMAP_SIGNATURES = set()
+    if not signatures:
+        return
+    kc = _keymap_config()
+    if kc is None:
+        return
+    try:
+        km = kc.keymaps.get("3D View")
+        if km is None:
+            return
+        matches = [
+            item for item in km.keymap_items if _item_signature(item) in signatures
+        ]
+        for item in matches:
+            try:
+                km.keymap_items.remove(item)
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception:  # noqa: BLE001
+        return
 
 
 drops_operator_classes: tuple[type[Any], ...] = (

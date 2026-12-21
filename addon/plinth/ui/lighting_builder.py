@@ -1165,6 +1165,12 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
         plinth_props.ensure_scene_metadata(scene)
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from . import camera_builder
+
+        camera_builder.ensure_free_camera(scene, context=context)
+    except Exception:  # noqa: BLE001
+        pass
     frame = frame_model_in_viewports(context)
     return {
         "preset_id": preset.id,

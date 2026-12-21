@@ -321,10 +321,14 @@ def check_apply_scale_undo(core, builder) -> None:
     snap = _rig_snapshot(scene, core)
     assert len(snap["boxes"]) == len(core.preset("soft_grey").softboxes)
     assert all(obj.get(core.KEY_PRESET_ID) == "soft_grey" for obj in snap["boxes"])
-    # The old rig is gone: only the new Softboxes, one Ground and the product remain.
-    expected_count = len(core.preset("soft_grey").softboxes) + 2
+    # The old rig is gone: only the new Softboxes, one Ground, the product and the
+    # Stage 05c Free Camera remain (applying a preset creates the Studio camera once).
+    camera = bpy.data.objects.get("Free Camera")
+    assert camera is not None and camera.type == "CAMERA", camera
+    assert scene.camera == camera, scene.camera
+    expected_count = len(core.preset("soft_grey").softboxes) + 3
     assert len(scene.objects) == expected_count, (len(scene.objects), expected_count)
-    assert object_count == len(core.preset("clean_white").softboxes) + 2, object_count
+    assert object_count == len(core.preset("clean_white").softboxes) + 3, object_count
     assert all(
         obj.get(core.KEY_PRESET_ID) in {None, "soft_grey"} for obj in scene.objects
     ), [obj.name for obj in scene.objects]

@@ -236,7 +236,9 @@ def test_lighting_rig_is_native_and_renders_the_same_in_stock_blender() -> None:
         assert stock["plinth_loaded"] is False, stock["plinth_loaded"]
         assert stock["missing"] == {"libraries": [], "images": [], "node_groups": []}, stock
         assert stock["drivers"] == [], stock["drivers"]
-        assert stock["cameras"] == ["Compat Camera"], stock["cameras"]
+        # Stage 05c: applying a preset creates the Studio Free Camera even when a
+        # camera already exists, so the stock file has both cameras.
+        assert stock["cameras"] == ["Compat Camera", "Free Camera"], stock["cameras"]
         for key in ("tree", "node_group_type", "nodes", "links", "writer_items"):
             assert stock["compositor"][key] == compositor[key], (
                 key,
