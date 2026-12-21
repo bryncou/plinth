@@ -356,6 +356,1889 @@
       "face_color_part": null,
       "row_count": 50,
       "parts_per_row": 100
+    },
+    "product_v1.step": {
+      "path": "product_v1.step",
+      "units": "mm",
+      "object_count": 19,
+      "mesh_count": 15,
+      "empty_count": 4,
+      "part_count": 15,
+      "part_definition_count": 15,
+      "max_empty_depth": 2,
+      "names": [
+        "Revision Product",
+        "Housing",
+        "Mechanism",
+        "Electronics",
+        "Base Plate",
+        "Top Cover",
+        "Front Panel",
+        "Bracket",
+        "Vent Grille",
+        "Status Lens",
+        "Hinge Arm",
+        "Housing Shell",
+        "Sensor Board",
+        "Drive Shaft",
+        "Gear Wheel",
+        "Corner Block",
+        "Motor Can",
+        "Clamp A",
+        "Bearing Cap"
+      ],
+      "unique_colours": 15,
+      "bbox_size_mm": [
+        615.0,
+        264.0,
+        80.0
+      ],
+      "parts": [
+        {
+          "part_key": "3d79a4a761cbd3dc97bb7502793f980758be7b78",
+          "name": "Base Plate",
+          "product_name": "Base Plate",
+          "product_path": "Revision Product/Housing/Base Plate",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#C0392B",
+          "face_colours_hex": [
+            "#C0392B"
+          ],
+          "translation_mm": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            160.0,
+            100.0,
+            8.0
+          ],
+          "bbox_size_mm": [
+            160.0,
+            100.0,
+            8.0
+          ],
+          "volume_mm3": 128000.0,
+          "area_mm2": 36160.0,
+          "geometry_fingerprint": {
+            "volume": 128000.0,
+            "area": 36160.0,
+            "bbox": [
+              160.0,
+              100.0,
+              8.0
+            ],
+            "centroid": [
+              80.0,
+              50.0,
+              4.0
+            ]
+          },
+          "centroid_global_mm": [
+            80.0,
+            50.0,
+            4.0
+          ]
+        },
+        {
+          "part_key": "6895e01b903a8eac8f0df4a740c70a9e99a83c96",
+          "name": "Top Cover",
+          "product_name": "Top Cover",
+          "product_path": "Revision Product/Housing/Top Cover",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#F39C12",
+          "face_colours_hex": [
+            "#F39C12"
+          ],
+          "translation_mm": [
+            0.0,
+            0.0,
+            8.0
+          ],
+          "local_offset_mm": [
+            0.0,
+            0.0,
+            8.0
+          ],
+          "bbox_min_mm": [
+            0.0,
+            0.0,
+            8.0
+          ],
+          "bbox_max_mm": [
+            160.0,
+            100.0,
+            20.0
+          ],
+          "bbox_size_mm": [
+            160.0,
+            100.0,
+            12.0
+          ],
+          "volume_mm3": 192000.0,
+          "area_mm2": 38240.0,
+          "geometry_fingerprint": {
+            "volume": 192000.0,
+            "area": 38240.0,
+            "bbox": [
+              160.0,
+              100.0,
+              12.0
+            ],
+            "centroid": [
+              80.0,
+              50.0,
+              6.0
+            ]
+          },
+          "centroid_global_mm": [
+            80.0,
+            50.0,
+            14.0
+          ]
+        },
+        {
+          "part_key": "6b832253d0c4ed50d109bdf45557a9e31ba3bdec",
+          "name": "Front Panel",
+          "product_name": "Front Panel",
+          "product_path": "Revision Product/Housing/Front Panel",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#ECF0F1",
+          "face_colours_hex": [
+            "#27AE60",
+            "#2980B9",
+            "#8E44AD"
+          ],
+          "translation_mm": [
+            40.0,
+            25.0,
+            20.0
+          ],
+          "local_offset_mm": [
+            40.0,
+            25.0,
+            20.0
+          ],
+          "bbox_min_mm": [
+            40.0,
+            25.0,
+            20.0
+          ],
+          "bbox_max_mm": [
+            120.0,
+            75.0,
+            24.0
+          ],
+          "bbox_size_mm": [
+            80.0,
+            50.0,
+            4.0
+          ],
+          "volume_mm3": 16000.0,
+          "area_mm2": 9040.0,
+          "geometry_fingerprint": {
+            "volume": 16000.0,
+            "area": 9040.0,
+            "bbox": [
+              80.0,
+              50.0,
+              4.0
+            ],
+            "centroid": [
+              40.0,
+              25.0,
+              2.0
+            ]
+          },
+          "centroid_global_mm": [
+            80.0,
+            50.0,
+            22.0
+          ],
+          "face_colour_slots": 3
+        },
+        {
+          "part_key": "e1098d3781da73749420542427fd0902ff0eef21",
+          "name": "Bracket",
+          "product_name": "Bracket",
+          "product_path": "Revision Product/Housing/Bracket",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#7F8C8D",
+          "face_colours_hex": [
+            "#7F8C8D"
+          ],
+          "translation_mm": [
+            0.0,
+            105.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            0.0,
+            105.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            0.0,
+            105.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            30.0,
+            125.0,
+            40.0
+          ],
+          "bbox_size_mm": [
+            30.0,
+            20.0,
+            40.0
+          ],
+          "volume_mm3": 24000.0,
+          "area_mm2": 5200.0,
+          "geometry_fingerprint": {
+            "volume": 24000.0,
+            "area": 5200.0,
+            "bbox": [
+              30.0,
+              20.0,
+              40.0
+            ],
+            "centroid": [
+              15.0,
+              10.0,
+              20.0
+            ]
+          },
+          "centroid_global_mm": [
+            15.0,
+            115.0,
+            20.0
+          ]
+        },
+        {
+          "part_key": "a06a9c814543edc4e97a398a3dac724b95843573",
+          "name": "Vent Grille",
+          "product_name": "Vent Grille",
+          "product_path": "Revision Product/Housing/Vent Grille",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#34495E",
+          "face_colours_hex": [
+            "#34495E"
+          ],
+          "translation_mm": [
+            80.0,
+            110.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            80.0,
+            110.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            80.0,
+            110.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            140.0,
+            114.0,
+            30.0
+          ],
+          "bbox_size_mm": [
+            60.0,
+            4.0,
+            30.0
+          ],
+          "volume_mm3": 7200.0,
+          "area_mm2": 4320.0,
+          "geometry_fingerprint": {
+            "volume": 7200.0,
+            "area": 4320.0,
+            "bbox": [
+              60.0,
+              4.0,
+              30.0
+            ],
+            "centroid": [
+              30.0,
+              2.0,
+              15.0
+            ]
+          },
+          "centroid_global_mm": [
+            110.0,
+            112.0,
+            15.0
+          ]
+        },
+        {
+          "part_key": "e87eca22dc00e5349e23bce5dc7f942b258e9c8a",
+          "name": "Status Lens",
+          "product_name": "Status Lens",
+          "product_path": "Revision Product/Housing/Status Lens",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#1ABC9C",
+          "face_colours_hex": [
+            "#1ABC9C"
+          ],
+          "translation_mm": [
+            120.0,
+            20.0,
+            20.0
+          ],
+          "local_offset_mm": [
+            120.0,
+            20.0,
+            20.0
+          ],
+          "bbox_min_mm": [
+            120.0,
+            20.0,
+            20.0
+          ],
+          "bbox_max_mm": [
+            135.0,
+            26.0,
+            26.0
+          ],
+          "bbox_size_mm": [
+            15.0,
+            6.0,
+            6.0
+          ],
+          "volume_mm3": 540.0,
+          "area_mm2": 432.0,
+          "geometry_fingerprint": {
+            "volume": 540.0,
+            "area": 432.0,
+            "bbox": [
+              15.0,
+              6.0,
+              6.0
+            ],
+            "centroid": [
+              7.5,
+              3.0,
+              3.0
+            ]
+          },
+          "centroid_global_mm": [
+            127.5,
+            23.0,
+            23.0
+          ]
+        },
+        {
+          "part_key": "79e4c1f91244ea89246f6f066316b29c7b4012ea",
+          "name": "Hinge Arm",
+          "product_name": "Hinge Arm",
+          "product_path": "Revision Product/Housing/Hinge Arm",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#95A5A6",
+          "face_colours_hex": [
+            "#95A5A6"
+          ],
+          "translation_mm": [
+            150.0,
+            105.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            150.0,
+            105.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            150.0,
+            105.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            162.0,
+            117.0,
+            45.0
+          ],
+          "bbox_size_mm": [
+            12.0,
+            12.0,
+            45.0
+          ],
+          "volume_mm3": 6480.0,
+          "area_mm2": 2448.0,
+          "geometry_fingerprint": {
+            "volume": 6480.0,
+            "area": 2448.0,
+            "bbox": [
+              12.0,
+              12.0,
+              45.0
+            ],
+            "centroid": [
+              6.0,
+              6.0,
+              22.5
+            ]
+          },
+          "centroid_global_mm": [
+            156.0,
+            111.0,
+            22.5
+          ]
+        },
+        {
+          "part_key": "cf9e8517c8eab3c81fbbd7ac0654f909a6571d6e",
+          "name": "Housing Shell",
+          "product_name": "Housing Shell",
+          "product_path": "Revision Product/Housing/Housing Shell",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#9B59B6",
+          "face_colours_hex": [
+            "#9B59B6"
+          ],
+          "translation_mm": [
+            0.0,
+            130.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            0.0,
+            130.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            0.0,
+            130.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            80.0,
+            190.0,
+            25.0
+          ],
+          "bbox_size_mm": [
+            80.0,
+            60.0,
+            25.0
+          ],
+          "volume_mm3": 120000.0,
+          "area_mm2": 16600.0,
+          "geometry_fingerprint": {
+            "volume": 120000.0,
+            "area": 16600.0,
+            "bbox": [
+              80.0,
+              60.0,
+              25.0
+            ],
+            "centroid": [
+              40.0,
+              30.0,
+              12.5
+            ]
+          },
+          "centroid_global_mm": [
+            40.0,
+            160.0,
+            12.5
+          ]
+        },
+        {
+          "part_key": "e4e5e355a9ddac701a0436e391c5b9a80150c983",
+          "name": "Sensor Board",
+          "product_name": "Sensor Board",
+          "product_path": "Revision Product/Electronics/Sensor Board",
+          "occurrence_index": 0,
+          "parent": "Electronics",
+          "colour_hex": "#27AE60",
+          "face_colours_hex": [
+            "#27AE60"
+          ],
+          "translation_mm": [
+            320.0,
+            220.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            20.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            320.0,
+            220.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            370.0,
+            260.0,
+            6.0
+          ],
+          "bbox_size_mm": [
+            50.0,
+            40.0,
+            6.0
+          ],
+          "volume_mm3": 12000.0,
+          "area_mm2": 5080.0,
+          "geometry_fingerprint": {
+            "volume": 12000.0,
+            "area": 5080.0,
+            "bbox": [
+              50.0,
+              40.0,
+              6.0
+            ],
+            "centroid": [
+              25.0,
+              20.0,
+              3.0
+            ]
+          },
+          "centroid_global_mm": [
+            345.0,
+            240.0,
+            3.0
+          ]
+        },
+        {
+          "part_key": "d62a074324076ac56a441c7e72845a8fe69bdeba",
+          "name": "Drive Shaft",
+          "product_name": "Drive Shaft",
+          "product_path": "Revision Product/Mechanism/Drive Shaft",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#2980B9",
+          "face_colours_hex": [
+            "#2980B9"
+          ],
+          "translation_mm": [
+            320.0,
+            20.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            20.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            312.0,
+            12.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            328.0,
+            28.0,
+            80.0
+          ],
+          "bbox_size_mm": [
+            16.0,
+            16.0,
+            80.0
+          ],
+          "volume_mm3": 16084.954,
+          "area_mm2": 4423.362,
+          "geometry_fingerprint": {
+            "volume": 16084.954,
+            "area": 4423.362,
+            "bbox": [
+              16.0,
+              16.0,
+              80.0
+            ],
+            "centroid": [
+              0.0,
+              0.0,
+              40.0
+            ]
+          },
+          "centroid_global_mm": [
+            320.0,
+            20.0,
+            40.0
+          ]
+        },
+        {
+          "part_key": "ce54dcdf35e459d4836fe9114e27edd1f467cb64",
+          "name": "Gear Wheel",
+          "product_name": "Gear Wheel",
+          "product_path": "Revision Product/Mechanism/Gear Wheel",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#16A085",
+          "face_colours_hex": [
+            "#16A085"
+          ],
+          "translation_mm": [
+            360.0,
+            20.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            60.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            336.0,
+            -4.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            384.0,
+            44.0,
+            10.0
+          ],
+          "bbox_size_mm": [
+            48.0,
+            48.0,
+            10.0
+          ],
+          "volume_mm3": 18095.574,
+          "area_mm2": 5127.079,
+          "geometry_fingerprint": {
+            "volume": 18095.574,
+            "area": 5127.079,
+            "bbox": [
+              48.0,
+              48.0,
+              10.0
+            ],
+            "centroid": [
+              0.0,
+              0.0,
+              5.0
+            ]
+          },
+          "centroid_global_mm": [
+            360.0,
+            20.0,
+            5.0
+          ]
+        },
+        {
+          "part_key": "2279def625775f968034962424835018a594ff10",
+          "name": "Corner Block",
+          "product_name": "Corner Block",
+          "product_path": "Revision Product/Mechanism/Corner Block",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#E67E22",
+          "face_colours_hex": [
+            "#E67E22"
+          ],
+          "translation_mm": [
+            420.0,
+            20.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            120.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            420.0,
+            20.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            460.0,
+            60.0,
+            20.0
+          ],
+          "bbox_size_mm": [
+            40.0,
+            40.0,
+            20.0
+          ],
+          "volume_mm3": 31667.351,
+          "area_mm2": 6052.106,
+          "geometry_fingerprint": {
+            "volume": 31667.351,
+            "area": 6052.106,
+            "bbox": [
+              40.0,
+              40.0,
+              20.0
+            ],
+            "centroid": [
+              20.0,
+              20.0,
+              10.0
+            ]
+          },
+          "centroid_global_mm": [
+            440.0,
+            40.0,
+            10.0
+          ],
+          "fillet_radius_mm": 2.0
+        },
+        {
+          "part_key": "c0e447cb83b531960cc0f683929d685789aa502f",
+          "name": "Motor Can",
+          "product_name": "Motor Can",
+          "product_path": "Revision Product/Mechanism/Motor Can",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#8E44AD",
+          "face_colours_hex": [
+            "#8E44AD"
+          ],
+          "translation_mm": [
+            480.0,
+            20.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            180.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            480.0,
+            20.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            520.0,
+            60.0,
+            30.0
+          ],
+          "bbox_size_mm": [
+            40.0,
+            40.0,
+            30.0
+          ],
+          "volume_mm3": 48000.0,
+          "area_mm2": 8000.0,
+          "geometry_fingerprint": {
+            "volume": 48000.0,
+            "area": 8000.0,
+            "bbox": [
+              40.0,
+              40.0,
+              30.0
+            ],
+            "centroid": [
+              20.0,
+              20.0,
+              15.0
+            ]
+          },
+          "centroid_global_mm": [
+            500.0,
+            40.0,
+            15.0
+          ]
+        },
+        {
+          "part_key": "0d03bdb687889b8985cbde6badbcf5057fe10e2a",
+          "name": "Clamp A",
+          "product_name": "Clamp A",
+          "product_path": "Revision Product/Mechanism/Clamp A",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#D35400",
+          "face_colours_hex": [
+            "#D35400"
+          ],
+          "translation_mm": [
+            540.0,
+            20.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            240.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            540.0,
+            20.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            570.0,
+            35.0,
+            25.0
+          ],
+          "bbox_size_mm": [
+            30.0,
+            15.0,
+            25.0
+          ],
+          "volume_mm3": 11250.0,
+          "area_mm2": 3150.0,
+          "geometry_fingerprint": {
+            "volume": 11250.0,
+            "area": 3150.0,
+            "bbox": [
+              30.0,
+              15.0,
+              25.0
+            ],
+            "centroid": [
+              15.0,
+              7.5,
+              12.5
+            ]
+          },
+          "centroid_global_mm": [
+            555.0,
+            27.5,
+            12.5
+          ]
+        },
+        {
+          "part_key": "42657e26b0c9f051740be4dbe685eaa36ef3a4ac",
+          "name": "Bearing Cap",
+          "product_name": "Bearing Cap",
+          "product_path": "Revision Product/Mechanism/Bearing Cap",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#F1C40F",
+          "face_colours_hex": [
+            "#F1C40F"
+          ],
+          "translation_mm": [
+            600.0,
+            20.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            300.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            585.0,
+            5.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            615.0,
+            35.0,
+            8.0
+          ],
+          "bbox_size_mm": [
+            30.0,
+            30.0,
+            8.0
+          ],
+          "volume_mm3": 5654.867,
+          "area_mm2": 2167.699,
+          "geometry_fingerprint": {
+            "volume": 5654.867,
+            "area": 2167.699,
+            "bbox": [
+              30.0,
+              30.0,
+              8.0
+            ],
+            "centroid": [
+              0.0,
+              0.0,
+              4.0
+            ]
+          },
+          "centroid_global_mm": [
+            600.0,
+            20.0,
+            4.0
+          ]
+        }
+      ]
+    },
+    "product_v2.step": {
+      "path": "product_v2.step",
+      "units": "mm",
+      "object_count": 19,
+      "mesh_count": 16,
+      "empty_count": 3,
+      "part_count": 16,
+      "part_definition_count": 16,
+      "max_empty_depth": 2,
+      "names": [
+        "Revision Product",
+        "Housing",
+        "Mechanism",
+        "Base Plate",
+        "Upper Cover",
+        "Front Panel",
+        "Mounting Bracket",
+        "Status Lens",
+        "Pivot Arm",
+        "Housing Shell",
+        "Sensor Board",
+        "Drive Shaft",
+        "Gear Wheel",
+        "Corner Block",
+        "Motor Can",
+        "Clamp A Left",
+        "Clamp A Right",
+        "Sensor Housing",
+        "Cable Gland"
+      ],
+      "unique_colours": 16,
+      "bbox_size_mm": [
+        646.0,
+        264.0,
+        80.0
+      ],
+      "parts": [
+        {
+          "part_key": "3d79a4a761cbd3dc97bb7502793f980758be7b78",
+          "name": "Base Plate",
+          "product_name": "Base Plate",
+          "product_path": "Revision Product/Housing/Base Plate",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#C0392B",
+          "face_colours_hex": [
+            "#C0392B"
+          ],
+          "translation_mm": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            160.0,
+            100.0,
+            8.0
+          ],
+          "bbox_size_mm": [
+            160.0,
+            100.0,
+            8.0
+          ],
+          "volume_mm3": 128000.0,
+          "area_mm2": 36160.0,
+          "geometry_fingerprint": {
+            "volume": 128000.0,
+            "area": 36160.0,
+            "bbox": [
+              160.0,
+              100.0,
+              8.0
+            ],
+            "centroid": [
+              80.0,
+              50.0,
+              4.0
+            ]
+          },
+          "centroid_global_mm": [
+            80.0,
+            50.0,
+            4.0
+          ]
+        },
+        {
+          "part_key": "16a6cec85e9642a42351e7658da2648b4cc12984",
+          "name": "Upper Cover",
+          "product_name": "Upper Cover",
+          "product_path": "Revision Product/Housing/Upper Cover",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#F39C12",
+          "face_colours_hex": [
+            "#F39C12"
+          ],
+          "translation_mm": [
+            0.0,
+            0.0,
+            8.0
+          ],
+          "local_offset_mm": [
+            0.0,
+            0.0,
+            8.0
+          ],
+          "bbox_min_mm": [
+            0.0,
+            0.0,
+            8.0
+          ],
+          "bbox_max_mm": [
+            160.0,
+            100.0,
+            20.0
+          ],
+          "bbox_size_mm": [
+            160.0,
+            100.0,
+            12.0
+          ],
+          "volume_mm3": 192000.0,
+          "area_mm2": 38240.0,
+          "geometry_fingerprint": {
+            "volume": 192000.0,
+            "area": 38240.0,
+            "bbox": [
+              160.0,
+              100.0,
+              12.0
+            ],
+            "centroid": [
+              80.0,
+              50.0,
+              6.0
+            ]
+          },
+          "centroid_global_mm": [
+            80.0,
+            50.0,
+            14.0
+          ]
+        },
+        {
+          "part_key": "6b832253d0c4ed50d109bdf45557a9e31ba3bdec",
+          "name": "Front Panel",
+          "product_name": "Front Panel",
+          "product_path": "Revision Product/Housing/Front Panel",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#ECF0F1",
+          "face_colours_hex": [
+            "#2980B9",
+            "#E74C3C"
+          ],
+          "translation_mm": [
+            40.0,
+            25.0,
+            20.0
+          ],
+          "local_offset_mm": [
+            40.0,
+            25.0,
+            20.0
+          ],
+          "bbox_min_mm": [
+            40.0,
+            25.0,
+            20.0
+          ],
+          "bbox_max_mm": [
+            120.0,
+            75.0,
+            24.0
+          ],
+          "bbox_size_mm": [
+            80.0,
+            50.0,
+            4.0
+          ],
+          "volume_mm3": 16000.0,
+          "area_mm2": 9040.0,
+          "geometry_fingerprint": {
+            "volume": 16000.0,
+            "area": 9040.0,
+            "bbox": [
+              80.0,
+              50.0,
+              4.0
+            ],
+            "centroid": [
+              40.0,
+              25.0,
+              2.0
+            ]
+          },
+          "centroid_global_mm": [
+            80.0,
+            50.0,
+            22.0
+          ],
+          "face_colour_slots": 2
+        },
+        {
+          "part_key": "be34d3812eaa34937a07b89a4afef7e647b88891",
+          "name": "Mounting Bracket",
+          "product_name": "Mounting Bracket",
+          "product_path": "Revision Product/Housing/Mounting Bracket",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#7F8C8D",
+          "face_colours_hex": [
+            "#7F8C8D"
+          ],
+          "translation_mm": [
+            0.0,
+            105.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            0.0,
+            105.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            0.0,
+            105.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            30.0,
+            125.0,
+            40.0
+          ],
+          "bbox_size_mm": [
+            30.0,
+            20.0,
+            40.0
+          ],
+          "volume_mm3": 24000.0,
+          "area_mm2": 5200.0,
+          "geometry_fingerprint": {
+            "volume": 24000.0,
+            "area": 5200.0,
+            "bbox": [
+              30.0,
+              20.0,
+              40.0
+            ],
+            "centroid": [
+              15.0,
+              10.0,
+              20.0
+            ]
+          },
+          "centroid_global_mm": [
+            15.0,
+            115.0,
+            20.0
+          ]
+        },
+        {
+          "part_key": "e87eca22dc00e5349e23bce5dc7f942b258e9c8a",
+          "name": "Status Lens",
+          "product_name": "Status Lens",
+          "product_path": "Revision Product/Housing/Status Lens",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#1ABC9C",
+          "face_colours_hex": [
+            "#1ABC9C"
+          ],
+          "translation_mm": [
+            120.0,
+            20.0,
+            28.0
+          ],
+          "local_offset_mm": [
+            120.0,
+            20.0,
+            28.0
+          ],
+          "bbox_min_mm": [
+            120.0,
+            20.0,
+            28.0
+          ],
+          "bbox_max_mm": [
+            135.0,
+            26.0,
+            34.0
+          ],
+          "bbox_size_mm": [
+            15.0,
+            6.0,
+            6.0
+          ],
+          "volume_mm3": 540.0,
+          "area_mm2": 432.0,
+          "geometry_fingerprint": {
+            "volume": 540.0,
+            "area": 432.0,
+            "bbox": [
+              15.0,
+              6.0,
+              6.0
+            ],
+            "centroid": [
+              7.5,
+              3.0,
+              3.0
+            ]
+          },
+          "centroid_global_mm": [
+            127.5,
+            23.0,
+            31.0
+          ]
+        },
+        {
+          "part_key": "7dbb5da613247235e7cdef019b909ef8db3fe45f",
+          "name": "Pivot Arm",
+          "product_name": "Pivot Arm",
+          "product_path": "Revision Product/Housing/Pivot Arm",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#95A5A6",
+          "face_colours_hex": [
+            "#95A5A6"
+          ],
+          "translation_mm": [
+            150.0,
+            105.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            150.0,
+            105.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            150.0,
+            105.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            162.0,
+            117.0,
+            45.0
+          ],
+          "bbox_size_mm": [
+            12.0,
+            12.0,
+            45.0
+          ],
+          "volume_mm3": 6480.0,
+          "area_mm2": 2448.0,
+          "geometry_fingerprint": {
+            "volume": 6480.0,
+            "area": 2448.0,
+            "bbox": [
+              12.0,
+              12.0,
+              45.0
+            ],
+            "centroid": [
+              6.0,
+              6.0,
+              22.5
+            ]
+          },
+          "centroid_global_mm": [
+            156.0,
+            111.0,
+            22.5
+          ]
+        },
+        {
+          "part_key": "cf9e8517c8eab3c81fbbd7ac0654f909a6571d6e",
+          "name": "Housing Shell",
+          "product_name": "Housing Shell",
+          "product_path": "Revision Product/Housing/Housing Shell",
+          "occurrence_index": 0,
+          "parent": "Housing",
+          "colour_hex": "#9B59B6",
+          "face_colours_hex": [
+            "#9B59B6"
+          ],
+          "translation_mm": [
+            0.0,
+            130.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            0.0,
+            130.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            0.0,
+            130.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            80.0,
+            190.0,
+            25.0
+          ],
+          "bbox_size_mm": [
+            80.0,
+            60.0,
+            25.0
+          ],
+          "volume_mm3": 120000.0,
+          "area_mm2": 16600.0,
+          "geometry_fingerprint": {
+            "volume": 120000.0,
+            "area": 16600.0,
+            "bbox": [
+              80.0,
+              60.0,
+              25.0
+            ],
+            "centroid": [
+              40.0,
+              30.0,
+              12.5
+            ]
+          },
+          "centroid_global_mm": [
+            40.0,
+            160.0,
+            12.5
+          ]
+        },
+        {
+          "part_key": "bb64429247ed16cd5971da1795da5d90f9d79c8e",
+          "name": "Sensor Board",
+          "product_name": "Sensor Board",
+          "product_path": "Revision Product/Mechanism/Sensor Board",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#27AE60",
+          "face_colours_hex": [
+            "#27AE60"
+          ],
+          "translation_mm": [
+            320.0,
+            220.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            20.0,
+            220.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            320.0,
+            220.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            370.0,
+            260.0,
+            6.0
+          ],
+          "bbox_size_mm": [
+            50.0,
+            40.0,
+            6.0
+          ],
+          "volume_mm3": 12000.0,
+          "area_mm2": 5080.0,
+          "geometry_fingerprint": {
+            "volume": 12000.0,
+            "area": 5080.0,
+            "bbox": [
+              50.0,
+              40.0,
+              6.0
+            ],
+            "centroid": [
+              25.0,
+              20.0,
+              3.0
+            ]
+          },
+          "centroid_global_mm": [
+            345.0,
+            240.0,
+            3.0
+          ]
+        },
+        {
+          "part_key": "d62a074324076ac56a441c7e72845a8fe69bdeba",
+          "name": "Drive Shaft",
+          "product_name": "Drive Shaft",
+          "product_path": "Revision Product/Mechanism/Drive Shaft",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#2980B9",
+          "face_colours_hex": [
+            "#2980B9"
+          ],
+          "translation_mm": [
+            320.0,
+            20.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            20.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            312.0,
+            12.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            328.0,
+            28.0,
+            80.0
+          ],
+          "bbox_size_mm": [
+            16.0,
+            16.0,
+            80.0
+          ],
+          "volume_mm3": 16084.954,
+          "area_mm2": 4423.362,
+          "geometry_fingerprint": {
+            "volume": 16084.954,
+            "area": 4423.362,
+            "bbox": [
+              16.0,
+              16.0,
+              80.0
+            ],
+            "centroid": [
+              0.0,
+              0.0,
+              40.0
+            ]
+          },
+          "centroid_global_mm": [
+            320.0,
+            20.0,
+            40.0
+          ]
+        },
+        {
+          "part_key": "ce54dcdf35e459d4836fe9114e27edd1f467cb64",
+          "name": "Gear Wheel",
+          "product_name": "Gear Wheel",
+          "product_path": "Revision Product/Mechanism/Gear Wheel",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#16A085",
+          "face_colours_hex": [
+            "#16A085"
+          ],
+          "translation_mm": [
+            360.0,
+            20.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            60.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            336.0,
+            -4.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            384.0,
+            44.0,
+            10.0
+          ],
+          "bbox_size_mm": [
+            48.0,
+            48.0,
+            10.0
+          ],
+          "volume_mm3": 16964.6,
+          "area_mm2": 5277.876,
+          "geometry_fingerprint": {
+            "volume": 16964.6,
+            "area": 5277.876,
+            "bbox": [
+              48.0,
+              48.0,
+              10.0
+            ],
+            "centroid": [
+              0.0,
+              0.0,
+              5.0
+            ]
+          },
+          "centroid_global_mm": [
+            360.0,
+            20.0,
+            5.0
+          ]
+        },
+        {
+          "part_key": "2279def625775f968034962424835018a594ff10",
+          "name": "Corner Block",
+          "product_name": "Corner Block",
+          "product_path": "Revision Product/Mechanism/Corner Block",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#E67E22",
+          "face_colours_hex": [
+            "#E67E22"
+          ],
+          "translation_mm": [
+            420.0,
+            20.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            120.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            420.0,
+            20.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            460.0,
+            60.0,
+            20.0
+          ],
+          "bbox_size_mm": [
+            40.0,
+            40.0,
+            20.0
+          ],
+          "volume_mm3": 30712.259,
+          "area_mm2": 5695.15,
+          "geometry_fingerprint": {
+            "volume": 30712.259,
+            "area": 5695.15,
+            "bbox": [
+              40.0,
+              40.0,
+              20.0
+            ],
+            "centroid": [
+              20.0,
+              20.0,
+              10.0
+            ]
+          },
+          "centroid_global_mm": [
+            440.0,
+            40.0,
+            10.0
+          ],
+          "fillet_radius_mm": 4.0
+        },
+        {
+          "part_key": "c0e447cb83b531960cc0f683929d685789aa502f",
+          "name": "Motor Can",
+          "product_name": "Motor Can",
+          "product_path": "Revision Product/Mechanism/Motor Can",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#8E44AD",
+          "face_colours_hex": [
+            "#8E44AD"
+          ],
+          "translation_mm": [
+            480.0,
+            20.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            180.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            480.0,
+            20.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            520.0,
+            60.0,
+            31.0
+          ],
+          "bbox_size_mm": [
+            40.0,
+            40.0,
+            31.0
+          ],
+          "volume_mm3": 49600.0,
+          "area_mm2": 8160.0,
+          "geometry_fingerprint": {
+            "volume": 49600.0,
+            "area": 8160.0,
+            "bbox": [
+              40.0,
+              40.0,
+              31.0
+            ],
+            "centroid": [
+              20.0,
+              20.0,
+              15.5
+            ]
+          },
+          "centroid_global_mm": [
+            500.0,
+            40.0,
+            15.5
+          ]
+        },
+        {
+          "part_key": "e8ddf6aaa16d46ad72b6f1e56bc6bc83f9abd46f",
+          "name": "Clamp A Left",
+          "product_name": "Clamp A Left",
+          "product_path": "Revision Product/Mechanism/Clamp A Left",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#D35400",
+          "face_colours_hex": [
+            "#D35400"
+          ],
+          "translation_mm": [
+            540.0,
+            20.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            240.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            540.0,
+            20.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            555.0,
+            35.0,
+            25.0
+          ],
+          "bbox_size_mm": [
+            15.0,
+            15.0,
+            25.0
+          ],
+          "volume_mm3": 5625.0,
+          "area_mm2": 1950.0,
+          "geometry_fingerprint": {
+            "volume": 5625.0,
+            "area": 1950.0,
+            "bbox": [
+              15.0,
+              15.0,
+              25.0
+            ],
+            "centroid": [
+              7.5,
+              7.5,
+              12.5
+            ]
+          },
+          "centroid_global_mm": [
+            547.5,
+            27.5,
+            12.5
+          ]
+        },
+        {
+          "part_key": "84c3df1fdfc9a12a0e7f4a4c935fb8d79b2ee290",
+          "name": "Clamp A Right",
+          "product_name": "Clamp A Right",
+          "product_path": "Revision Product/Mechanism/Clamp A Right",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#D35400",
+          "face_colours_hex": [
+            "#D35400"
+          ],
+          "translation_mm": [
+            555.0,
+            20.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            255.0,
+            20.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            555.0,
+            20.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            570.0,
+            35.0,
+            25.0
+          ],
+          "bbox_size_mm": [
+            15.0,
+            15.0,
+            25.0
+          ],
+          "volume_mm3": 5625.0,
+          "area_mm2": 1950.0,
+          "geometry_fingerprint": {
+            "volume": 5625.0,
+            "area": 1950.0,
+            "bbox": [
+              15.0,
+              15.0,
+              25.0
+            ],
+            "centroid": [
+              7.5,
+              7.5,
+              12.5
+            ]
+          },
+          "centroid_global_mm": [
+            562.5,
+            27.5,
+            12.5
+          ]
+        },
+        {
+          "part_key": "2acc9a218930790cec10a822f60d009a24078770",
+          "name": "Sensor Housing",
+          "product_name": "Sensor Housing",
+          "product_path": "Revision Product/Mechanism/Sensor Housing",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#2ECC71",
+          "face_colours_hex": [
+            "#2ECC71"
+          ],
+          "translation_mm": [
+            600.0,
+            80.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            300.0,
+            80.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            600.0,
+            80.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            625.0,
+            100.0,
+            15.0
+          ],
+          "bbox_size_mm": [
+            25.0,
+            20.0,
+            15.0
+          ],
+          "volume_mm3": 7500.0,
+          "area_mm2": 2350.0,
+          "geometry_fingerprint": {
+            "volume": 7500.0,
+            "area": 2350.0,
+            "bbox": [
+              25.0,
+              20.0,
+              15.0
+            ],
+            "centroid": [
+              12.5,
+              10.0,
+              7.5
+            ]
+          },
+          "centroid_global_mm": [
+            612.5,
+            90.0,
+            7.5
+          ]
+        },
+        {
+          "part_key": "0945573efbb3b48e8d804c91197d50d1c7c7e16e",
+          "name": "Cable Gland",
+          "product_name": "Cable Gland",
+          "product_path": "Revision Product/Mechanism/Cable Gland",
+          "occurrence_index": 0,
+          "parent": "Mechanism",
+          "colour_hex": "#F1C40F",
+          "face_colours_hex": [
+            "#F1C40F"
+          ],
+          "translation_mm": [
+            640.0,
+            80.0,
+            0.0
+          ],
+          "local_offset_mm": [
+            340.0,
+            80.0,
+            0.0
+          ],
+          "bbox_min_mm": [
+            634.0,
+            74.0,
+            0.0
+          ],
+          "bbox_max_mm": [
+            646.0,
+            86.0,
+            18.0
+          ],
+          "bbox_size_mm": [
+            12.0,
+            12.0,
+            18.0
+          ],
+          "volume_mm3": 2035.752,
+          "area_mm2": 904.779,
+          "geometry_fingerprint": {
+            "volume": 2035.752,
+            "area": 904.779,
+            "bbox": [
+              12.0,
+              12.0,
+              18.0
+            ],
+            "centroid": [
+              0.0,
+              0.0,
+              9.0
+            ]
+          },
+          "centroid_global_mm": [
+            640.0,
+            80.0,
+            9.0
+          ]
+        }
+      ]
     }
   }
 }
