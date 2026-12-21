@@ -1088,6 +1088,13 @@ def _build_revision_version(
     write_step(doc, path, "MM")
     part_count = len(entries)
     empty_count = 1 + len(REVISION_SUBASSEMBLY_ORDER[version])
+    color_hexes = sorted(
+        {entry["colour_hex"] for entry in entries}
+        | {value for entry in entries for value in entry["face_colours_hex"]}
+    )
+    face_entry = next(
+        (entry for entry in entries if "face_colour_slots" in entry), None
+    )
     summary = {
         "path": path.name,
         "units": "mm",
@@ -1100,11 +1107,19 @@ def _build_revision_version(
         "names": [REVISION_ROOT]
         + list(REVISION_SUBASSEMBLY_ORDER[version])
         + [entry["name"] for entry in entries],
-        "unique_colours": len(
-            {entry["colour_hex"] for entry in entries}
-            | {value for entry in entries for value in entry["face_colours_hex"]}
-        ),
+        "unique_colors": len(color_hexes),
+        "color_hexes": color_hexes,
         "bbox_size_mm": bbox_size_mm(overall),
+        "instanced_part": None,
+        "face_color_part": (
+            {
+                "name": face_entry["name"],
+                "material_slots": face_entry["face_colour_slots"],
+                "min_polygons_per_slot": 1,
+            }
+            if face_entry is not None
+            else None
+        ),
         "parts": entries,
     }
     return entries, summary, by_ident

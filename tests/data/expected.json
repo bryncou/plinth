@@ -387,12 +387,35 @@
         "Clamp A",
         "Bearing Cap"
       ],
-      "unique_colours": 15,
+      "unique_colors": 15,
+      "color_hexes": [
+        "#16A085",
+        "#1ABC9C",
+        "#27AE60",
+        "#2980B9",
+        "#34495E",
+        "#7F8C8D",
+        "#8E44AD",
+        "#95A5A6",
+        "#9B59B6",
+        "#C0392B",
+        "#D35400",
+        "#E67E22",
+        "#ECF0F1",
+        "#F1C40F",
+        "#F39C12"
+      ],
       "bbox_size_mm": [
         615.0,
         264.0,
         80.0
       ],
+      "instanced_part": null,
+      "face_color_part": {
+        "name": "Front Panel",
+        "material_slots": 3,
+        "min_polygons_per_slot": 1
+      },
       "parts": [
         {
           "part_key": "3d79a4a761cbd3dc97bb7502793f980758be7b78",
@@ -1300,12 +1323,36 @@
         "Sensor Housing",
         "Cable Gland"
       ],
-      "unique_colours": 16,
+      "unique_colors": 16,
+      "color_hexes": [
+        "#16A085",
+        "#1ABC9C",
+        "#27AE60",
+        "#2980B9",
+        "#2ECC71",
+        "#7F8C8D",
+        "#8E44AD",
+        "#95A5A6",
+        "#9B59B6",
+        "#C0392B",
+        "#D35400",
+        "#E67E22",
+        "#E74C3C",
+        "#ECF0F1",
+        "#F1C40F",
+        "#F39C12"
+      ],
       "bbox_size_mm": [
         646.0,
         264.0,
         80.0
       ],
+      "instanced_part": null,
+      "face_color_part": {
+        "name": "Front Panel",
+        "material_slots": 2,
+        "min_polygons_per_slot": 1
+      },
       "parts": [
         {
           "part_key": "3d79a4a761cbd3dc97bb7502793f980758be7b78",
