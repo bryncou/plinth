@@ -11,8 +11,9 @@ Spec: **Stage 06 §5** (Render queue and Output), layout spec §5.4 / §5.6.
   draw region / render region.
 - `shot.py` — example scene (3 shots × 3 variants matrix, 3 jobs, region 640×360 at
   640,360) and screenshot runner.
-- `screenshot.png` — Output settings with **Region Render** and **Render Queue** headers.
-- `screenshot_queue.png` — **Render Queue** and **Region Render** expanded, other
+- `screenshot.png` — Output settings with **Region Render** expanded inline beneath its
+  checkbox and **Render Queue** collapsed to its header.
+- `screenshot_queue.png` — **Render Queue** expanded and **Region Render** inline, other
   sections collapsed.
 
 Drop-in: call `register()` (from the add-on's panel registration) and bind the panel to
@@ -36,7 +37,7 @@ Properties panel, so set `bl_category`/`bl_context` as the Plinth Studio layout 
 | `plinth_pass_light_groups` | Light Groups | `view_layer.use_pass_light_groups` (Stage 05 light groups) |
 | `plinth_quality_preset` | Preset | Cycles presets `scripts/presets/cycles/*` (Draft / Final / Print; apply sample/time/denoise values) |
 | `plinth_samples` | Samples | `scene.cycles.samples` (0–1024, soft max 1024) |
-| `plinth_time_limit` | Time Limit | `scene.cycles.time_limit` (seconds; 0 = off, `unit="TIME_ABSOLUTE"`) |
+| `plinth_time_limit` | Time limit (own row) | `scene.cycles.time_limit` (seconds; 0 = off, `unit="TIME_ABSOLUTE"`) |
 | `plinth_use_denoise` | Denoise | `scene.cycles.use_denoising` (+ `denoiser` from preset) |
 | `plinth_filename_template` | File Name | naming template for `scene.render.filepath`; default `{project}_{shot}_{variant}_{w}x{h}.{ext}`, sanitised (safe filename) before writing |
 | `plinth_output_dir` | Folder | folder part of `scene.render.filepath` (e.g. `//renders/`); chosen with `window_manager.fileselect_add` |
@@ -47,7 +48,7 @@ Properties panel, so set `bl_category`/`bl_context` as the Plinth Studio layout 
 | `plinth_matrix` rows/cells | Shot × Variant matrix | Shots (`plinth_shots` collection, Stage 06 §2) × Variants (`plinth_variants`, Stage 06 §3); `plinth_selected` checkbox state |
 | `plinth_jobs` | Queue list | the background worker's job queue (JSON status file / socket from `templates_py/background_job.py`); `plinth_name`, `plinth_status` (QUEUED/RUNNING/DONE/CANCELLED/ERROR), `plinth_progress` %, `plinth_eta` |
 | `plinth_active_job_index` | selected job | worker's active job / selection |
-| `plinth_open_*` | sub-panel open state | UI-only (`SKIP_SAVE`), real drop-in stores on `WindowManager` |
+| `plinth_open_*` | sub-panel open state (Format / Passes / Sampling / File / Render Queue) | UI-only (`SKIP_SAVE`), real drop-in stores on `WindowManager` |
 
 ## Operators
 
@@ -63,10 +64,16 @@ Properties panel, so set `bl_category`/`bl_context` as the Plinth Studio layout 
 ## Layout notes / limits
 
 - The Output panel is dense: at the default 266-logical-pixel Properties column, the
-  screenshot uses two states (`screenshot.png` with Region Render and Render Queue
-  collapsed to headers; `screenshot_queue.png` with both expanded) so nothing clips.
+  screenshot uses two states (`screenshot.png` with Region Render inline and Render Queue
+  collapsed to its header; `screenshot_queue.png` with Render Queue expanded) so nothing
+  clips.
 - File naming and Folder are drawn directly under Sampling to fit the default height;
   the real Studio layout (340 px wide) can wrap them in a `File` sub-panel.
+- Sampling shows `Samples` and `Time limit` on separate labelled rows (the second field
+  used to read `0 s` without a label). Region Render is a checkbox row that reveals its
+  settings inline instead of a collapsible sub-panel, so no stray expander arrow sits at
+  its left.
+- Panels set `use_property_decorate = False` so no keyframe decorator dots are drawn.
 - The queue list shows status icon + Shot (left) + Variant (right); the progress bar and
   `% · ETA` line belong to the active job (`UILayout.progress`). Adding a separate percent
   column clipped the variant names at this width.

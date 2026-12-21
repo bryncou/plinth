@@ -131,11 +131,6 @@ class PLINTH_PG_staging_output(bpy.types.PropertyGroup):
         default=True,
         options={"SKIP_SAVE"},
     )
-    plinth_open_region: bpy.props.BoolProperty(  # type: ignore[valid-type]
-        name="Region Render Open",
-        default=True,
-        options={"SKIP_SAVE"},
-    )
 
     # Format (Stage 06 §5).
     plinth_format: bpy.props.EnumProperty(  # type: ignore[valid-type]
@@ -501,9 +496,8 @@ class PLINTH_PT_output(bpy.types.Panel):
         panel = self._section(layout, group, "plinth_open_sampling", "Sampling")
         if panel is not None:
             panel.prop(group, "plinth_quality_preset", text="Preset")
-            row = panel.row(align=True)
-            row.prop(group, "plinth_samples")
-            row.prop(group, "plinth_time_limit", text="Time")
+            panel.prop(group, "plinth_samples")
+            panel.prop(group, "plinth_time_limit", text="Time limit")
             panel.prop(group, "plinth_use_denoise")
 
         # File naming and destination: drawn directly (no sub-panel header) to fit the
@@ -511,9 +505,11 @@ class PLINTH_PT_output(bpy.types.Panel):
         layout.prop(group, "plinth_filename_template", text="File Name")
         layout.prop(group, "plinth_output_dir", text="Folder")
 
-        header, panel = layout.panel_prop(group, "plinth_open_region")
-        header.prop(group, "plinth_region_enabled", text="Region Render")
-        if panel is not None:
+        # Region Render is a checkbox row; its settings appear inline beneath it (a
+        # collapsible panel header here left a stray expander arrow beside the checkbox).
+        layout.prop(group, "plinth_region_enabled", text="Region Render")
+        if group.plinth_region_enabled:
+            panel = layout.column()
             panel.use_property_split = True
             panel.use_property_decorate = False
             row = panel.row(align=True)

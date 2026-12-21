@@ -77,7 +77,6 @@ def configure(scene: Any, _module: Any) -> None:
     group.plinth_open_passes = True
     group.plinth_open_sampling = True
     group.plinth_open_queue = False
-    group.plinth_open_region = False
 
 
 def configure_queue_view(scene: Any) -> None:
@@ -87,7 +86,6 @@ def configure_queue_view(scene: Any) -> None:
     group.plinth_open_passes = False
     group.plinth_open_sampling = False
     group.plinth_open_queue = True
-    group.plinth_open_region = True
 
 
 render_shot.run(
