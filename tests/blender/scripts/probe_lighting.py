@@ -171,6 +171,7 @@ def _modules(module_name: str):
     inspector = importlib.import_module(f"{module_name}.ui.lighting_inspector")
     return core, highlight, builder, ops, inspector
 
+
 def check_assets(module_name: str, core, builder) -> None:
     """Criterion: 6 collection assets in lighting.blend with catalogs, previews, thumbnails."""
     library = Path(builder.lighting_library_path())
@@ -189,7 +190,8 @@ def check_assets(module_name: str, core, builder) -> None:
         assert collection.asset_data.description == preset.description
         assert collection.get(core.KEY_PRESET_ID) == preset.id
         boxes = [
-            obj for obj in collection.objects
+            obj
+            for obj in collection.objects
             if getattr(obj, "type", "") == "LIGHT" and obj.get(core.KEY_SOFTBOX)
         ]
         assert 1 <= len(boxes) <= 4, (preset.id, len(boxes))
@@ -218,7 +220,8 @@ def check_assets(module_name: str, core, builder) -> None:
 def _rig_snapshot(scene, core):
     boxes = sorted(
         (
-            obj for obj in scene.objects
+            obj
+            for obj in scene.objects
             if getattr(obj, "type", "") == "LIGHT" and obj.get(core.KEY_SOFTBOX)
         ),
         key=lambda obj: obj.name,
@@ -325,9 +328,9 @@ def check_apply_scale_undo(core, builder) -> None:
     expected_count = len(core.preset("soft_grey").softboxes) + 2
     assert len(scene.objects) == expected_count, (len(scene.objects), expected_count)
     assert object_count == len(core.preset("clean_white").softboxes) + 2, object_count
-    assert all(
-        obj.get(core.KEY_PRESET_ID) in {None, "soft_grey"} for obj in scene.objects
-    ), [obj.name for obj in scene.objects]
+    assert all(obj.get(core.KEY_PRESET_ID) in {None, "soft_grey"} for obj in scene.objects), [
+        obj.name for obj in scene.objects
+    ]
     rig_collections = [col for col in bpy.data.collections if col.get("plinth_rig_collection")]
     assert len(rig_collections) == 1, [col.name for col in rig_collections]
     operator_cls = bpy.types.PLINTH_OT_apply_studio_preset
@@ -350,6 +353,7 @@ def check_apply_scale_undo(core, builder) -> None:
     METRICS["undo"] = undo
     print("LIGHTING_APPLY_OK", flush=True)
 
+
 def check_ground_alpha(core, builder) -> None:
     """Transparent ground: background alpha 0, shadow semi-transparent, object opaque."""
     scene = _reset()
@@ -365,19 +369,17 @@ def check_ground_alpha(core, builder) -> None:
     path = Path(tempfile.mkdtemp(prefix="plinth-ground-")) / "alpha.png"
     pixels = _render(scene, path, size=96, samples=32)
     width = height = 96
+
     def alpha(x: int, y: int) -> float:
         return pixels[(y * width + x) * 4 + 3]
+
     # The camera looks down, so the bottom corners hit the ground (and its soft
     # shadow); the background is the top of the frame, which must be fully transparent.
     corners = [alpha(0, height - 1), alpha(width - 1, height - 1)]
     assert all(value == 0.0 for value in corners), corners
     top_row_max = max(alpha(x, height - 1) for x in range(width))
     assert top_row_max == 0.0, top_row_max
-    semi = sum(
-        1
-        for index in range(width * height)
-        if 0.02 < pixels[index * 4 + 3] < 0.98
-    )
+    semi = sum(1 for index in range(width * height) if 0.02 < pixels[index * 4 + 3] < 0.98)
     opaque = sum(1 for index in range(width * height) if pixels[index * 4 + 3] >= 0.98)
     transparent = sum(1 for index in range(width * height) if pixels[index * 4 + 3] <= 0.02)
     assert semi > 30, f"no semi-transparent shadow pixels (semi={semi}, opaque={opaque})"
@@ -447,9 +449,10 @@ def check_lightmix(core, builder) -> None:
     for name, ratio in pass_ratios.items():
         if name != fill_name:
             _close(ratio, 1.0, rel=0.03)
-    assert pass_diffs[fill_name] > max(
-        value for name, value in pass_diffs.items() if name != fill_name
-    ) * 2.0, pass_diffs
+    assert (
+        pass_diffs[fill_name]
+        > max(value for name, value in pass_diffs.items() if name != fill_name) * 2.0
+    ), pass_diffs
     changed_error = _mean_abs_diff(changed, composite)
     assert changed_error > 0.005, changed_error
     METRICS["lightmix"] = {
@@ -550,10 +553,7 @@ def check_camera_backdrop(core, builder) -> None:
                 expected = tuple(
                     _srgb_encode(
                         preset.camera_backdrop_colour[i]
-                        + (
-                            preset.camera_backdrop_top[i]
-                            - preset.camera_backdrop_colour[i]
-                        )
+                        + (preset.camera_backdrop_top[i] - preset.camera_backdrop_colour[i])
                         * fraction
                     )
                     for i in range(3)
@@ -618,9 +618,7 @@ def check_preset_looks(core, builder) -> None:
             flush=True,
         )
     assert looks["dark_dramatic"]["background_top_luma"] < 0.10, looks["dark_dramatic"]
-    assert looks["high_key_ecommerce"]["background_top_luma"] > 0.88, looks[
-        "high_key_ecommerce"
-    ]
+    assert looks["high_key_ecommerce"]["background_top_luma"] > 0.88, looks["high_key_ecommerce"]
     assert looks["clean_white"]["background_top_luma"] > 0.70, looks["clean_white"]
     assert (
         looks["clean_white"]["background_top_luma"]
@@ -628,9 +626,7 @@ def check_preset_looks(core, builder) -> None:
     ), looks
     assert 0.30 < looks["soft_grey"]["background_top_luma"] < 0.70, looks["soft_grey"]
     gradient = looks["gradient_sweep"]
-    assert (
-        gradient["background_bottom_luma"] - gradient["background_top_luma"] > 0.15
-    ), gradient
+    assert gradient["background_bottom_luma"] - gradient["background_top_luma"] > 0.15, gradient
     assert looks["glossy_product"]["background_top_luma"] < 0.10, looks["glossy_product"]
     METRICS["preset_looks"] = looks
     print("LIGHTING_LOOKS_OK", flush=True)
@@ -732,9 +728,7 @@ def check_tone_and_inspector(core, builder, inspector) -> None:
     ]
     assert len(lightmix_labels) == len(builder.softbox_objects(scene)), lightmix_labels
     other_groups = {
-        str(obj.get(core.KEY_GROUP))
-        for obj in builder.softbox_objects(scene)
-        if obj.name != name
+        str(obj.get(core.KEY_GROUP)) for obj in builder.softbox_objects(scene) if obj.name != name
     }
     assert set(lightmix_labels) == other_groups | {"Brightness"}, (lightmix_labels, other_groups)
     assert "Backdrop" in labels, labels
@@ -747,9 +741,19 @@ def check_tone_and_inspector(core, builder, inspector) -> None:
     ]
     assert set(scene_ev_labels) == {"Key", "Fill", "Rim", "Back"}, scene_ev_labels
     scene_keys = [control.key for control in scene_model.controls]
-    for key in ("exposure", "white_balance_kelvin", "view_transform", "ground:shadows",
-                "ground:shadow_strength", "ground:reflections", "ground:roughness",
-                "ground:transparent", "ground:colour", "backdrop:ev", "backdrop:on"):
+    for key in (
+        "exposure",
+        "white_balance_kelvin",
+        "view_transform",
+        "ground:shadows",
+        "ground:shadow_strength",
+        "ground:reflections",
+        "ground:roughness",
+        "ground:transparent",
+        "ground:colour",
+        "backdrop:ev",
+        "backdrop:on",
+    ):
         assert key in scene_keys, (key, scene_keys)
     assert inspector.apply_key(context, "ground:reflections", value=60.0)
     ground = builder.ground_spec_from_object(bpy.data.objects["Ground"])
@@ -770,6 +774,7 @@ def check_tone_and_inspector(core, builder, inspector) -> None:
     assert builder.backdrop_on(scene) is True
     METRICS["tone"] = {"view_transforms": list(core.VIEW_TRANSFORMS)}
     print("LIGHTING_TONE_INSPECTOR_OK", flush=True)
+
 
 def _view_half(scene, camera, width: int, height: int) -> float:
     """Half extent of the view plane at unit distance for the square render."""
@@ -835,7 +840,8 @@ def _visible_points(
     half_x = (max(xs) - min(xs)) * 0.5 * inner
     half_y = (max(ys) - min(ys)) * 0.5 * inner
     inner_points = [
-        point for point in candidates
+        point
+        for point in candidates
         if abs(point[0] - centre_x) <= half_x and abs(point[1] - centre_y) <= half_y
     ]
     assert len(inner_points) >= count, len(inner_points)
@@ -889,6 +895,7 @@ def _peak_centroid(pixels: list[float], size: int) -> tuple[float, float]:
             sum_y += (index // size) * value
     return sum_x / weight, sum_y / weight
 
+
 def _oriented(core_highlight, normal, origin, point):
     return core_highlight.orient_normal(tuple(normal), tuple(origin), tuple(point))
 
@@ -929,8 +936,17 @@ def _analytic_errors(
 
 
 def _rendered_errors(
-    context, scene, camera, product, builder, core_highlight, points, size,
-    *, interpolate=True, points_limit=None
+    context,
+    scene,
+    camera,
+    product,
+    builder,
+    core_highlight,
+    points,
+    size,
+    *,
+    interpolate=True,
+    points_limit=None,
 ):
     softboxes = builder.softbox_objects(scene)
     keep = softboxes[0]
@@ -1066,7 +1082,6 @@ def check_gizmos_scroll_and_ui(module_name: str, core, builder) -> None:
 
 
 def check_place_highlight(module_name: str, repo_root: Path, core, highlight, builder) -> None:
-
     """Criteria 1 and 2: Place Highlight accuracy on a glossy sphere, a STEP model and a
     coarse faceted sphere (interpolated normals vs the face-normal baseline)."""
     import_ops = importlib.import_module(f"{module_name}.ui.import_ops")
@@ -1131,12 +1146,28 @@ def check_place_highlight(module_name: str, repo_root: Path, core, highlight, bu
     context.view_layer.objects.active = builder.softbox_objects(scene)[0]
     points = _visible_points(context, camera, builder, highlight, 10, size=size)
     interpolated = _rendered_errors(
-        context, scene, camera, coarse, builder, highlight, points, size,
-        interpolate=True, points_limit=6,
+        context,
+        scene,
+        camera,
+        coarse,
+        builder,
+        highlight,
+        points,
+        size,
+        interpolate=True,
+        points_limit=6,
     )
     face = _rendered_errors(
-        context, scene, camera, coarse, builder, highlight, points, size,
-        interpolate=False, points_limit=6,
+        context,
+        scene,
+        camera,
+        coarse,
+        builder,
+        highlight,
+        points,
+        size,
+        interpolate=False,
+        points_limit=6,
     )
     report["coarse_sphere"] = {
         "interpolated": _summary(interpolated),
@@ -1177,31 +1208,24 @@ def _check_gizmo_drag_and_scroll(core, builder, softbox, other, gizmo, shell, sc
 
     from mathutils import Vector
 
-
     # Size Gizmo drag: 60 px right scales the Softbox by 1 + 60 * 0.5 %.
     size_handle = SimpleNamespace()
     start_mm = float(softbox.data.size) * 1000.0
     press = SimpleNamespace(mouse_x=100.0, mouse_y=50.0)
-    assert gizmo.PLINTH_GT_softbox_size.invoke(size_handle, bpy.context, press) == {
+    assert gizmo.PLINTH_GT_softbox_size.invoke(size_handle, bpy.context, press) == {"RUNNING_MODAL"}
+    drag = SimpleNamespace(mouse_x=160.0, mouse_y=50.0)
+    assert gizmo.PLINTH_GT_softbox_size.modal(size_handle, bpy.context, drag, {"SNAP"}) == {
         "RUNNING_MODAL"
     }
-    drag = SimpleNamespace(mouse_x=160.0, mouse_y=50.0)
-    assert gizmo.PLINTH_GT_softbox_size.modal(
-        size_handle, bpy.context, drag, {"SNAP"}
-    ) == {"RUNNING_MODAL"}
     _close(float(softbox.data.size) * 1000.0, core.nudge_size_mm(start_mm, 60.0), rel=1e-4)
     gizmo.PLINTH_GT_softbox_size.exit(size_handle, bpy.context, False)
 
     # Aim Gizmo drag swings the light towards the dragged azimuth/elevation.
     aim_handle = SimpleNamespace()
     bpy.context.view_layer.update()
-    start_direction = tuple(
-        (softbox.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized()
-    )
+    start_direction = tuple((softbox.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized())
     press = SimpleNamespace(mouse_x=200.0, mouse_y=120.0)
-    assert gizmo.PLINTH_GT_softbox_aim.invoke(aim_handle, bpy.context, press) == {
-        "RUNNING_MODAL"
-    }
+    assert gizmo.PLINTH_GT_softbox_aim.invoke(aim_handle, bpy.context, press) == {"RUNNING_MODAL"}
     assert aim_handle.light_name == softbox.name
     drag = SimpleNamespace(mouse_x=260.0, mouse_y=140.0)
     assert gizmo.PLINTH_GT_softbox_aim.modal(aim_handle, bpy.context, drag, set()) == {
@@ -1252,10 +1276,12 @@ def _check_gizmo_scroll_and_ui(core, builder, softbox, other, shell):
             self.operators.append(idname)
             return SimpleNamespace()
 
-    row = _FakeRow()
-    layout = SimpleNamespace(row=lambda: row)
-    shell.PLINTH_HT_topbar._draw_left(layout, SimpleNamespace(scene=bpy.context.scene))
-    assert "plinth.place_highlight" in row.operators, row.operators
+    # Stage 01b: task buttons moved from the top bar into the per-workspace toolbar strip;
+    # Place Highlight is the Lighting workspace's default toolbar button.
+    studio_core = core
+    assert "place_highlight" in studio_core.DEFAULT_TOOLBAR["lighting"]
+    tool = studio_core.toolbar_tool("place_highlight")
+    assert tool is not None and tool[2] == "plinth.place_highlight", tool
     if not shell._KEYMAP_ITEMS:
         shell._register_keymaps()
     items = list(shell._KEYMAP_ITEMS)
@@ -1267,6 +1293,7 @@ def _check_gizmo_scroll_and_ui(core, builder, softbox, other, shell):
             item.type == key_type and item.idname == idname and bool(item.ctrl) == ctrl
             for item in items
         )
+
     assert _has("H", "plinth.place_highlight"), [(i.type, i.idname, i.ctrl) for i in items]
     assert _has("WHEELUPMOUSE", "plinth.light_scroll_up"), "wheel up keymap missing"
     assert _has("WHEELDOWNMOUSE", "plinth.light_scroll_down"), "wheel down keymap missing"

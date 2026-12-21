@@ -135,9 +135,7 @@ def test_criterion_1_all_fixtures_in_blender() -> None:
     for name, expected in expected_all.items():
         before = set(bpy.data.objects)
         try:
-            response = ops.import_cad_into_scene(
-                bpy.context, str(data_dir / name), quality="draft"
-            )
+            response = ops.import_cad_into_scene(bpy.context, str(data_dir / name), quality="draft")
             objects = _new_objects(before)
             assert len(objects) == expected["object_count"], name
             mesh_count = len([obj for obj in objects if obj.type == "MESH"])
@@ -246,18 +244,14 @@ def test_cad_colour_material_prop_and_reuse_on_second_import() -> None:
     data_dir = repo_root() / "tests" / "data"
     before = set(bpy.data.objects)
     try:
-        ops.import_cad_into_scene(
-            bpy.context, str(data_dir / "simple_box.step"), quality="draft"
-        )
+        ops.import_cad_into_scene(bpy.context, str(data_dir / "simple_box.step"), quality="draft")
         first_objects = _new_objects(before)
         first = next(obj for obj in first_objects if obj.type == "MESH")
         first_material = first.data.materials[0]
         assert first_material.name == "CAD #4080C0"
         assert bool(first_material.get("plinth_cad_colour")) is True
         before_second = set(bpy.data.objects)
-        ops.import_cad_into_scene(
-            bpy.context, str(data_dir / "simple_box.step"), quality="draft"
-        )
+        ops.import_cad_into_scene(bpy.context, str(data_dir / "simple_box.step"), quality="draft")
         second_objects = _new_objects(before_second)
         second = next(obj for obj in second_objects if obj.type == "MESH")
         second_material = second.data.materials[0]
@@ -276,9 +270,7 @@ def test_cad_colour_material_prop_and_reuse_on_second_import() -> None:
 
 
 def test_brep_cache_unsaved_relative_save_post_and_missing_helper() -> None:
-    completed = run_blender_script(
-        scripts_dir() / "probe_cad_cache_save.py", timeout=180
-    )
+    completed = run_blender_script(scripts_dir() / "probe_cad_cache_save.py", timeout=180)
     assert completed.returncode == 0, (completed.stdout + completed.stderr)[-2000:]
     assert "PLINTH_CACHE_SAVE_RESULT=ok" in completed.stdout
 
@@ -450,8 +442,7 @@ def _run_bootstrap_test(bootstrap, client, tmp_path: Path) -> None:
         client.worker_venv_python,
     )
     saved_env = {
-        key: os.environ.pop(key, None)
-        for key in ("PLINTH_WORKER_PYTHON", "PLINTH_IMPORTER_PYTHON")
+        key: os.environ.pop(key, None) for key in ("PLINTH_WORKER_PYTHON", "PLINTH_IMPORTER_PYTHON")
     }
     try:
         bootstrap.find_python312 = lambda preferred=None: "/usr/bin/python3.12"
@@ -491,9 +482,7 @@ def test_blender_normals_all_fixtures_and_fillet_smoothness() -> None:
         for preset in ("draft", "standard", "high", "ultra"):
             before = set(bpy.data.objects)
             try:
-                ops.import_cad_into_scene(
-                    bpy.context, str(data_dir / name), quality=preset
-                )
+                ops.import_cad_into_scene(bpy.context, str(data_dir / name), quality=preset)
                 objects = [obj for obj in _new_objects(before) if obj.type == "MESH"]
                 seen: set[int] = set()
                 for obj in objects:
@@ -553,7 +542,3 @@ def test_preferences_panel_and_memory_limit_registered() -> None:
     assert prefs_module.memory_limit_from_preferences() == 8000
     status = prefs_module.bootstrap.worker_status()
     assert "ready" in status and "venv" in status
-
-
-
-

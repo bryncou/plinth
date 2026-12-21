@@ -125,7 +125,6 @@ def test_criterion_10_stock_open_save_render_and_missing_cache() -> None:
         assert face_plate["plinth_cad_path"].count(":") >= 3
         assert face_plate["plinth_product_path"].endswith("Face Plate")
 
-
         # Delete the cache: file still opens/renders; brep_cache_available is False.
         shutil.rmtree(cache_root, ignore_errors=True)
         missing_snapshot = compat.parse_json(
@@ -151,5 +150,3 @@ def test_criterion_10_stock_open_save_render_and_missing_cache() -> None:
             except Exception:  # noqa: BLE001
                 pass
         shutil.rmtree(temp, ignore_errors=True)
-
-

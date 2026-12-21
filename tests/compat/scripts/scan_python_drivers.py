@@ -49,9 +49,8 @@ def main() -> int:
                     driver_type = str(getattr(driver, "type", ""))
                     expression = str(getattr(driver, "expression", "") or "")
                     is_simple = bool(getattr(driver, "is_simple_expression", False))
-                    is_python = (
-                        (driver_type == "SCRIPTED" and not is_simple)
-                        or (driver_type != "SCRIPTED" and expression.lstrip().startswith("#"))
+                    is_python = (driver_type == "SCRIPTED" and not is_simple) or (
+                        driver_type != "SCRIPTED" and expression.lstrip().startswith("#")
                     )
                     if is_python:
                         offenders.append(

@@ -24,6 +24,7 @@ from . import (
     lighting_ops,
     plinth_props,
     preferences,
+    workspaces,
 )
 from .studio_ops import studio_operator_classes
 
@@ -66,6 +67,7 @@ classes: tuple[type[Any], ...] = (
     *file_ops.file_operator_classes,
     *import_ops.import_operator_classes,
     *preferences.preferences_classes,
+    *workspaces.workspaces_classes,
 )
 
 

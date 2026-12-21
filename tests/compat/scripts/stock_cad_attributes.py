@@ -45,9 +45,7 @@ def main() -> int:
                     [int(item.value) for item in attribute.data] if attribute is not None else []
                 ),
                 "plinth_props": {
-                    str(key): value
-                    for key, value in obj.items()
-                    if str(key).startswith("plinth")
+                    str(key): value for key, value in obj.items() if str(key).startswith("plinth")
                 },
             }
         )

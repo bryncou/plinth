@@ -55,9 +55,7 @@ def main() -> int:
     if target_obj is not None:
         target_obj.plinth.brep_cache = "//missing_part.brep"
 
-    result = bpy.ops.wm.save_as_mainfile(
-        filepath=target, copy=False, relative_remap=False
-    )
+    result = bpy.ops.wm.save_as_mainfile(filepath=target, copy=False, relative_remap=False)
     if result != {"FINISHED"}:
         raise RuntimeError(f"could not save {target}: {result}")
     emit(

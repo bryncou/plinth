@@ -119,3 +119,94 @@ def assign_viewport_roles(rects: Sequence[tuple[float, float, float, float]]) ->
     roles[right_index] = ROLE_RIGHT
     roles[bottom_index] = ROLE_BOTTOM
     return roles
+
+
+# --- Stage 01b task workspaces (requirement 10) ----------------------------------------
+
+STUDIO_TASK = "studio"
+
+# (workspace name, task key) in the order the workspace dropdown lists them.
+TASK_WORKSPACES: tuple[tuple[str, str], ...] = (
+    ("Set up", "setup"),
+    ("Finishes", "finishes"),
+    ("Lighting", "lighting"),
+    ("Shots & Output", "shots"),
+    ("Graph", "graph"),
+)
+TASK_KEYS: tuple[str, ...] = tuple(key for _name, key in TASK_WORKSPACES)
+SHOTS_PLACEHOLDER = "Coming in Stage 06"
+
+
+def task_for_workspace_name(name: str | None) -> str:
+    """Return the Plinth task key for a workspace name (``studio`` for Studio/others)."""
+    for workspace_name, key in TASK_WORKSPACES:
+        if workspace_name == name:
+            return key
+    return STUDIO_TASK
+
+
+def workspace_name_for_task(task: str) -> str | None:
+    """Return the Plinth workspace name for a task key, or ``None``."""
+    for workspace_name, key in TASK_WORKSPACES:
+        if key == task:
+            return workspace_name
+    return None
+
+
+# --- Customisable toolbar strip (requirement 11) --------------------------------------
+
+# (tool key, label, operator bl_idname, icon concept). Only tools that exist today.
+TOOLBAR_TOOLS: tuple[tuple[str, str, str, str], ...] = (
+    ("import", "Import", "plinth.import_cad", "import"),
+    ("add_light", "Add light", "plinth.apply_studio_preset", "add_light"),
+    ("place_highlight", "Place highlight", "plinth.place_highlight", "place_highlight"),
+    ("frame", "Frame product", "plinth.frame_all", "frame_all"),
+    ("apply_preset", "Apply preset", "plinth.apply_studio_preset", "apply_preset"),
+    ("open_graph", "Open graph", "plinth.open_graph", "open_graph"),
+)
+TOOLBAR_TOOL_KEYS: tuple[str, ...] = tuple(tool[0] for tool in TOOLBAR_TOOLS)
+
+# Per-workspace default buttons (task key -> tool keys in display order).
+DEFAULT_TOOLBAR: dict[str, tuple[str, ...]] = {
+    STUDIO_TASK: ("import", "place_highlight", "frame", "open_graph"),
+    "setup": ("import", "frame"),
+    "finishes": ("open_graph", "frame"),
+    "lighting": ("add_light", "place_highlight", "apply_preset"),
+    "shots": ("frame", "import"),
+    "graph": ("open_graph", "frame"),
+}
+
+
+def toolbar_tool(tool_key: str) -> tuple[str, str, str, str] | None:
+    """Return ``(key, label, operator, icon concept)`` for a toolbar tool key."""
+    for tool in TOOLBAR_TOOLS:
+        if tool[0] == tool_key:
+            return tool
+    return None
+
+
+def toolbar_from_string(text: str) -> list[str]:
+    """Parse the comma-separated toolbar preference into known tool keys, in display order."""
+    chosen = {part.strip() for part in str(text or "").split(",") if part.strip()}
+    return [key for key in TOOLBAR_TOOL_KEYS if key in chosen]
+
+
+def toolbar_to_string(keys: Sequence[str]) -> str:
+    """Serialise tool keys into the comma-separated preference string."""
+    chosen = set(keys)
+    return ",".join(key for key in TOOLBAR_TOOL_KEYS if key in chosen)
+
+
+def default_toolbar_string(task: str) -> str:
+    """The default toolbar preference string for a task key."""
+    return toolbar_to_string(DEFAULT_TOOLBAR.get(task, DEFAULT_TOOLBAR[STUDIO_TASK]))
+
+
+def toggle_toolbar_tool(text: str, tool_key: str) -> str:
+    """Return the preference string with ``tool_key`` ticked or unticked."""
+    keys = toolbar_from_string(text)
+    if tool_key in keys:
+        keys.remove(tool_key)
+    elif tool_key in TOOLBAR_TOOL_KEYS:
+        keys.append(tool_key)
+    return toolbar_to_string(keys)

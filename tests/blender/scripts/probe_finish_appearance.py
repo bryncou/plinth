@@ -72,9 +72,7 @@ def main() -> None:
         direction = (camera.location - ball_center).normalized()
         camera.data.lens = 85.0
         camera.location = ball_center + direction * 0.25
-        camera.rotation_euler = (ball_center - camera.location).to_track_quat(
-            "-Z", "Y"
-        ).to_euler()
+        camera.rotation_euler = (ball_center - camera.location).to_track_quat("-Z", "Y").to_euler()
         linear_png = temp / "brushed_linear.png"
         radial_png = temp / "brushed_radial.png"
         render_material(
@@ -101,8 +99,7 @@ def main() -> None:
         mae_fraction = mae / 255.0
         print(f"FINISH_APPEARANCE_BRUSHED_MAE {mae_fraction:.4f}", flush=True)
         assert mae_fraction > BRUSHED_MAE_THRESHOLD, (
-            f"brushed linear vs radial MAE {mae_fraction:.4f} "
-            f"is not above {BRUSHED_MAE_THRESHOLD}"
+            f"brushed linear vs radial MAE {mae_fraction:.4f} is not above {BRUSHED_MAE_THRESHOLD}"
         )
 
         # Translucent: a light behind the ball must make the default read brighter than
@@ -139,9 +136,7 @@ def main() -> None:
         w0, h0, zero_rgb = make_finish_sheets.read_png_rgb(pass_zero_png)
         assert (w, h) == (64, 64) == (w0, h0), (w, h, w0, h0)
         mask = [
-            offset
-            for offset in range(0, len(zero_rgb), 3)
-            if _luminance(zero_rgb, offset) > 10.0
+            offset for offset in range(0, len(zero_rgb), 3) if _luminance(zero_rgb, offset) > 10.0
         ]
         assert len(mask) > 500, f"backlit ball mask too small: {len(mask)} pixels"
         default_mean = sum(_luminance(default_rgb, i) for i in mask) / len(mask)

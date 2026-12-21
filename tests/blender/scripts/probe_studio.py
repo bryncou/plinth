@@ -55,7 +55,9 @@ def _check_studio_layout(core, shell) -> None:
     assert screen.name == core.STUDIO_NAME
     assert window.workspace.name == core.STUDIO_NAME
     workspace_names = {ws.name for ws in bpy.data.workspaces}
-    assert workspace_names == {core.STUDIO_NAME, "Layout"}, workspace_names
+    # Stage 01b adds the five task workspaces; Studio and the stock Layout fallback stay.
+    expected = {core.STUDIO_NAME, "Layout"} | {name for name, _task in core.TASK_WORKSPACES}
+    assert workspace_names == expected, workspace_names
     screen_names = {sc.name for sc in bpy.data.screens}
     assert {core.STUDIO_NAME, "Layout"} <= screen_names, screen_names
     layout_workspace = bpy.data.workspaces.get("Layout")
@@ -70,9 +72,7 @@ def _check_studio_layout(core, shell) -> None:
     areas = list(screen.areas)
     assert len(areas) == 4
     assert {area.type for area in areas} == {"VIEW_3D"}
-    assert all(
-        area.type not in {"PROPERTIES", "OUTLINER", "DOPESHEET_EDITOR"} for area in areas
-    )
+    assert all(area.type not in {"PROPERTIES", "OUTLINER", "DOPESHEET_EDITOR"} for area in areas)
     for area in areas:
         space = area.spaces.active
         assert space.show_region_header is False
@@ -114,9 +114,10 @@ def _check_defaults_and_inspector(core, defaults, ops, shell) -> None:
         "startup should have no selected objects"
     )
     assert scene.objects["Backdrop Floor"].hide_select is True
-    assert core.inspector_heading(
-        active.name if active else None, active.type if active else None
-    ) == "Scene"
+    assert (
+        core.inspector_heading(active.name if active else None, active.type if active else None)
+        == "Scene"
+    )
     expected_device = defaults.detect_cycles_device(bpy.context)
     assert expected_device in {"GPU", "CPU"}
     assert scene.render.engine == "CYCLES"
@@ -152,25 +153,27 @@ def _check_defaults_and_inspector(core, defaults, ops, shell) -> None:
     scene.collection.objects.link(light)
     view_layer.objects.active = None
     active = view_layer.objects.active
-    assert core.inspector_heading(
-        active.name if active else None, active.type if active else None
-    ) == "Scene"
+    assert (
+        core.inspector_heading(active.name if active else None, active.type if active else None)
+        == "Scene"
+    )
     view_layer.objects.active = speaker
-    assert core.inspector_heading(
-        view_layer.objects.active.name, view_layer.objects.active.type
-    ) == "Part: Speaker Body"
+    assert (
+        core.inspector_heading(view_layer.objects.active.name, view_layer.objects.active.type)
+        == "Part: Speaker Body"
+    )
     view_layer.objects.active = light
-    assert core.inspector_heading(
-        view_layer.objects.active.name, view_layer.objects.active.type
-    ) == "Light: Key Light"
+    assert (
+        core.inspector_heading(view_layer.objects.active.name, view_layer.objects.active.type)
+        == "Light: Key Light"
+    )
     view_layer.objects.active = None
     bpy.data.objects.remove(light, do_unlink=True)
 
     # Keymaps: F frames all, double-click frames selection; Ctrl+Z/S/O remain in stock keymaps.
     assert shell._KEYMAP_ITEMS
     assert any(
-        item.type == "F" and item.idname == "plinth.frame_all"
-        for item in shell._KEYMAP_ITEMS
+        item.type == "F" and item.idname == "plinth.frame_all" for item in shell._KEYMAP_ITEMS
     )
     assert any(
         item.type == "LEFTMOUSE"

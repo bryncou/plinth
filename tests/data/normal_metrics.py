@@ -125,8 +125,7 @@ def metrics(glb_path: Path, step_path: Path) -> dict[str, float]:
         unique: list[tuple[float, float, float]] = []
         for normal in normals:
             same = any(
-                sum(normal[k] * other[k] for k in range(3)) > 1.0 - 1e-12
-                for other in unique
+                sum(normal[k] * other[k] for k in range(3)) > 1.0 - 1e-12 for other in unique
             )
             if not same:
                 unique.append(normal)
@@ -177,4 +176,3 @@ def main(argv: list[str]) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
-

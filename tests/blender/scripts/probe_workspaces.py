@@ -1,0 +1,240 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Headless probe for Stage 01b task workspaces, the workspace dropdown and the toolbar strip.
+
+Run as: blender -b --factory-startup --python probe_workspaces.py -- <extension module> <blend>
+Prints WORKSPACES_PROBE_OK on success; any failed assertion exits non-zero.
+"""
+
+from __future__ import annotations
+
+import importlib
+import sys
+from types import SimpleNamespace
+
+import bpy
+
+
+def _args() -> list[str]:
+    raw = sys.argv
+    return raw[raw.index("--") + 1 :] if "--" in raw else []
+
+
+def _modules(module_name: str):
+    core = importlib.import_module(f"{module_name}.core.studio")
+    workspaces = importlib.import_module(f"{module_name}.ui.workspaces")
+    shell = importlib.import_module(f"{module_name}.ui.studio_shell")
+    return core, workspaces, shell
+
+
+LOCK_ATTRS = (
+    ("apps", "show_corner_split"),
+    ("apps", "show_regions_visibility_toggle"),
+    ("apps", "show_edge_resize"),
+    ("system", "use_region_overlap"),
+)
+
+
+def _lock_values() -> dict[str, bool]:
+    prefs = bpy.context.preferences
+    return {
+        f"{group}.{attr}": bool(getattr(getattr(prefs, group), attr)) for group, attr in LOCK_ATTRS
+    }
+
+
+def _rna_defaults() -> dict[str, bool]:
+    prefs = bpy.context.preferences
+    return {
+        f"{group}.{attr}": bool(
+            getattr(getattr(prefs, group).bl_rna.properties[attr], "default", False)
+        )
+        for group, attr in LOCK_ATTRS
+    }
+
+
+def _check_layout_locks_pre_template() -> None:
+    """Criterion 5: with --factory-startup and no template the values are Blender defaults."""
+    values = _lock_values()
+    assert values == _rna_defaults(), (values, _rna_defaults())
+
+
+def _check_layout_locks_active(shell) -> None:
+    """Criterion 6: the layout is locked inside Plinth Studio and restored on escape."""
+    assert shell.is_template_active() and shell.is_studio_mode()
+    assert shell.layout_locks_active() is True
+    values = _lock_values()
+    assert values["system.use_region_overlap"] is True, values
+    assert values["apps.show_edge_resize"] is True, values
+    assert values["apps.show_corner_split"] is False, values
+    assert values["apps.show_regions_visibility_toggle"] is False, values
+    defaults = _rna_defaults()
+    assert bpy.ops.plinth.open_in_blender() == {"FINISHED"}
+    assert _lock_values() == defaults, (_lock_values(), defaults)
+    assert shell.layout_locks_active() is False
+    assert bpy.ops.plinth.back_to_studio() == {"FINISHED"}
+    assert shell.layout_locks_active() is True
+    assert _lock_values()["apps.show_corner_split"] is False
+
+
+def _check_workspaces(core, workspaces) -> dict[str, tuple[int, ...]]:
+    names = {workspace.name for workspace in bpy.data.workspaces}
+    for name in (
+        "Studio",
+        "Set up",
+        "Finishes",
+        "Lighting",
+        "Shots & Output",
+        "Graph",
+        "Layout",
+    ):
+        assert name in names, f"missing workspace {name!r}: {sorted(names)}"
+    widths: dict[str, tuple[int, ...]] = {}
+    for name, task in core.TASK_WORKSPACES:
+        workspace = bpy.data.workspaces[name]
+        assert workspaces.active_task(SimpleNamespace(workspace=workspace)) == task, name
+        assert len(workspace.screens) == 1, name
+        screen = workspace.screens[0]
+        assert screen.name == name, (name, screen.name)
+        areas = list(screen.areas)
+        assert len(areas) == 4, (name, len(areas))
+        assert [area.type for area in areas[1:]] == ["VIEW_3D"] * 3, name
+        expected_centre = "NODE_EDITOR" if task == "graph" else "VIEW_3D"
+        assert areas[0].type == expected_centre, (name, areas[0].type)
+        # The toolbar strip lives in the centre area's header region.
+        assert any(getattr(space, "show_region_header", False) for space in areas[0].spaces), (
+            f"{name}: centre header hidden"
+        )
+        widths[task] = tuple(area.width for area in areas)
+    # Each workspace has its own panel sizes: switching workspaces changes the layout.
+    assert len(set(widths.values())) > 1, widths
+    assert widths["lighting"] != widths["setup"], widths
+    # The Graph centre is Blender's own Shader Editor, unchanged.
+    graph_screen = bpy.data.workspaces["Graph"].screens[0]
+    node_area = next(area for area in graph_screen.areas if area.type == "NODE_EDITOR")
+    space = next(item for item in node_area.spaces if item.type == "NODE_EDITOR")
+    assert space.tree_type == "ShaderNodeTree", space.tree_type
+    return widths
+
+
+def _check_switching(core, workspaces) -> None:
+    """Switching workspaces changes the layout and the toolbar's default buttons.
+
+    Headless Blender defers the window's workspace swap (there is no UI event loop), so the
+    active-workspace read-back is checked through the task mapping that drives the layout and
+    toolbar; the switch operator itself is checked for its FINISHED/CANCELLED contract.
+    """
+    geometries: dict[str, tuple[tuple[int, int, int, int], ...]] = {}
+    toolbars: dict[str, list[str]] = {}
+    for name, task in core.TASK_WORKSPACES:
+        assert bpy.ops.plinth.switch_workspace(workspace=name) == {"FINISHED"}
+        workspace = bpy.data.workspaces[name]
+        assert workspaces.active_task(SimpleNamespace(workspace=workspace)) == task, name
+        screen = workspace.screens[0]
+        geometries[task] = tuple((area.x, area.y, area.width, area.height) for area in screen.areas)
+        toolbars[task] = workspaces.toolbar_tools(task)
+    assert len(set(geometries.values())) > 1, geometries
+    assert len({tuple(tools) for tools in toolbars.values()}) > 1, toolbars
+    studio_ws = bpy.data.workspaces["Studio"]
+    assert workspaces.active_task(SimpleNamespace(workspace=studio_ws)) == core.STUDIO_TASK
+    # The workspace dropdown lists the task workspaces and the save/update layout entries.
+    assert "Set up" in [name for name, _task in core.TASK_WORKSPACES]
+    for operator_id in ("save_workspace_layout", "update_workspace_layout"):
+        assert hasattr(bpy.ops.plinth, operator_id), operator_id
+    try:
+        bpy.ops.plinth.switch_workspace(workspace="No such workspace")
+    except RuntimeError:
+        pass  # the operator reports an ERROR and cancels
+    else:
+        raise AssertionError("switch_workspace accepted a missing workspace")
+
+
+def _check_graph_material(core, workspaces) -> None:
+    obj = bpy.data.objects["Speaker Body"]
+    bpy.context.view_layer.objects.active = obj
+    material = obj.active_material
+    assert material is not None and material.node_tree is not None
+    assert bpy.ops.plinth.switch_workspace(workspace="Graph") == {"FINISHED"}
+    screen = bpy.data.workspaces["Graph"].screens[0]
+    node_area = next(area for area in screen.areas if area.type == "NODE_EDITOR")
+    space = next(item for item in node_area.spaces if item.type == "NODE_EDITOR")
+    assert space.node_tree == material.node_tree, (space.node_tree, material.node_tree)
+    assert space.shader_type == "OBJECT"
+
+
+def _check_toolbar(core, workspaces) -> None:
+    defaults = {task: workspaces.toolbar_tools(task) for task in core.TASK_KEYS}
+    for task, tools in defaults.items():
+        assert set(tools) <= set(core.TOOLBAR_TOOL_KEYS), (task, tools)
+    # Per-workspace defaults: Lighting offers Add light / Place highlight; Set up offers Import.
+    assert "add_light" in defaults["lighting"] and "place_highlight" in defaults["lighting"]
+    assert "import" in defaults["setup"]
+    assert defaults["lighting"] != defaults["setup"], defaults
+    # Switching workspaces changes the toolbar's default buttons.
+    lighting = bpy.data.workspaces["Lighting"]
+    screen = lighting.screens[0]
+    centre = screen.areas[0]
+    fake = SimpleNamespace(area=centre, screen=screen, workspace=lighting, scene=bpy.context.scene)
+    drawn: list[str] = []
+
+    class _Row:
+        def operator(self, idname, *args, **kwargs):
+            drawn.append(idname)
+            return SimpleNamespace()
+
+        def menu(self, *args, **kwargs):
+            return None
+
+        def separator(self, *args, **kwargs):
+            return None
+
+    layout = SimpleNamespace(row=lambda **kwargs: _Row())
+    assert workspaces.draw_toolbar(fake, layout) is True
+    assert "plinth.place_highlight" in drawn, drawn
+    assert "plinth.import_cad" not in drawn, drawn
+    # Tick a button for Lighting: stored in the add-on preferences, not in the .blend.
+    before = workspaces.toolbar_tools("lighting")
+    assert bpy.ops.plinth.toggle_toolbar_tool(workspace_task="lighting", tool="frame") == {
+        "FINISHED"
+    }
+    after = workspaces.toolbar_tools("lighting")
+    assert "frame" in after and after != before, (before, after)
+    prefs = workspaces.addon_preferences()
+    assert prefs is not None and "frame" in prefs.plinth_toolbar_lighting
+    assert "plinth_toolbar_lighting" not in bpy.context.scene.keys()
+    for cls in workspaces.workspaces_classes:
+        if hasattr(cls, "bl_options"):
+            assert "UNDO" in cls.bl_options, f"{cls.__name__} is not undoable"
+
+
+def _check_saved_layout(workspaces, blend_path: str) -> None:
+    assert bpy.ops.plinth.switch_workspace(workspace="Lighting") == {"FINISHED"}
+    assert bpy.ops.plinth.save_workspace_layout(layout_name="Lit layout") == {"FINISHED"}
+    assert bpy.data.workspaces.get("Lit layout") is not None
+    assert "Lit layout" in workspaces.saved_layouts(), workspaces.saved_layouts()
+    assert bpy.ops.plinth.update_workspace_layout(layout_name="Lit layout") == {"FINISHED"}
+    assert bpy.data.workspaces.get("Lit layout") is not None
+    assert bpy.ops.wm.save_as_mainfile(filepath=blend_path) == {"FINISHED"}
+    assert bpy.ops.wm.save_userpref() == {"FINISHED"}
+
+
+def main() -> None:
+    args = _args()
+    if len(args) < 2:
+        raise SystemExit("usage: ... -- <extension module> <blend path>")
+    module_name, blend_path = args[0], args[1]
+    assert bpy.ops.preferences.addon_enable(module=module_name) == {"FINISHED"}
+    core, workspaces, shell = _modules(module_name)
+    _check_layout_locks_pre_template()
+    assert bpy.ops.wm.read_homefile(app_template=core.TEMPLATE_ID, load_ui=True) == {"FINISHED"}
+    assert shell.is_template_active() and shell.is_studio_mode()
+    _check_layout_locks_active(shell)
+    _check_workspaces(core, workspaces)
+    _check_switching(core, workspaces)
+    _check_graph_material(core, workspaces)
+    _check_toolbar(core, workspaces)
+    _check_saved_layout(workspaces, blend_path)
+    print("WORKSPACES_PROBE_OK", flush=True)
+
+
+if __name__ == "__main__":
+    main()

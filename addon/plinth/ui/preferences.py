@@ -8,6 +8,7 @@ from typing import Any
 
 import bpy
 
+from ..core import studio as studio_core
 from ..importers import bootstrap
 from . import icons
 
@@ -126,6 +127,45 @@ class PLINTH_AddonPreferences(bpy.types.AddonPreferences):
         max=131072,
     )
 
+    # Stage 01b requirement 11: per-workspace toolbar ticks live in the add-on preferences, so
+    # they are never written into the .blend and stock Blender is unaffected. One
+    # comma-separated string per Plinth task workspace.
+    plinth_toolbar_studio: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="Studio toolbar",
+        description="Task buttons shown in the Studio workspace toolbar strip",
+        default=studio_core.default_toolbar_string(studio_core.STUDIO_TASK),
+    )
+    plinth_toolbar_setup: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="Set up toolbar",
+        description="Task buttons shown in the Set up workspace toolbar strip",
+        default=studio_core.default_toolbar_string("setup"),
+    )
+    plinth_toolbar_finishes: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="Finishes toolbar",
+        description="Task buttons shown in the Finishes workspace toolbar strip",
+        default=studio_core.default_toolbar_string("finishes"),
+    )
+    plinth_toolbar_lighting: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="Lighting toolbar",
+        description="Task buttons shown in the Lighting workspace toolbar strip",
+        default=studio_core.default_toolbar_string("lighting"),
+    )
+    plinth_toolbar_shots: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="Shots & Output toolbar",
+        description="Task buttons shown in the Shots & Output workspace toolbar strip",
+        default=studio_core.default_toolbar_string("shots"),
+    )
+    plinth_toolbar_graph: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="Graph toolbar",
+        description="Task buttons shown in the Graph workspace toolbar strip",
+        default=studio_core.default_toolbar_string("graph"),
+    )
+    plinth_saved_layouts: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="Saved layouts",
+        description="Workspace layouts saved with Save layout as… (comma-separated names)",
+        default="",
+    )
+
     def draw(self, context):
         layout = self.layout
         status = bootstrap.worker_status()
@@ -146,6 +186,29 @@ class PLINTH_AddonPreferences(bpy.types.AddonPreferences):
         if _WORKER_INSTALL_STATE.get("message"):
             box.label(text=_WORKER_INSTALL_STATE.get("message", ""))
         layout.prop(self, "memory_limit_mb")
+        box = layout.box()
+        box.label(text="Toolbar strip", icon=icons.icon("toolbar_options"))
+        for _name, task in studio_core.TASK_WORKSPACES:
+            column = box.column(align=True)
+            column.label(text=studio_core.workspace_name_for_task(task) or task)
+            row = column.row(align=True)
+            enabled = set(studio_core.toolbar_from_string(getattr(self, toolbar_prop(task))))
+            for tool_key, label, _operator, _concept in studio_core.TOOLBAR_TOOLS:
+                toggle = row.operator(
+                    "plinth.toggle_toolbar_tool",
+                    text=label,
+                    depress=tool_key in enabled,
+                    icon=icons.icon(
+                        "rule_set_active" if tool_key in enabled else "rule_set_inactive"
+                    ),
+                )
+                toggle.workspace_task = task
+                toggle.tool = tool_key
+
+
+def toolbar_prop(task: str) -> str:
+    """Add-on preference attribute holding the toolbar ticks for a task key."""
+    return f"plinth_toolbar_{task}"
 
 
 preferences_classes: tuple[type[Any], ...] = (

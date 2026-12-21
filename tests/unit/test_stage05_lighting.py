@@ -231,9 +231,7 @@ def test_barycentric_and_blended_normals() -> None:
     weights = highlight.barycentric((0.25, 0.5, 0.0), a, b, c)
     assert weights == pytest.approx((0.25, 0.25, 0.5))
     assert sum(weights) == pytest.approx(1.0)
-    blended = highlight.blend_normals(
-        ((0.0, 0.0, 1.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)), weights
-    )
+    blended = highlight.blend_normals(((0.0, 0.0, 1.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)), weights)
     assert highlight.length(blended) == pytest.approx(1.0)
     assert blended[0] > 0.0 and blended[1] > 0.0 and blended[2] > 0.0
     face = highlight.face_normal_and_barycentric_fallback((0.2, 0.2, 0.0), a, b, c)

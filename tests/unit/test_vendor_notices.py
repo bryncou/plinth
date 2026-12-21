@@ -81,6 +81,7 @@ def _write_vendor(root: Path, kind: str, project: str, **overrides: str) -> Path
     else:
         directory = root / "addon" / "plinth" / "assets" / "third_party" / project
     directory.mkdir(parents=True)
+
     def toml_value(value: str) -> str:
         return value if value.isdigit() or value.startswith("[") else json.dumps(value)
 
@@ -139,7 +140,7 @@ def test_generates_notices_for_code_and_assets(tmp_path: Path) -> None:
 
 def test_invalid_vendor_toml_fails_cleanly(tmp_path: Path, capsys) -> None:
     vendor = _write_vendor(tmp_path, "code", "broken")
-    vendor.write_text("schema = 1\nproject = \"broken\"\n", encoding="utf-8")
+    vendor.write_text('schema = 1\nproject = "broken"\n', encoding="utf-8")
     assert gen_notices.main(["--root", str(tmp_path)]) == 1
     captured = capsys.readouterr()
     assert "missing required keys" in captured.err

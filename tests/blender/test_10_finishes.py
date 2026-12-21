@@ -87,9 +87,7 @@ def test_plinth_to_stock_finish_roundtrip_keeps_graphs_and_render() -> None:
     try:
         fixture = temp / "all_finish_types.blend"
         built = compat.parse_json(
-            compat.run_plinth(
-                None, "plinth_finish_fixture.py", fixture, blender=blender_binary()
-            )
+            compat.run_plinth(None, "plinth_finish_fixture.py", fixture, blender=blender_binary())
         )
         assert fixture.is_file()
         assert built["dependencies"]["missing_groups"] == [], built["dependencies"]
@@ -98,9 +96,7 @@ def test_plinth_to_stock_finish_roundtrip_keeps_graphs_and_render() -> None:
         assert len(built["assigned"]) == 12, sorted(built["assigned"])
         assert len(built["materials"]) == 12, sorted(built["materials"])
         assert len(set(built["assigned"].values())) == 12
-        type_groups = sorted(
-            name for name in built["node_groups"] if name.startswith("PL_Type_")
-        )
+        type_groups = sorted(name for name in built["node_groups"] if name.startswith("PL_Type_"))
         assert len(type_groups) == 12, type_groups
 
         stock_png = temp / "stock.png"
@@ -157,9 +153,7 @@ def test_stock_material_library_appends_with_inspector_controls() -> None:
     try:
         library = temp / "stock_materials.blend"
         built = compat.parse_json(
-            compat.run_stock(
-                None, "stock_finish_library.py", library, blender=blender_binary()
-            )
+            compat.run_stock(None, "stock_finish_library.py", library, blender=blender_binary())
         )
         assert built["plinth_loaded"] is False
         assert built["materials"] == built["assets"], built

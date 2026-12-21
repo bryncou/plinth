@@ -38,9 +38,7 @@ def _controls(model) -> list[dict[str, Any]]:
 def main() -> int:
     args = cli_args()
     if len(args) < 2:
-        raise SystemExit(
-            "usage: plinth_finish_append.py -- <library.blend> <out_dir>"
-        )
+        raise SystemExit("usage: plinth_finish_append.py -- <library.blend> <out_dir>")
     library = Path(args[0])
     out_dir = Path(args[1])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -99,9 +97,7 @@ def main() -> int:
 
     # Append every material from the stock library, like dropping it onto a part.
     with bpy.data.libraries.load(str(library), link=False) as (data_from, data_to):
-        stock_names = [
-            str(getattr(item, "name", item)) for item in list(data_from.materials)
-        ]
+        stock_names = [str(getattr(item, "name", item)) for item in list(data_from.materials)]
         data_to.materials = list(stock_names)
 
     results: list[dict[str, Any]] = []
@@ -124,10 +120,8 @@ def main() -> int:
             "note": model.note,
             "has_finish_type": bool(model.type_choices),
             "controls": _controls(model),
-            "open_graph_button": inspector_core.KEY_OPEN_GRAPH
-            in [item.key for item in items],
-            "make_unique_button": inspector_core.KEY_MAKE_UNIQUE
-            in [item.key for item in items],
+            "open_graph_button": inspector_core.KEY_OPEN_GRAPH in [item.key for item in items],
+            "make_unique_button": inspector_core.KEY_MAKE_UNIQUE in [item.key for item in items],
             "graph_before": before,
             "graph_after_select": after_select,
             "graph_size_unchanged_by_select": before == after_select,

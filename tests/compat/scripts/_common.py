@@ -144,9 +144,7 @@ def file_snapshot() -> dict[str, Any]:
             "camera": scene.camera.name if scene and scene.camera else None,
             "world": scene.world.name if scene and scene.world else None,
         },
-        "objects": sorted(
-            [(obj.name, obj.type) for obj in getattr(bpy.data, "objects", [])]
-        ),
+        "objects": sorted([(obj.name, obj.type) for obj in getattr(bpy.data, "objects", [])]),
     }
 
 
@@ -306,9 +304,7 @@ def render_world_snapshot() -> dict[str, Any]:
         ),
         "cycles_samples": int(scene.cycles.samples) if scene is not None else 0,
         "cycles_device": str(scene.cycles.device) if scene is not None else "",
-        "view_transform": (
-            str(scene.view_settings.view_transform) if scene is not None else ""
-        ),
+        "view_transform": (str(scene.view_settings.view_transform) if scene is not None else ""),
         "view_look": str(scene.view_settings.look) if scene is not None else "",
         "view_exposure": float(scene.view_settings.exposure) if scene is not None else 0.0,
         "view_gamma": float(scene.view_settings.gamma) if scene is not None else 0.0,
@@ -316,14 +312,10 @@ def render_world_snapshot() -> dict[str, Any]:
         "unit_scale": float(scene.unit_settings.scale_length) if scene is not None else 0.0,
         "length_unit": str(scene.unit_settings.length_unit) if scene is not None else "",
         "camera": (
-            str(scene.camera.name)
-            if scene is not None and scene.camera is not None
-            else None
+            str(scene.camera.name) if scene is not None and scene.camera is not None else None
         ),
         "world_name": str(world.name) if world is not None else None,
-        "world_use_nodes": bool(getattr(world, "use_nodes", False))
-        if world is not None
-        else False,
+        "world_use_nodes": bool(getattr(world, "use_nodes", False)) if world is not None else False,
         "world_custom_hdri_marker": (
             str(world.get("custom_hdri_world", "")) if world is not None else ""
         ),

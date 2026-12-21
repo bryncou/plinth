@@ -11,7 +11,7 @@ theme lookups and derived values: no colour literals live here.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 Rgba = tuple[float, float, float, float]
 
@@ -20,7 +20,7 @@ GIZMO_ALPHA = 0.85
 GIZMO_ALPHA_HIGHLIGHT = 1.0
 GIZMO_BACKDROP_FILL_ALPHA = 0.72
 GIZMO_SCALE_BASIS = 14.0
-_TRANSPARENT: Rgba = tuple([0.0] * 4)
+_TRANSPARENT: Rgba = cast(Rgba, tuple(0.0 for _ in range(4)))
 BASE_TEXT_SIZE = 11.0
 BASE_LINE_WIDTH = 1.0
 

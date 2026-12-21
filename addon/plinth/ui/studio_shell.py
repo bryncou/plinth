@@ -13,7 +13,7 @@ import bpy
 
 from ..core import compat as compat_core
 from ..core import studio as studio_core
-from . import defaults, finish_inspector, icons, studio_draw, style
+from . import defaults, finish_inspector, icons, studio_draw, style, workspaces
 
 _OVERRIDE = None
 _TEMPLATE_ACTIVE = False
@@ -26,6 +26,71 @@ _MENU_FUNC = None
 _TIMER_PENDING = False
 _PREF_SNAPSHOT: list[tuple[Any, str, Any]] = []
 _EXIT_HANDLER = None
+_LOCK_SNAPSHOT: list[tuple[Any, str, Any]] = []
+_LOCK_EXIT_HANDLER = None
+
+
+# Stage 01b requirement 4: layout locks kept inside Plinth Studio only.
+LAYOUT_LOCKS: tuple[tuple[str, str, bool], ...] = (
+    ("apps", "show_corner_split", False),
+    ("apps", "show_regions_visibility_toggle", False),
+    ("apps", "show_edge_resize", True),
+    ("system", "use_region_overlap", True),
+)
+
+
+def _apply_layout_locks() -> None:
+    """Lock the Studio layout preferences and remember the user's values."""
+    global _LOCK_EXIT_HANDLER
+    if _LOCK_SNAPSHOT:
+        return
+    try:
+        prefs = bpy.context.preferences
+    except Exception:  # noqa: BLE001
+        return
+    for group, attr, value in LAYOUT_LOCKS:
+        owner = getattr(prefs, group, None)
+        if owner is None or not hasattr(owner, attr):
+            continue
+        try:
+            _LOCK_SNAPSHOT.append((owner, attr, getattr(owner, attr)))
+            setattr(owner, attr, value)
+        except Exception:  # noqa: BLE001
+            pass
+    if _LOCK_SNAPSHOT and _LOCK_EXIT_HANDLER is None:
+        try:
+            bpy.app.handlers.exit_pre.append(_exit_pre_locks)
+            _LOCK_EXIT_HANDLER = _exit_pre_locks
+        except Exception:  # noqa: BLE001
+            _LOCK_EXIT_HANDLER = None
+
+
+def _restore_layout_locks() -> None:
+    """Give the user's own layout preferences back (Open in Blender / template unload)."""
+    global _LOCK_EXIT_HANDLER
+    while _LOCK_SNAPSHOT:
+        owner, attr, value = _LOCK_SNAPSHOT.pop()
+        try:
+            setattr(owner, attr, value)
+        except Exception:  # noqa: BLE001
+            pass
+    if _LOCK_EXIT_HANDLER is not None:
+        try:
+            if _LOCK_EXIT_HANDLER in bpy.app.handlers.exit_pre:
+                bpy.app.handlers.exit_pre.remove(_LOCK_EXIT_HANDLER)
+        except Exception:  # noqa: BLE001
+            pass
+        _LOCK_EXIT_HANDLER = None
+
+
+def layout_locks_active() -> bool:
+    """True while Plinth Studio holds the layout locks."""
+    return bool(_LOCK_SNAPSHOT)
+
+
+@bpy.app.handlers.persistent
+def _exit_pre_locks(_dummy) -> None:
+    _restore_layout_locks()
 
 
 def _suppress_viewport_info() -> None:
@@ -267,7 +332,11 @@ class PLINTH_MT_project(bpy.types.Menu):
 
 
 class PLINTH_HT_topbar(bpy.types.Header):
-    """Studio top bar drawn in place of Blender's stock TOPBAR_HT_upper_bar."""
+    """Studio top bar drawn in place of Blender's stock TOPBAR_HT_upper_bar.
+
+    Stage 01b layout: the Plinth wordmark (custom icon, also the app menu), the project name,
+    Save and Import on the left; the workspace dropdown and Render on the right.
+    """
 
     bl_space_type = "TOPBAR"
 
@@ -275,23 +344,30 @@ class PLINTH_HT_topbar(bpy.types.Header):
         layout = self.layout
         alignment = getattr(context.region, "alignment", "LEFT")
         if alignment == "RIGHT":
-            PLINTH_HT_topbar._draw_right(layout)
+            PLINTH_HT_topbar._draw_right(layout, context)
         else:
             PLINTH_HT_topbar._draw_left(layout, context)
 
     @staticmethod
+    def _project_name() -> str:
+        try:
+            path = str(bpy.data.filepath or "")
+            if path:
+                return os.path.splitext(os.path.basename(path))[0]
+        except Exception:  # noqa: BLE001
+            pass
+        return "Untitled"
+
+    @staticmethod
     def _draw_left(layout, context=None) -> None:
-        row = layout.row()
-        row.menu("PLINTH_MT_app", text="Plinth")
-        row.menu("PLINTH_MT_project", text="Project")
-        row.menu("TOPBAR_MT_file_import", text="Import")
-        row.separator(type="LINE")
-        row.operator("plinth.select", text="Select", icon=icons.icon("select"))
-        row.operator("plinth.move", text="Move", icon=icons.icon("move"))
-        row.operator(
-            "plinth.place_highlight", text="Place Highlight", icon=icons.icon("place_highlight")
-        )
-        row.operator("plinth.frame_all", text="Frame", icon=icons.icon("frame_all"))
+        row = layout.row(align=True)
+        try:
+            row.menu("PLINTH_MT_app", text="", icon_value=icons.preview_icon("custom:wordmark"))
+        except Exception:  # noqa: BLE001 - fall back to a text wordmark
+            row.menu("PLINTH_MT_app", text="Plinth")
+        row.label(text=PLINTH_HT_topbar._project_name())
+        row.operator("wm.save_mainfile", text="Save", icon=icons.icon("save"))
+        row.menu("TOPBAR_MT_file_import", text="Import", icon=icons.icon("import"))
         try:
             if context is not None and context.scene.render.engine != "CYCLES":
                 row.separator(type="LINE")
@@ -317,19 +393,31 @@ class PLINTH_HT_topbar(bpy.types.Header):
             pass
 
     @staticmethod
-    def _draw_right(layout) -> None:
-        row = layout.row()
+    def _draw_right(layout, context=None) -> None:
+        row = layout.row(align=True)
         row.alignment = "RIGHT"
-        row.operator("wm.search_menu", text="Search", icon=icons.icon("search"))
+        name = "Workspaces"
+        try:
+            workspace = getattr(context, "workspace", None)
+            if workspace is not None:
+                name = workspace.name
+        except Exception:  # noqa: BLE001
+            pass
+        row.menu("PLINTH_MT_workspaces", text=name, icon=icons.icon("workspace"))
         row.operator("render.render", text="Render", icon=icons.icon("render"))
 
 
 class PLINTH_HT_view3d_header(bpy.types.Header):
-    """Studio 3D Viewport header replacement: draws nothing while Studio is active."""
+    """Viewport header replacement: the toolbar strip, or nothing in Studio."""
 
     bl_space_type = "VIEW_3D"
 
     def draw(self, context):
+        try:
+            if workspaces.draw_toolbar(context, self.layout):
+                return None
+        except Exception:  # noqa: BLE001 - never break viewport drawing
+            pass
         return None
 
 
@@ -379,7 +467,7 @@ def _restore_stock_headers() -> None:
     _PATCHED_HEADERS.clear()
 
 
-def _apply_space_studio(space, *, rendered: bool) -> None:
+def _apply_space_studio(space, *, rendered: bool, toolbar: bool = False) -> None:
     space.shading.type = "RENDERED" if rendered else "SOLID"
     for flag in (
         "show_region_header",
@@ -394,6 +482,12 @@ def _apply_space_studio(space, *, rendered: bool) -> None:
                 setattr(space, flag, False)
             except (AttributeError, TypeError):
                 pass
+    if hasattr(space, "show_region_header"):
+        # The toolbar strip draws in the centre viewport's header of a task workspace.
+        try:
+            space.show_region_header = bool(toolbar)
+        except (AttributeError, TypeError):
+            pass
     overlay = getattr(space, "overlay", None)
     if overlay is not None:
         overlay.show_overlays = bool(rendered)
@@ -496,15 +590,38 @@ def _all_screens() -> list:
     return [screen for _window, screen in _window_screens()]
 
 
+def _plinth_workspace_names() -> tuple[str, ...]:
+    return (studio_core.STUDIO_NAME, *(name for name, _task in studio_core.TASK_WORKSPACES))
+
+
 def _studio_screens() -> list:
-    """Screens belonging to the Studio workspace (never the stock Layout fallback)."""
+    """Screens belonging to Plinth's workspaces (never the stock Layout fallback)."""
+    screens: list = []
     try:
-        workspace = bpy.data.workspaces.get(studio_core.STUDIO_NAME)
-        if workspace is not None:
-            return list(workspace.screens)
+        for name in _plinth_workspace_names():
+            workspace = bpy.data.workspaces.get(name)
+            if workspace is None:
+                continue
+            for screen in workspace.screens:
+                if screen not in screens:
+                    screens.append(screen)
     except Exception:  # noqa: BLE001
         pass
-    return []
+    return screens
+
+
+def _task_for_screen(screen) -> str:
+    """The Plinth task key of the workspace that owns ``screen``."""
+    try:
+        for workspace in bpy.data.workspaces:
+            if screen in workspace.screens:
+                task = workspace.get("plinth_task")
+                if isinstance(task, str) and task:
+                    return task
+                return studio_core.task_for_workspace_name(workspace.name)
+    except Exception:  # noqa: BLE001
+        pass
+    return studio_core.STUDIO_TASK
 
 
 def _window_screens() -> list[tuple[Any, Any]]:
@@ -545,17 +662,23 @@ def apply_studio_viewports(context=None) -> None:
             continue
         areas = studio_draw.viewport_areas(screen)
         roles = _role_for_areas(screen)
+        task = _task_for_screen(screen)
         for index, area in enumerate(areas):
             role = roles[index] if index < len(roles) else None
             space = area.spaces.active
             if space is None or space.type != "VIEW_3D":
                 continue
+            # Graph: the left dock is a small live preview; other tasks render the centre view.
+            rendered = role == studio_core.ROLE_CENTER or (
+                task == "graph" and role == studio_core.ROLE_LEFT
+            )
+            toolbar = role == studio_core.ROLE_CENTER and task != studio_core.STUDIO_TASK
             _apply_area_with_context(
                 window,
                 screen,
                 area,
-                lambda space=space, role=role: _apply_space_studio(
-                    space, rendered=role == studio_core.ROLE_CENTER
+                lambda space=space, rendered=rendered, toolbar=toolbar: _apply_space_studio(
+                    space, rendered=rendered, toolbar=toolbar
                 ),
             )
             try:
@@ -940,6 +1063,7 @@ def register_template_ui() -> None:
     _setup_studio_ui()
     _append_stock_menu()
     _ensure_load_handler()
+    _apply_layout_locks()
     _schedule_activation()
 
 
@@ -956,6 +1080,7 @@ def unregister_template_ui() -> None:
     except Exception:  # noqa: BLE001
         pass
     _restore_viewport_info()
+    _restore_layout_locks()
     try:
         _teardown_studio_ui()
     finally:
@@ -978,11 +1103,13 @@ def set_studio_mode(active: bool, context=None) -> None:
         _STUDIO_MODE = True
         _setup_studio_ui()
         _append_stock_menu()
+        _apply_layout_locks()
         _activate_active_window()
     else:
         if not _TEMPLATE_ACTIVE or not _STUDIO_MODE:
             return
         _STUDIO_MODE = False
+        _restore_layout_locks()
         _teardown_studio_ui()
         apply_blender_viewports(context)
         try:

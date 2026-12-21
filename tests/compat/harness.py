@@ -24,9 +24,7 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE / "scripts"
 FIXTURES = HERE / "fixtures"
 STOCK_SCENE_FIXTURE = FIXTURES / "stock_scene.blend"
-PLINTH_STARTUP = (
-    REPO_ROOT / "addon" / "plinth" / "app_template" / "plinth_studio" / "startup.blend"
-)
+PLINTH_STARTUP = REPO_ROOT / "addon" / "plinth" / "app_template" / "plinth_studio" / "startup.blend"
 
 BEGIN = "PLINTH_COMPAT_JSON_BEGIN"
 END = "PLINTH_COMPAT_JSON_END"
@@ -158,11 +156,7 @@ def run_plinth(
     script_path = Path(script)
     if not script_path.is_absolute():
         script_path = SCRIPTS / script_path
-    extension_module = (
-        module
-        or base_env.get("PLINTH_EXTENSION_MODULE")
-        or DEFAULT_EXTENSION_MODULE
-    )
+    extension_module = module or base_env.get("PLINTH_EXTENSION_MODULE") or DEFAULT_EXTENSION_MODULE
     base_env["PLINTH_COMPAT_ENABLE_MODULE"] = extension_module
     if studio:
         base_env["PLINTH_COMPAT_STUDIO"] = "1"
@@ -279,9 +273,7 @@ def compare_pngs(path_a: str | os.PathLike[str], path_b: str | os.PathLike[str])
     width_a, height_a, rgb_a = read_png_rgb(path_a)
     width_b, height_b, rgb_b = read_png_rgb(path_b)
     if (width_a, height_a) != (width_b, height_b):
-        raise AssertionError(
-            f"render size mismatch: {width_a}x{height_a} vs {width_b}x{height_b}"
-        )
+        raise AssertionError(f"render size mismatch: {width_a}x{height_a} vs {width_b}x{height_b}")
     pixel_count = width_a * height_a
     if pixel_count == 0:
         raise AssertionError("empty render")
@@ -390,8 +382,6 @@ def assert_render_match(metrics: dict[str, Any]) -> None:
     )
 
 
-
-
 def metadata_survives(
     file: str | os.PathLike[str],
     *,
@@ -405,13 +395,9 @@ def metadata_survives(
     try:
         plinth_saved = temp / "plinth_saved.blend"
         stock_resaved = temp / "stock_resaved.blend"
-        first = parse_json(
-            run_plinth(file, "plinth_open_save.py", plinth_saved, blender=blender)
-        )
+        first = parse_json(run_plinth(file, "plinth_open_save.py", plinth_saved, blender=blender))
         run_stock(plinth_saved, "stock_open_save.py", stock_resaved, blender=blender)
-        final = parse_json(
-            run_plinth(stock_resaved, "plinth_snapshot.py", blender=blender)
-        )
+        final = parse_json(run_plinth(stock_resaved, "plinth_snapshot.py", blender=blender))
         if first["metadata"] != final["metadata"]:
             raise AssertionError(
                 "plinth metadata changed after stock open/save:\n"
@@ -458,18 +444,14 @@ def plinth_system_property_check(
     file: str | os.PathLike[str], *, blender: str | os.PathLike[str] | None = None
 ) -> dict[str, Any]:
     """Stock-Blender check for a stored system ``plinth`` property (``scene.plinth``)."""
-    return parse_json(
-        run_stock(file, "stock_plinth_system_property.py", blender=blender)
-    )
+    return parse_json(run_stock(file, "stock_plinth_system_property.py", blender=blender))
 
 
 def ordinary_snapshot(
     file: str | os.PathLike[str], *, blender: str | os.PathLike[str] | None = None
 ) -> dict[str, Any]:
     """Stock-Blender snapshot of drivers, image paths and system properties."""
-    return parse_json(run_stock(file, "stock_ordinary_check.py", blender=blender))[
-        "snapshot"
-    ]
+    return parse_json(run_stock(file, "stock_ordinary_check.py", blender=blender))["snapshot"]
 
 
 def create_studio_only_seed(
@@ -479,9 +461,7 @@ def create_studio_only_seed(
     blender: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """Create an ordinary file with a Studio workspace and no Layout workspace."""
-    return parse_json(
-        run_stock(source, "stock_studio_only_seed.py", target, blender=blender)
-    )
+    return parse_json(run_stock(source, "stock_studio_only_seed.py", target, blender=blender))
 
 
 def create_ordinary_fixture(
@@ -510,18 +490,14 @@ def create_hdri_fixture(
     blender: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """Create a scene with a custom HDRI world, 64 samples and AgX."""
-    return parse_json(
-        run_stock(source, "stock_hdri_fixture.py", target, blender=blender)
-    )
+    return parse_json(run_stock(source, "stock_hdri_fixture.py", target, blender=blender))
 
 
 def custom_snapshot(
     file: str | os.PathLike[str], *, blender: str | os.PathLike[str] | None = None
 ) -> dict[str, Any]:
     """Stock-Blender snapshot of world nodes/links, samples, view transform and render."""
-    return parse_json(run_stock(file, "stock_custom_snapshot.py", blender=blender))[
-        "snapshot"
-    ]
+    return parse_json(run_stock(file, "stock_custom_snapshot.py", blender=blender))["snapshot"]
 
 
 def prepare_metadata_file(
@@ -531,9 +507,7 @@ def prepare_metadata_file(
     blender: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """Create a copy with raw and registered ``plinth`` metadata for survival tests."""
-    return parse_json(
-        run_plinth(source, "plinth_prepare_metadata.py", target, blender=blender)
-    )
+    return parse_json(run_plinth(source, "plinth_prepare_metadata.py", target, blender=blender))
 
 
 def create_missing_externals_fixture(
@@ -543,9 +517,7 @@ def create_missing_externals_fixture(
     blender: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """Create a Plinth file with a missing label image and a missing B-rep cache path."""
-    return parse_json(
-        run_plinth(source, "plinth_missing_fixture.py", target, blender=blender)
-    )
+    return parse_json(run_plinth(source, "plinth_missing_fixture.py", target, blender=blender))
 
 
 def create_newer_schema_fixture(
@@ -555,9 +527,7 @@ def create_newer_schema_fixture(
     blender: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """Create a Plinth file whose schema version is current + 1."""
-    return parse_json(
-        run_plinth(source, "plinth_newer_schema_fixture.py", target, blender=blender)
-    )
+    return parse_json(run_plinth(source, "plinth_newer_schema_fixture.py", target, blender=blender))
 
 
 def copy_active_scene(
@@ -571,6 +541,3 @@ def copy_active_scene(
     return parse_json(
         run_stock(source, "stock_copy_active_scene.py", target, scene, blender=blender)
     )
-
-
-

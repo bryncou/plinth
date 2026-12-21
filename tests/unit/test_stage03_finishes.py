@@ -124,6 +124,7 @@ def test_metal_presets_write_colour_gloss_and_edge_tint() -> None:
     assert finishes.matching_preset("metal", values) == finishes.CUSTOM_PRESET_KEY
     assert finishes.matching_preset("plastic", values) == ""
 
+
 def test_starter_library_has_sixty_or_more_curated_finishes() -> None:
     library = finishes.FINISH_LIBRARY
     assert len(library) >= 60, len(library)
@@ -153,9 +154,7 @@ def test_starter_library_has_sixty_or_more_curated_finishes() -> None:
                 assert value in finishes.METAL_PRESET_BY_KEY, (spec.id, key)
         defaults = spec.socket_defaults()
         assert defaults, spec.id
-        allowed = {
-            control.socket for control in (*finish.basic_sockets, *finish.advanced_sockets)
-        }
+        allowed = {control.socket for control in (*finish.basic_sockets, *finish.advanced_sockets)}
         for socket, value in defaults.items():
             assert socket in allowed, (spec.id, socket)
             assert value is not None

@@ -56,6 +56,7 @@ ICONS: dict[str, str] = {
     "workspace_graph": "NODETREE",
     "workspace_save_layout": "DUPLICATE",
     "workspace_update_layout": "FILE_REFRESH",
+    "toolbar_options": "TOOL_SETTINGS",
     # --- Library rail -----------------------------------------------------------------
     "rail_finishes": "MATERIAL",
     "rail_lighting": "LIGHT_SUN",

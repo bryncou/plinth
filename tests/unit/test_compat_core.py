@@ -68,8 +68,7 @@ def test_file_compatibility_docs_and_fixture_exist() -> None:
     )
     assert never_rewrite in conventions and never_rewrite in user_doc
     poll_rule = (
-        "Every operator that writes Plinth metadata must check "
-        "`scene.plinth.read_only` in `poll()`"
+        "Every operator that writes Plinth metadata must check `scene.plinth.read_only` in `poll()`"
     )
     assert poll_rule in conventions
     assert "say why it is disabled" in conventions

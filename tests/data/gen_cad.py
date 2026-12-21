@@ -135,7 +135,6 @@ def bbox_size_mm(bbox: tuple[Vec, Vec]) -> list[float]:
     return [round(bbox[1][i] - bbox[0][i], 4) for i in range(3)]
 
 
-
 def new_document(unit: int) -> tuple[Any, Any, Any]:
     app = XCAFApp_Application.GetApplication_s()
     doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
@@ -661,4 +660,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

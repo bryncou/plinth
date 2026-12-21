@@ -88,6 +88,7 @@ def _check_type_assets(core, assets_dir: Path) -> None:
             if getattr(item, "item_type", "") == "PANEL"
         }
         assert {"Basic", "Advanced"} <= panels, (finish_type.name, panels)
+
         def parent_panel(item) -> str:
             parent = getattr(item, "parent", None)
             return str(getattr(parent, "name", "") or "") if parent is not None else ""

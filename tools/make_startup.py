@@ -47,6 +47,17 @@ BOTTOM_FRACTION = 0.13
 LEFT_FRACTION = 0.20
 RIGHT_FRACTION = 0.20
 
+# Stage 01b task workspaces (requirement 10): name, task key, bottom/left/right fractions and
+# the centre editor. Each gets its own panel sizes; Graph swaps the centre viewport for
+# Blender's own Shader Editor and turns the left dock into a small live preview.
+TASK_WORKSPACES = (
+    ("Set up", "setup", 0.13, 0.24, 0.20, "VIEW_3D"),
+    ("Finishes", "finishes", 0.12, 0.26, 0.24, "VIEW_3D"),
+    ("Lighting", "lighting", 0.12, 0.24, 0.26, "VIEW_3D"),
+    ("Shots & Output", "shots", 0.20, 0.20, 0.20, "VIEW_3D"),
+    ("Graph", "graph", 0.13, 0.18, 0.20, "NODE_EDITOR"),
+)
+
 SAMPLE_BODY_SIZE = (0.12, 0.08, 0.18)
 SAMPLE_BODY_CENTRE_Z = SAMPLE_BODY_SIZE[2] / 2.0
 SAMPLE_VIEW_TARGET = (0.0, 0.0, 0.095)
@@ -85,30 +96,91 @@ def _split_area(bpy, screen, window, area, direction: str, factor: float) -> Non
         )
 
 
-def _build_studio_layout(bpy) -> tuple[object, object]:
-    """Split the seed's single viewport into centre, bottom, left and right areas."""
-    window = bpy.context.window
-    screen = bpy.data.screens[0]
+def _build_studio_layout(
+    bpy,
+    screen,
+    workspace,
+    name: str,
+    bottom_fraction: float = BOTTOM_FRACTION,
+    left_fraction: float = LEFT_FRACTION,
+    right_fraction: float = RIGHT_FRACTION,
+) -> tuple[object, object]:
+    """Split a single-viewport screen into centre, bottom, left and right areas."""
+    window = bpy.context.window or bpy.context.window_manager.windows[0]
     original = screen.areas[0]
-    _split_area(bpy, screen, window, original, "HORIZONTAL", BOTTOM_FRACTION)
-    _split_area(bpy, screen, window, original, "VERTICAL", LEFT_FRACTION)
+    _split_area(bpy, screen, window, original, "HORIZONTAL", bottom_fraction)
+    _split_area(bpy, screen, window, original, "VERTICAL", left_fraction)
     # The original area keeps the larger side: after the left split it is the remaining
-    # (1 - LEFT_FRACTION) width. Choose the factor so the new right area gets RIGHT_FRACTION.
-    remaining = 1.0 - LEFT_FRACTION
-    right_factor = 1.0 - (RIGHT_FRACTION / remaining)
+    # (1 - left_fraction) width. Choose the factor so the new right area gets right_fraction.
+    remaining = 1.0 - left_fraction
+    right_factor = 1.0 - (right_fraction / remaining)
     _split_area(bpy, screen, window, original, "VERTICAL", right_factor)
 
     areas = list(screen.areas)
     if len(areas) != 4:
-        raise RuntimeError(f"Studio layout must have 4 areas, got {len(areas)}")
+        raise RuntimeError(f"{name} layout must have 4 areas, got {len(areas)}")
     # Splitting the original area appends new areas: [centre(original), bottom, left, right].
     center, bottom, left, right = areas
     for area in (center, bottom, left, right):
         area.type = "VIEW_3D"
-    screen.name = TEMPLATE_NAME
-    workspace = bpy.data.workspaces[0]
-    workspace.name = TEMPLATE_NAME
+    screen.name = name
+    workspace.name = name
     return screen, workspace
+
+
+def _duplicate_workspace(bpy, source):
+    """Duplicate a workspace (with its screen) using Blender's own workspace operator."""
+    window = bpy.context.window or bpy.context.window_manager.windows[0]
+    before = {workspace.name for workspace in bpy.data.workspaces}
+    window.workspace = source
+    screen = source.screens[0]
+    area = screen.areas[0]
+    with bpy.context.temp_override(window=window, screen=screen, area=area):
+        result = bpy.ops.workspace.duplicate()
+    if result != {"FINISHED"}:
+        raise RuntimeError(f"workspace.duplicate failed for {source.name!r}: {result}")
+    # In background mode window.workspace updates lazily; find the copy by name.
+    new = [item for item in bpy.data.workspaces if item.name not in before]
+    if len(new) != 1:
+        raise RuntimeError(f"workspace.duplicate created {len(new)} workspaces")
+    return new[0]
+
+
+def _configure_task_screen(bpy, screen, workspace, task: str, centre_editor: str) -> None:
+    """Configure one task workspace screen: editor types, viewport spaces and toolbar strip."""
+    center, bottom, left, right = list(screen.areas)
+    if centre_editor == "NODE_EDITOR":
+        # Graph: Blender's own Shader Editor in the centre, live preview in the left corner.
+        # Switch the editor type with a full window/screen/area/region context, exactly as the
+        # Open graph escape hatch does, so Blender creates the Shader Editor space immediately.
+        window = bpy.context.window or bpy.context.window_manager.windows[0]
+        region = next((item for item in center.regions if item.type == "WINDOW"), None)
+        with bpy.context.temp_override(window=window, screen=screen, area=center, region=region):
+            center.type = "NODE_EDITOR"
+        space = next(
+            (item for item in center.spaces if item.type == "NODE_EDITOR"),
+            center.spaces.active,
+        )
+        space.tree_type = "ShaderNodeTree"
+        space.shader_type = "OBJECT"
+        space.show_region_ui = False
+        _configure_viewport_space(left.spaces.active, rendered=True)
+        _setup_camera_view(left.spaces.active)
+        for area in (bottom, right):
+            _configure_viewport_space(area.spaces.active, rendered=False)
+    else:
+        _configure_viewport_space(center.spaces.active, rendered=True)
+        _setup_camera_view(center.spaces.active)
+        for area in (bottom, left, right):
+            _configure_viewport_space(area.spaces.active, rendered=False)
+    # The toolbar strip (Stage 01b requirement 11) draws in the centre viewport's header.
+    for item in center.spaces:
+        if item.type in {"VIEW_3D", "NODE_EDITOR"}:
+            try:
+                item.show_region_header = True
+            except (AttributeError, TypeError):
+                pass
+    screen.show_statusbar = False
 
 
 def _configure_viewport_space(space, *, rendered: bool) -> None:
@@ -309,10 +381,20 @@ def build_startup(output: Path) -> None:
     if not any(region.type == "HEADER" for region in screen.areas[0].regions):
         raise RuntimeError("seed 3D Viewport must have a visible header")
 
+    # Stage 01b task workspaces: each is a copy of the seed workspace's single-viewport screen,
+    # split with its own panel fractions and named with Blender's own workspace duplicate.
+    task_workspaces = []
+    for task_name, task_key, task_bottom, task_left, task_right, centre_editor in TASK_WORKSPACES:
+        copy = _duplicate_workspace(bpy, workspace)
+        task_screen = copy.screens[0]
+        _build_studio_layout(bpy, task_screen, copy, task_name, task_bottom, task_left, task_right)
+        _configure_task_screen(bpy, task_screen, copy, task_key, centre_editor)
+        task_workspaces.append(copy)
+
     # Build the Studio screen only by splitting the seed's original viewport.
-    _build_studio_layout(bpy)
-    screen = bpy.data.screens[0]
-    workspace = bpy.data.workspaces[0]
+    _build_studio_layout(bpy, screen, workspace, TEMPLATE_NAME)
+    screen = bpy.data.screens[TEMPLATE_NAME]
+    workspace = bpy.data.workspaces[TEMPLATE_NAME]
     if [item.name for item in workspace.screens] != [TEMPLATE_NAME]:
         raise RuntimeError("seed workspace must reference only the Studio screen")
     center, bottom, left, right = list(screen.areas)

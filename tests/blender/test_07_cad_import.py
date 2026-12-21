@@ -71,9 +71,9 @@ def test_cad_import_assembly_creates_parts_metadata_and_face_ids() -> None:
     _ping_worker(client)
     ops = importlib.import_module(module_name + ".ui.import_ops")
     data_dir = repo_root() / "tests" / "data"
-    expected = json.loads((data_dir / "expected.json").read_text(encoding="utf-8"))[
-        "files"
-    ]["assembly_colours.step"]
+    expected = json.loads((data_dir / "expected.json").read_text(encoding="utf-8"))["files"][
+        "assembly_colours.step"
+    ]
     temp = Path(tempfile.mkdtemp(prefix="plinth-cad-import-test-"))
     before = set(bpy.data.objects)
     try:
@@ -131,9 +131,10 @@ def test_cad_import_assembly_creates_parts_metadata_and_face_ids() -> None:
         assert len(set(face_ids)) == 6
         assert face_plate.plinth.part_key
         assert face_plate.plinth.fingerprint
-        assert face_plate.plinth.brep_cache and Path(
-            bpy.path.abspath(face_plate.plinth.brep_cache)
-        ).is_file()
+        assert (
+            face_plate.plinth.brep_cache
+            and Path(bpy.path.abspath(face_plate.plinth.brep_cache)).is_file()
+        )
         coords = []
         for obj in meshes:
             coords.extend(obj.matrix_world @ Vector(corner) for corner in obj.bound_box)
@@ -150,7 +151,6 @@ def test_cad_import_assembly_creates_parts_metadata_and_face_ids() -> None:
     finally:
         _remove_objects(before)
         shutil.rmtree(temp, ignore_errors=True)
-
 
 
 def test_cad_import_operator_finishes_and_imports_simple_box() -> None:

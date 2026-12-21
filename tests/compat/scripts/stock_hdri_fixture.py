@@ -61,9 +61,7 @@ def main() -> int:
     tree.links.new(background.outputs["Background"], output.inputs["Surface"])
 
     bpy.context.preferences.filepaths.save_version = 0
-    result = bpy.ops.wm.save_as_mainfile(
-        filepath=target, copy=False, relative_remap=False
-    )
+    result = bpy.ops.wm.save_as_mainfile(filepath=target, copy=False, relative_remap=False)
     if result != {"FINISHED"}:
         raise RuntimeError(f"could not save {target}")
     emit({"source": source, "target": target, "snapshot": render_world_snapshot()})

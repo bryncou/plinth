@@ -127,7 +127,6 @@ def test_read_cad_structure_and_colours() -> None:
     assert housing_base.global_matrix[11] == pytest.approx(0.02, abs=1e-9)
 
 
-
 def test_pipeline_small_fixtures_match_expected(tmp_path: Path) -> None:
     for name in SMALL_FILES:
         expected = EXPECTED[name]
@@ -144,14 +143,10 @@ def test_pipeline_small_fixtures_match_expected(tmp_path: Path) -> None:
             assert result[key] == expected[key], f"{name}:{key}"
         assert result["unique_colors"] == expected["unique_colors"], name
         assert set(result["color_hexes"]) == set(expected["color_hexes"]), name
-        for actual, wanted in zip(
-            result["bbox_size_mm"], expected["bbox_size_mm"], strict=True
-        ):
+        for actual, wanted in zip(result["bbox_size_mm"], expected["bbox_size_mm"], strict=True):
             assert actual == pytest.approx(wanted, abs=0.01), f"{name} bbox"
         if name != "assembly_colours.step":
-            assert [node["name"] for node in result["metadata"]["nodes"]] == expected[
-                "names"
-            ]
+            assert [node["name"] for node in result["metadata"]["nodes"]] == expected["names"]
         sidecar = json.loads(Path(result["sidecar_path"]).read_text(encoding="utf-8"))
         assert sidecar["units"]["name"] == expected["units"]
         assert sidecar["counts"]["object_count"] == expected["object_count"]
@@ -191,9 +186,7 @@ def test_pipeline_small_fixtures_match_expected(tmp_path: Path) -> None:
             "CAD #" + color.lstrip("#").upper() for color in expected["color_hexes"]
         }
 
-    assembly_result = run_import(
-        DATA / "assembly_colours.step", output_dir=tmp_path / "assembly"
-    )
+    assembly_result = run_import(DATA / "assembly_colours.step", output_dir=tmp_path / "assembly")
     expected = EXPECTED["assembly_colours.step"]
     instanced = assembly_result["instanced_part"]
     assert instanced["name"] == expected["instanced_part"]["name"]
@@ -241,9 +234,7 @@ def test_quality_presets_and_overrides_change_mesh(tmp_path: Path) -> None:
     )
     override_def = _only_definition(override)
     assert override_def["linear_deflection_m"] == pytest.approx(0.00005)
-    assert override_def["angular_deflection_rad"] == pytest.approx(
-        math.radians(4.0)
-    )
+    assert override_def["angular_deflection_rad"] == pytest.approx(math.radians(4.0))
     assert override["quality"] == {
         "preset": "draft",
         "linear_mm": 0.05,
@@ -258,9 +249,7 @@ def test_quality_presets_and_overrides_change_mesh(tmp_path: Path) -> None:
 def test_worker_stdio_protocol_and_cli(tmp_path: Path) -> None:
     env = os.environ.copy()
     existing = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = (
-        str(IMPORTER_ROOT) + (os.pathsep + existing if existing else "")
-    )
+    env["PYTHONPATH"] = str(IMPORTER_ROOT) + (os.pathsep + existing if existing else "")
     out_dir = tmp_path / "worker"
     requests = [
         {"id": "p1", "command": "ping"},
@@ -345,9 +334,7 @@ def test_addon_client_one_shot_and_persistent(tmp_path: Path) -> None:
     assert response["units"]["name"] == "inch"
     assert response["bbox_size_mm"] == pytest.approx([101.6, 76.2, 50.8], abs=0.01)
     with import_client.WorkerClient(python=sys.executable, timeout=180) as worker_client:
-        first = worker_client.import_file(
-            DATA / "simple_box.step", output_dir=tmp_path / "persist"
-        )
+        first = worker_client.import_file(DATA / "simple_box.step", output_dir=tmp_path / "persist")
         second = worker_client.import_file(
             DATA / "fillets_smooth.step", output_dir=tmp_path / "persist"
         )
@@ -355,16 +342,12 @@ def test_addon_client_one_shot_and_persistent(tmp_path: Path) -> None:
         assert second["counts"]["part_count"] == 1
         assert Path(second["sidecar_path"]).is_file()
     with pytest.raises(import_client.WorkerError):
-        import_client.import_file(
-            tmp_path / "missing.step", python=sys.executable, timeout=60
-        )
+        import_client.import_file(tmp_path / "missing.step", python=sys.executable, timeout=60)
 
 
 def test_big_assembly_counts_hierarchy_and_performance(tmp_path: Path) -> None:
     expected = EXPECTED["big_assembly.step"]
-    result = run_import(
-        DATA / "big_assembly.step", output_dir=tmp_path / "big", quality="draft"
-    )
+    result = run_import(DATA / "big_assembly.step", output_dir=tmp_path / "big", quality="draft")
     for key in (
         "object_count",
         "mesh_count",
@@ -377,15 +360,10 @@ def test_big_assembly_counts_hierarchy_and_performance(tmp_path: Path) -> None:
         assert result[key] == expected[key], key
     assert result["unique_colors"] == expected["unique_colors"]
     assert set(result["color_hexes"]) == set(expected["color_hexes"])
-    for actual, wanted in zip(
-        result["bbox_size_mm"], expected["bbox_size_mm"], strict=True
-    ):
+    for actual, wanted in zip(result["bbox_size_mm"], expected["bbox_size_mm"], strict=True):
         assert actual == pytest.approx(wanted, abs=0.01)
     assert result["instanced_part"]["name"] == expected["instanced_part"]["name"]
-    assert (
-        result["instanced_part"]["object_count"]
-        == expected["instanced_part"]["object_count"]
-    )
+    assert result["instanced_part"]["object_count"] == expected["instanced_part"]["object_count"]
     assert result["instanced_part"]["mesh_count"] == 1
     sidecar = result["metadata"]
     nodes = sidecar["nodes"]
@@ -497,8 +475,7 @@ def _fillet_metrics(glb_path: Path) -> tuple[float, float, float]:
         unique: list[tuple[float, float, float]] = []
         for normal in normals:
             same = any(
-                sum(normal[k] * other[k] for k in range(3)) > 1.0 - 1e-12
-                for other in unique
+                sum(normal[k] * other[k] for k in range(3)) > 1.0 - 1e-12 for other in unique
             )
             if not same:
                 unique.append(normal)
@@ -731,8 +708,3 @@ def test_streaming_corrupt_step_with_explicit_8000mb_cap_is_import_failed(
 
 
 # PART_TESTS4
-
-
-
-
-

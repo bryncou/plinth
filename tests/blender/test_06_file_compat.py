@@ -106,15 +106,12 @@ def test_stock_to_plinth_shows_every_object_and_same_render() -> None:
     compat.assert_render_match(metrics)
 
 
-
 def test_stock_scene_saved_untouched_keeps_ids_custom_props_and_render() -> None:
     temp = _tmp_dir("plinth-compat-untouched-")
     try:
         before = compat.stock_snapshot(STOCK_SCENE, blender=blender_binary())
         resaved = temp / "stock_resaved_by_plinth.blend"
-        probe = compat.open_in_plinth_studio(
-            STOCK_SCENE, save_to=resaved, blender=blender_binary()
-        )
+        probe = compat.open_in_plinth_studio(STOCK_SCENE, save_to=resaved, blender=blender_binary())
         assert probe["saved"] is True
         assert probe["schema_version"] == 0
         assert probe["schema_after_save"] == 0
@@ -134,9 +131,7 @@ def test_stock_scene_saved_untouched_keeps_ids_custom_props_and_render() -> None
         assert saved_meta["metadata"]["schema_version"] == 0
 
         # Stock Blender reads bl_system_properties_get(): scene.plinth must not be written.
-        stock_system = compat.plinth_system_property_check(
-            resaved, blender=blender_binary()
-        )
+        stock_system = compat.plinth_system_property_check(resaved, blender=blender_binary())
         assert stock_system["any_plinth"] is False, stock_system
         for scene_name, info in stock_system["scenes"].items():
             assert info["has_plinth_system_property"] is False, (scene_name, info)
@@ -172,9 +167,7 @@ def test_metadata_survives_stock_roundtrip() -> None:
     temp = _tmp_dir("plinth-compat-metadata-")
     try:
         prepared = temp / "prepared.blend"
-        prepared_info = compat.prepare_metadata_file(
-            STARTUP, prepared, blender=blender_binary()
-        )
+        prepared_info = compat.prepare_metadata_file(STARTUP, prepared, blender=blender_binary())
         metadata = prepared_info["metadata"]
         assert metadata["schema_version"] == 1
         scene_props = next(
@@ -249,14 +242,11 @@ def test_plinth_project_python_driver_is_kept_and_warned() -> None:
         shutil.rmtree(temp, ignore_errors=True)
 
 
-
 def test_missing_externals_warn_and_render_without_exception() -> None:
     temp = _tmp_dir("plinth-compat-missing-")
     try:
         fixture = temp / "missing_externals.blend"
-        info = compat.create_missing_externals_fixture(
-            STARTUP, fixture, blender=blender_binary()
-        )
+        info = compat.create_missing_externals_fixture(STARTUP, fixture, blender=blender_binary())
         assert info["missing_image"] == "//missing_label.png"
         assert info["missing_brep"] == "//missing_part.brep"
         png = temp / "missing_render.png"
@@ -298,9 +288,7 @@ def test_newer_schema_warns_read_only_and_keeps_blender_editable() -> None:
     temp = _tmp_dir("plinth-compat-schema-")
     try:
         newer = temp / "newer_schema.blend"
-        info = compat.create_newer_schema_fixture(
-            STARTUP, newer, blender=blender_binary()
-        )
+        info = compat.create_newer_schema_fixture(STARTUP, newer, blender=blender_binary())
         assert info["schema_version"] == info["current"] + 1
         saved = temp / "newer_resaved.blend"
         result = compat.run_plinth(
@@ -351,9 +339,7 @@ def test_eevee_file_is_respected_and_has_switch_banner_operator() -> None:
             blender=blender_binary(),
         )
         assert copied["engine"] == "BLENDER_EEVEE"
-        result = compat.run_plinth(
-            eevee_copy, "plinth_eevee_probe.py", blender=blender_binary()
-        )
+        result = compat.run_plinth(eevee_copy, "plinth_eevee_probe.py", blender=blender_binary())
         output = (result.stdout or "") + "\n" + (result.stderr or "")
         assert "Traceback" not in output, output
         probe = compat.parse_json(result)
@@ -363,9 +349,7 @@ def test_eevee_file_is_respected_and_has_switch_banner_operator() -> None:
         assert probe["switch_available"] is True
         assert probe["switch_result"] == ["FINISHED"]
         assert probe["engine_after_switch"] == "CYCLES"
-        print(
-            "[compat] EEVEE respected on open; Switch to Cycles operator switched on click"
-        )
+        print("[compat] EEVEE respected on open; Switch to Cycles operator switched on click")
     finally:
         shutil.rmtree(temp, ignore_errors=True)
 
@@ -375,9 +359,7 @@ def test_save_hook_adds_factory_layout_when_missing() -> None:
     try:
         seed = repo_root() / "tools" / "startup_seed.blend"
         studio_seed = temp / "studio_only_seed.blend"
-        created = compat.create_studio_only_seed(
-            seed, studio_seed, blender=blender_binary()
-        )
+        created = compat.create_studio_only_seed(seed, studio_seed, blender=blender_binary())
         assert "Studio" in created["workspaces"], created
         assert "Layout" not in created["workspaces"], created
         before = compat.parse_json(
@@ -387,15 +369,11 @@ def test_save_hook_adds_factory_layout_when_missing() -> None:
         assert "Studio" in before["workspaces"]
         resaved = temp / "with_layout.blend"
         saved = compat.parse_json(
-            compat.run_plinth(
-                studio_seed, "plinth_open_save.py", resaved, blender=blender_binary()
-            )
+            compat.run_plinth(studio_seed, "plinth_open_save.py", resaved, blender=blender_binary())
         )
         assert saved["target"] == str(resaved)
         assert saved["metadata"]["schema_version"] == 0
-        stock_system = compat.plinth_system_property_check(
-            resaved, blender=blender_binary()
-        )
+        stock_system = compat.plinth_system_property_check(resaved, blender=blender_binary())
         assert stock_system["any_plinth"] is False, stock_system
         check = compat.parse_json(
             compat.run_stock(resaved, "stock_open_check.py", blender=blender_binary())
@@ -465,9 +443,7 @@ def test_ordinary_file_drivers_and_absolute_path_are_never_changed() -> None:
         assert set(drivers_by_expr) == {"sin(frame)*0.1", 'len("ab")'}, before["drivers"]
         assert drivers_by_expr["sin(frame)*0.1"]["is_simple_expression"] is True
         assert drivers_by_expr['len("ab")']["is_simple_expression"] is False
-        absolute_images = [
-            item for item in before["images"] if item["filepath"] == image_abs
-        ]
+        absolute_images = [item for item in before["images"] if item["filepath"] == image_abs]
         assert len(absolute_images) == 1, before["images"]
         assert absolute_images[0]["packed"] is False
 
@@ -519,8 +495,7 @@ def test_ordinary_file_drivers_and_absolute_path_are_never_changed() -> None:
                 scan_saved,
             )
             assert any(
-                item["filepath"] == image_abs and not item["packed"]
-                for item in after["images"]
+                item["filepath"] == image_abs and not item["packed"] for item in after["images"]
             ), after["images"]
             for scene_name, scene_info in after["scenes_system_properties"].items():
                 assert scene_info["has_plinth_system_property"] is False, (mode, scene_name)
@@ -539,9 +514,7 @@ def test_custom_hdri_world_and_render_settings_untouched_except_gpu_device() -> 
     temp = _tmp_dir("plinth-compat-world-")
     try:
         fixture = temp / "custom_hdri.blend"
-        created = compat.create_hdri_fixture(
-            STOCK_SCENE, fixture, blender=blender_binary()
-        )
+        created = compat.create_hdri_fixture(STOCK_SCENE, fixture, blender=blender_binary())
         assert created["snapshot"]["cycles_samples"] == 64
         before = compat.custom_snapshot(fixture, blender=blender_binary())
         assert before["render_engine"] == "CYCLES", before
@@ -561,9 +534,7 @@ def test_custom_hdri_world_and_render_settings_untouched_except_gpu_device() -> 
         assert expected_types <= node_types, node_types
         assert len(before["world_links"]) >= 4, before["world_links"]
 
-        result = compat.run_plinth(
-            fixture, "plinth_custom_probe.py", blender=blender_binary()
-        )
+        result = compat.run_plinth(fixture, "plinth_custom_probe.py", blender=blender_binary())
         output = (result.stdout or "") + "\n" + (result.stderr or "")
         assert "Traceback" not in output, output
         probe = compat.parse_json(result)
@@ -575,11 +546,7 @@ def test_custom_hdri_world_and_render_settings_untouched_except_gpu_device() -> 
         assert after["view_transform"] == "AgX", after
 
         def without_device(snapshot: dict) -> dict:
-            return {
-                key: value
-                for key, value in snapshot.items()
-                if key != "cycles_device"
-            }
+            return {key: value for key, value in snapshot.items() if key != "cycles_device"}
 
         assert without_device(after) == without_device(before), (before, after)
         assert without_device(after_backdrop) == without_device(before), (
@@ -599,4 +566,3 @@ def test_custom_hdri_world_and_render_settings_untouched_except_gpu_device() -> 
         )
     finally:
         shutil.rmtree(temp, ignore_errors=True)
-

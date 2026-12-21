@@ -87,9 +87,7 @@ def _place_twice(context, camera, builder) -> list[dict]:
         direction = (target - origin).normalized()
         light.location = origin.copy()
         bpy.context.view_layer.update()
-        result = builder.place_highlight_ray(
-            context, tuple(origin), tuple(direction), light=light
-        )
+        result = builder.place_highlight_ray(context, tuple(origin), tuple(direction), light=light)
         if result is None:
             raise RuntimeError("place_highlight_ray found no surface")
         placed.append(

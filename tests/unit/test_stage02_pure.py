@@ -127,6 +127,7 @@ def test_worker_protocol_handles_ping_errors_and_shutdown_without_occt() -> None
 
 def test_client_helpers_without_starting_a_worker() -> None:
     from plinth.importers import client
+
     assert client.importer_service_dir() == IMPORTER_ROOT
     command = client.worker_command("python-test")
     assert command[:2] == ["python-test", "-m"]
@@ -210,9 +211,7 @@ def test_bootstrap_offline_wheels_and_consent_paths(
     empty_wheels.mkdir()
     monkeypatch.setattr(bootstrap, "_bundled_wheels", lambda _p: [])
     with pytest.raises(bootstrap.ConsentRequired):
-        bootstrap.bootstrap_worker(
-            venv_dir=tmp_path / "venv2", wheels=empty_wheels, lock_path=lock
-        )
+        bootstrap.bootstrap_worker(venv_dir=tmp_path / "venv2", wheels=empty_wheels, lock_path=lock)
     monkeypatch.setattr(bootstrap, "_verify_worker", lambda *_a, **_k: None)
     py2 = bootstrap.bootstrap_worker(
         venv_dir=tmp_path / "venv2", wheels=empty_wheels, lock_path=lock, consent=True
@@ -249,9 +248,9 @@ def test_bundled_worker_package_matches_importer_service() -> None:
     bundled_files = sorted(path.name for path in bundled.glob("*.py"))
     assert source_files == bundled_files
     for name in source_files:
-        assert (source / name).read_text(encoding="utf-8") == (
-            bundled / name
-        ).read_text(encoding="utf-8"), name
+        assert (source / name).read_text(encoding="utf-8") == (bundled / name).read_text(
+            encoding="utf-8"
+        ), name
 
 
 def test_client_memory_failure_classification() -> None:
@@ -305,8 +304,7 @@ def test_worker_memory_evidence_requires_evidence_not_just_a_cap() -> None:
     mib = 1024 * 1024
     # A non-zero exit under a cap is not evidence by itself: a corrupt file fails too.
     assert (
-        client._worker_memory_evidence(returncode=1, limit_mb=50, peak_rss_bytes=1 * mib)
-        is False
+        client._worker_memory_evidence(returncode=1, limit_mb=50, peak_rss_bytes=1 * mib) is False
     )
     assert client._worker_memory_evidence(returncode=0, limit_mb=8000, peak_rss_bytes=0) is False
     # The watchdog crossing the cap is evidence.
@@ -331,37 +329,58 @@ def test_worker_memory_evidence_requires_evidence_not_just_a_cap() -> None:
         is False
     )
     # Signal/abort death counts only when peak RSS reached 90% of the cap.
-    assert client._worker_memory_evidence(
-        returncode=-9, limit_mb=50, peak_rss_bytes=45 * mib, platform="darwin"
-    ) is True
-    assert client._worker_memory_evidence(
-        returncode=-9, limit_mb=50, peak_rss_bytes=44 * mib, platform="darwin"
-    ) is False
-    assert client._worker_memory_evidence(
-        returncode=-6, limit_mb=8000, peak_rss_bytes=10 * mib, platform="darwin"
-    ) is False
+    assert (
+        client._worker_memory_evidence(
+            returncode=-9, limit_mb=50, peak_rss_bytes=45 * mib, platform="darwin"
+        )
+        is True
+    )
+    assert (
+        client._worker_memory_evidence(
+            returncode=-9, limit_mb=50, peak_rss_bytes=44 * mib, platform="darwin"
+        )
+        is False
+    )
+    assert (
+        client._worker_memory_evidence(
+            returncode=-6, limit_mb=8000, peak_rss_bytes=10 * mib, platform="darwin"
+        )
+        is False
+    )
     # On Linux RLIMIT_AS is enforced, so a SIGABRT abort counts even with a low RSS sample.
-    assert client._worker_memory_evidence(
-        returncode=-6, limit_mb=8000, peak_rss_bytes=0, platform="linux"
-    ) is True
+    assert (
+        client._worker_memory_evidence(
+            returncode=-6, limit_mb=8000, peak_rss_bytes=0, platform="linux"
+        )
+        is True
+    )
     # The Linux rule is host-independent (Windows' signal.SIGABRT is 22, not 6).
     import signal
 
     original_sigabrt = signal.SIGABRT
     try:
         signal.SIGABRT = 22
-        assert client._worker_memory_evidence(
-            returncode=-6, limit_mb=8000, peak_rss_bytes=0, platform="linux"
-        ) is True
-        assert client._worker_memory_evidence(
-            returncode=-22, limit_mb=8000, peak_rss_bytes=0, platform="linux"
-        ) is False
+        assert (
+            client._worker_memory_evidence(
+                returncode=-6, limit_mb=8000, peak_rss_bytes=0, platform="linux"
+            )
+            is True
+        )
+        assert (
+            client._worker_memory_evidence(
+                returncode=-22, limit_mb=8000, peak_rss_bytes=0, platform="linux"
+            )
+            is False
+        )
     finally:
         signal.SIGABRT = original_sigabrt
     # SIGKILL with a low RSS on Linux (an external kill) is still not memory evidence.
-    assert client._worker_memory_evidence(
-        returncode=-9, limit_mb=8000, peak_rss_bytes=10 * mib, platform="linux"
-    ) is False
+    assert (
+        client._worker_memory_evidence(
+            returncode=-9, limit_mb=8000, peak_rss_bytes=10 * mib, platform="linux"
+        )
+        is False
+    )
 
 
 def test_memory_limit_helpers() -> None:

@@ -21,9 +21,11 @@ from _common import cli_args, drivers_snapshot, emit, ensure_cycles  # noqa: E40
 def _missing() -> dict:
     import bpy
 
-    missing_libraries = [lib.filepath for lib in bpy.data.libraries if not Path(
-        bpy.path.abspath(lib.filepath)
-    ).is_file()]
+    missing_libraries = [
+        lib.filepath
+        for lib in bpy.data.libraries
+        if not Path(bpy.path.abspath(lib.filepath)).is_file()
+    ]
     missing_images = []
     for image in bpy.data.images:
         if image.source not in {"FILE", "SEQUENCE", "MOVIE"}:
@@ -85,9 +87,7 @@ def main() -> int:
                     "size": round(float(data.size), 6),
                     "size_y": round(float(getattr(data, "size_y", 0.0)), 6),
                     "kelvin": round(float(getattr(data, "temperature", 0.0)), 2),
-                    "spread_deg": round(
-                        float(getattr(data, "spread", 0.0)) * 57.29577951308232, 3
-                    ),
+                    "spread_deg": round(float(getattr(data, "spread", 0.0)) * 57.29577951308232, 3),
                     "visible_camera": bool(obj.visible_camera),
                     "visible_glossy": bool(obj.visible_glossy),
                     "lightgroup": str(obj.lightgroup),
@@ -102,9 +102,7 @@ def main() -> int:
                 "present": True,
                 "shadow_catcher": bool(obj.is_shadow_catcher),
                 "location_z": round(float(obj.location.z), 6),
-                "materials": [
-                    slot.material.name for slot in obj.material_slots if slot.material
-                ],
+                "materials": [slot.material.name for slot in obj.material_slots if slot.material],
                 "hide_render": bool(obj.hide_render),
             }
     ground = ground or {"present": False}
@@ -130,16 +128,10 @@ def main() -> int:
                 for link in tree.links
             ),
             "writer_items": (
-                sorted(item.name for item in writer.file_output_items)
-                if writer is not None
-                else []
+                sorted(item.name for item in writer.file_output_items) if writer is not None else []
             ),
             "compositor_nodes": len(
-                [
-                    node
-                    for node in tree.nodes
-                    if node.bl_idname.startswith("CompositorNode")
-                ]
+                [node for node in tree.nodes if node.bl_idname.startswith("CompositorNode")]
             ),
         }
 

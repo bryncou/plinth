@@ -47,9 +47,7 @@ def main() -> int:
 
     bpy.context.preferences.filepaths.save_version = 0
     bpy.context.preferences.filepaths.use_relative_paths = False
-    result = bpy.ops.wm.save_as_mainfile(
-        filepath=target, copy=False, relative_remap=False
-    )
+    result = bpy.ops.wm.save_as_mainfile(filepath=target, copy=False, relative_remap=False)
     if result != {"FINISHED"}:
         raise RuntimeError(f"could not save {target}")
     emit(

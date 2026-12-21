@@ -342,20 +342,36 @@ def find_drop_point(win, object_name):
     log(
         "DROP_POINT_MISS",
         object_name,
-        "area", area.x, area.y, area.width, area.height,
-        "region", region.x, region.y, region.width, region.height,
-        "rv3d", round(rv3d.view_distance, 4),
+        "area",
+        area.x,
+        area.y,
+        area.width,
+        area.height,
+        "region",
+        region.x,
+        region.y,
+        region.width,
+        region.height,
+        "rv3d",
+        round(rv3d.view_distance, 4),
         [round(v, 4) for v in rv3d.view_location],
         list(rv3d.view_rotation),
-        "hidden", obj.hide_get(), obj.hide_viewport, "visible", obj.visible_get(),
-        "matrix_translation", [round(v, 4) for v in obj.matrix_world.translation],
-        "evaluated_translation", [
+        "hidden",
+        obj.hide_get(),
+        obj.hide_viewport,
+        "visible",
+        obj.visible_get(),
+        "matrix_translation",
+        [round(v, 4) for v in obj.matrix_world.translation],
+        "evaluated_translation",
+        [
             round(v, 4)
             for v in obj.evaluated_get(
                 bpy.context.evaluated_depsgraph_get()
             ).matrix_world.translation
         ],
-        "debug", debug,
+        "debug",
+        debug,
     )
     return None
 
@@ -363,6 +379,7 @@ def find_drop_point(win, object_name):
 def drag_finish(win, asset_name, object_name, shift=False, alt=False):
     """Drag a thumbnail from the Library panel onto a part: press, move, release."""
     left, region, layout = layout_of(win)
+
     def matches(asset):
         return asset.name == asset_name or asset.finish_id == asset_name
 
@@ -454,9 +471,12 @@ def s_wait_import():
     log(
         "VIEW_AFTER_FRAME",
         space.shading.type,
-        "location", [round(v, 3) for v in rv3d.view_location],
-        "distance", round(rv3d.view_distance, 3),
-        "product_px", None if bounds is None else {k: round(v, 1) for k, v in bounds.items()},
+        "location",
+        [round(v, 3) for v in rv3d.view_location],
+        "distance",
+        round(rv3d.view_distance, 3),
+        "product_px",
+        None if bounds is None else {k: round(v, 1) for k, v in bounds.items()},
     )
     # The framed product must be large in the RENDERED viewport (the camera/floor must not
     # pull the view out until the product is a speck).
@@ -478,11 +498,16 @@ def s_shot_library():
     left, region, layout = layout_of(window())
     log(
         "LAYOUT",
-        "tabs", [tab["label"] for tab in layout["tabs"]],
-        "folders", len(layout["folders"]),
-        "thumbs", len(layout["thumbs"]),
-        "tree", len(layout["tree"]),
-        "grid", layout.get("grid_info"),
+        "tabs",
+        [tab["label"] for tab in layout["tabs"]],
+        "folders",
+        len(layout["folders"]),
+        "thumbs",
+        len(layout["thumbs"]),
+        "tree",
+        len(layout["tree"]),
+        "grid",
+        layout.get("grid_info"),
     )
     # The Folders/Flat list button, the size label and the slider must not overlap.
     flat = layout["buttons"]["flat"]
@@ -490,9 +515,12 @@ def s_shot_library():
     slider = layout["slider"]
     log(
         "LAYOUT_CONTROLS",
-        "flat", [round(v, 1) for v in flat],
-        "size_label", [round(v, 1) for v in label],
-        "slider", [round(v, 1) for v in slider],
+        "flat",
+        [round(v, 1) for v in flat],
+        "size_label",
+        [round(v, 1) for v in label],
+        "slider",
+        [round(v, 1) for v in slider],
     )
     assert flat[0] + flat[2] <= label[0], (flat, label)
     assert label[0] + label[2] <= slider[0], (label, slider)
@@ -544,9 +572,7 @@ def s_shot_library():
     assert not missing, missing
     # Show a catalog with real rendered shader-ball previews (Metals) in library.png.
     left, region, layout = layout_of(win)
-    metals = next(
-        (entry for entry in layout["folders"] if entry["folder"].label == "Metals"), None
-    )
+    metals = next((entry for entry in layout["folders"] if entry["folder"].label == "Metals"), None)
     assert metals is not None, [entry["folder"].label for entry in layout["folders"]]
     mx, my = center(metals["rect"])
     click_panel(win, mx, my)
@@ -559,9 +585,7 @@ def s_shot_library():
     log("DRAW_ERROR_AFTER_LIBRARY", repr(lp.last_draw_error()))
     # Back to All assets so the search/favourites steps below see the whole library.
     left, region, layout = layout_of(win)
-    metals = next(
-        entry for entry in layout["folders"] if entry["folder"].label == "Metals"
-    )
+    metals = next(entry for entry in layout["folders"] if entry["folder"].label == "Metals")
     mx, my = center(metals["rect"])
     click_panel(win, mx, my)
     assert panel_state().catalog == "", panel_state().catalog
@@ -581,8 +605,13 @@ def s_grid_scroll():
     after = [thumb["asset"].name for thumb in layout["thumbs"]]
     scrolled = panel_state().grid_scroll
     log(
-        "GRID_SCROLL", round(scrolled, 1), "max", round(layout["scroll_max"], 1),
-        before, "->", after,
+        "GRID_SCROLL",
+        round(scrolled, 1),
+        "max",
+        round(layout["scroll_max"], 1),
+        before,
+        "->",
+        after,
     )
     assert scrolled > 0.0, scrolled
     assert after != before, (before, after)
@@ -659,8 +688,8 @@ def s_shot_favourites():
             sx, sy = center(thumb["star_rect"])
             click_panel(win, sx, sy)
             break
-    assert "Plinth Finishes/Red Gloss Plastic" not in library.favourites(), (
-        sorted(library.favourites())
+    assert "Plinth Finishes/Red Gloss Plastic" not in library.favourites(), sorted(
+        library.favourites()
     )
     bx, by = center(layout["buttons"]["favourites"])
     click_panel(win, bx, by)
@@ -823,9 +852,7 @@ def s_eyedropper():
         first = bpy.ops.plinth.pick_finish(
             "EXEC_DEFAULT", object_name="Housing Cover", face_index=-1
         )
-        second = bpy.ops.plinth.pick_finish(
-            "EXEC_DEFAULT", object_name="Gear", face_index=-1
-        )
+        second = bpy.ops.plinth.pick_finish("EXEC_DEFAULT", object_name="Gear", face_index=-1)
         toast = library.active_toast()
     info = parts()
     log("EYEDROPPER", first, second, "Gear", json.dumps(info["Gear"]), "toast", repr(toast))
@@ -878,9 +905,17 @@ def s_tree_hide():
     click_panel(win, ex, ey)
     hidden = [o.name for o in win.scene.objects if o.hide_viewport]
     log(
-        "TREE_HIDE", "Gear hide_viewport", gear.hide_viewport, "hide_get", gear.hide_get(),
-        "toast", repr(library.active_toast()), "tree_hidden", panel_state().tree_hidden,
-        "hidden_objs", hidden,
+        "TREE_HIDE",
+        "Gear hide_viewport",
+        gear.hide_viewport,
+        "hide_get",
+        gear.hide_get(),
+        "toast",
+        repr(library.active_toast()),
+        "tree_hidden",
+        panel_state().tree_hidden,
+        "hidden_objs",
+        hidden,
     )
     assert gear.hide_viewport is True, "eye toggle did not hide Gear"
 
@@ -915,8 +950,13 @@ def s_shot_tree():
         obj.name for obj in win.scene.objects if obj.type == "MESH" and not obj.hide_get()
     )
     log(
-        "TREE_RESTORED", "Gear hidden", gear.hide_viewport,
-        "isolated", repr(panel_state().tree_isolated), "visible", len(visible),
+        "TREE_RESTORED",
+        "Gear hidden",
+        gear.hide_viewport,
+        "isolated",
+        repr(panel_state().tree_isolated),
+        "visible",
+        len(visible),
     )
     assert gear.hide_viewport is False and not panel_state().tree_isolated
 
@@ -971,7 +1011,6 @@ def s_final():
     log("FINAL_PARTS", json.dumps(parts(), sort_keys=True))
     with Ctx():
         log("FINAL_RULES_REPORT", window().scene.get("plinth_rules_report"))
-
 
 
 @step

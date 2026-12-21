@@ -30,9 +30,7 @@ from compat import harness as compat  # noqa: E402
 @lru_cache(maxsize=1)
 def _run_probe() -> tuple[dict, str]:
     script = scripts_dir() / "probe_lighting.py"
-    result = run_blender_script(
-        script, extension_module(), str(repo_root()), timeout=1200
-    )
+    result = run_blender_script(script, extension_module(), str(repo_root()), timeout=1200)
     output = (result.stdout or "") + "\n" + (result.stderr or "")
     assert result.returncode == 0, f"lighting probe exited {result.returncode}\n{output}"
     assert "LIGHTING_PROBE_OK" in output, output
@@ -72,9 +70,11 @@ def test_lighting_probe_assets_apply_scale_ground_lightmix_tone_highlight() -> N
 
     autoscale = metrics["autoscale"]
     assert abs(autoscale["distance_ratio"] - 66.67) < 1.0, autoscale
-    assert abs(autoscale["energy_ratio"] - autoscale["expected_energy_ratio"]) / autoscale[
-        "expected_energy_ratio"
-    ] < 0.01, autoscale
+    assert (
+        abs(autoscale["energy_ratio"] - autoscale["expected_energy_ratio"])
+        / autoscale["expected_energy_ratio"]
+        < 0.01
+    ), autoscale
     assert metrics["undo"] in {"declared-undo", "restored-clean-white"}, metrics["undo"]
 
     alpha = metrics["ground_alpha"]
@@ -113,9 +113,10 @@ def test_lighting_probe_assets_apply_scale_ground_lightmix_tone_highlight() -> N
     assert highlight["fillets"]["analytic"]["max_percent"] <= 5.0, highlight
     assert highlight["fillets"]["normal_vs_face_degrees"]["max"] > 0.5, highlight
     coarse = highlight["coarse_sphere"]
-    assert coarse["interpolated"]["median_percent"] < coarse["face_normal_baseline"][
-        "median_percent"
-    ] * 0.6, coarse
+    assert (
+        coarse["interpolated"]["median_percent"]
+        < coarse["face_normal_baseline"]["median_percent"] * 0.6
+    ), coarse
     print(
         "[lighting] place highlight: sphere rendered peak "
         f"{highlight['sphere']['rendered_peak']['median_percent']:.2f}% median, coarse sphere "
@@ -289,9 +290,7 @@ def test_lighting_rig_is_native_and_renders_the_same_in_stock_blender() -> None:
         )
         compat.assert_render_match(metrics)
         passes = sorted(path.name for path in (temp / "lightmix").glob("lightmix_*.exr"))
-        expected = sorted(
-            f"lightmix_{item}.exr" for item in built["compositor"]["writer_items"]
-        )
+        expected = sorted(f"lightmix_{item}.exr" for item in built["compositor"]["writer_items"])
         assert passes == expected, (passes, expected)
         print(
             "[lighting] stock compat: native rig ("

@@ -334,13 +334,9 @@ def check_asset_shelf_drag(module: str) -> None:
     assert part_b.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
     depsgraph = bpy.context.evaluated_depsgraph_get()
     evaluated_a = part_a.evaluated_get(depsgraph)
-    assert evaluated_a.material_slots[0].material.get("plinth_finish_id") == (
-        "plastic_black_matte"
-    )
+    assert evaluated_a.material_slots[0].material.get("plinth_finish_id") == ("plastic_black_matte")
     evaluated_b = part_b.evaluated_get(depsgraph)
-    assert evaluated_b.material_slots[0].material.get("plinth_finish_id") == (
-        "plastic_black_matte"
-    )
+    assert evaluated_b.material_slots[0].material.get("plinth_finish_id") == ("plastic_black_matte")
     # Alt (unique) through the same path makes a private copy for that part only.
     shelf_drop("Shelf Part A", "Red Gloss Plastic", mode="unique")
     unique = part_a.data.materials[0]

@@ -49,9 +49,7 @@ def main() -> int:
     schema_before = plinth_props.scene_schema_version(scene) if scene else 0
     warnings_before = file_compat.active_warnings()
     show_warnings_result = sorted(bpy.ops.plinth.show_warnings()) if mode == "studio" else []
-    result = bpy.ops.wm.save_as_mainfile(
-        filepath=target, copy=False, relative_remap=False
-    )
+    result = bpy.ops.wm.save_as_mainfile(filepath=target, copy=False, relative_remap=False)
     if result != {"FINISHED"}:
         raise RuntimeError(f"could not save {target}")
     saved_snapshot = ordinary_file_snapshot()

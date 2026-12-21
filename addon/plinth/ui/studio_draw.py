@@ -394,6 +394,25 @@ def _draw_engine_banner(context, width: float, height: float, scale: float) -> N
     _text(text, x + pad, y + 8.0 * scale, text_size, style.hud_text())
 
 
+def _active_task(context) -> str:
+    """The Plinth task key of the active workspace (``studio`` when unknown)."""
+    try:
+        from . import workspaces
+
+        return workspaces.active_task(context)
+    except Exception:  # noqa: BLE001
+        return studio_core.STUDIO_TASK
+
+
+def _draw_left_placeholder(width: float, height: float, scale: float, title: str, text: str):
+    """Draw the left dock placeholder for a task workspace without a library yet."""
+    _draw_panel_frame(width, height)
+    pad = 16.0 * scale
+    _text(title, pad, height - pad - 12.0 * scale, 15.0 * scale, style.panel_heading())
+    _rect(pad, height - pad - 42.0 * scale, width - 2.0 * pad, 1.0, style.panel_border())
+    _text(text, pad, height - pad - 70.0 * scale, style.text_size(12.0), style.panel_muted())
+
+
 def draw_studio_overlay() -> None:
     """SpaceView3D POST_PIXEL draw callback: docked panels and centre HUD."""
     try:
@@ -415,11 +434,24 @@ def draw_studio_overlay() -> None:
     if width <= 1.0 or height <= 1.0:
         return
     scale = ui_scale(context)
+    task = _active_task(context)
     if role == studio_core.ROLE_CENTER:
         _draw_engine_banner(context, width, height, scale)
         _draw_hud(context, width, height, scale)
     elif role == studio_core.ROLE_LEFT:
-        _draw_left_panel(context, width, height, scale)
+        if task == "graph":
+            # The left dock is the Graph workspace's small live preview: HUD only.
+            _draw_hud(context, width, height, scale)
+        elif task == "shots":
+            _draw_left_placeholder(
+                width,
+                height,
+                scale,
+                "Shots & Output",
+                studio_core.SHOTS_PLACEHOLDER,
+            )
+        else:
+            _draw_left_panel(context, width, height, scale)
     elif role == studio_core.ROLE_RIGHT:
         _draw_right_panel(context, width, height, scale)
     elif role == studio_core.ROLE_BOTTOM:

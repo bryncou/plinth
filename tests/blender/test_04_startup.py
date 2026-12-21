@@ -156,10 +156,20 @@ def test_committed_startup_has_studio_shell_sample_scene_and_defaults() -> None:
     assert scene["camera"] == "Shot Camera"
 
     workspaces = {workspace["name"]: workspace["screens"] for workspace in snapshot["workspaces"]}
-    assert workspaces == {"Layout": ["Layout"], "Studio": ["Studio"]}
+    # Stage 01b (requirement 10): the five task workspaces ship alongside Studio and Layout.
+    expected_workspaces = {
+        "Layout": ["Layout"],
+        "Studio": ["Studio"],
+        "Set up": ["Set up"],
+        "Finishes": ["Finishes"],
+        "Lighting": ["Lighting"],
+        "Shots & Output": ["Shots & Output"],
+        "Graph": ["Graph"],
+    }
+    assert workspaces == expected_workspaces
     assert snapshot["active_screen"] == "Studio"
     screens = {screen["name"]: screen for screen in snapshot["screens"]}
-    assert set(screens) == {"Layout", "Studio"}
+    assert set(screens) == set(expected_workspaces)
     layout_screen = screens["Layout"]
     layout_view3d = [area for area in layout_screen["areas"] if area["type"] == "VIEW_3D"]
     assert layout_view3d

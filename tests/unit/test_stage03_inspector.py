@@ -27,9 +27,7 @@ def _model(**overrides) -> inspector.InspectorModel:
         "type_choices": tuple((item.name, item.label) for item in finishes.FINISH_TYPES),
         "controls": _plastic_controls(),
         "advanced": (
-            inspector.control_from_spec(
-                finishes.finish_type("plastic").control("ior"), 1.46
-            ),
+            inspector.control_from_spec(finishes.finish_type("plastic").control("ior"), 1.46),
         ),
         "can_make_unique": True,
         "open_graph": True,
@@ -40,9 +38,7 @@ def _model(**overrides) -> inspector.InspectorModel:
 
 def test_control_rows_format_designer_values() -> None:
     plastic = finishes.finish_type("plastic")
-    colour = inspector.control_from_spec(
-        plastic.control("colour"), (0.012, 0.012, 0.013, 1.0)
-    )
+    colour = inspector.control_from_spec(plastic.control("colour"), (0.012, 0.012, 0.013, 1.0))
     assert colour.kind == inspector.CONTROL_COLOUR
     assert colour.text == "#1D1D1E"
     assert colour.value == (0.012, 0.012, 0.013)
@@ -176,16 +172,19 @@ def test_layout_drops_rows_that_do_not_fit_and_handles_scale() -> None:
 
 
 def test_item_at_hits_only_interactive_rows() -> None:
-    model = _model(controls=tuple(_plastic_controls()) + (
-        inspector.InspectorControl(
-            key="linked",
-            label="Colour",
-            kind=inspector.CONTROL_COLOUR,
-            value=(0.0, 0.0, 0.0),
-            text="from texture",
-            read_only=True,
-        ),
-    ))
+    model = _model(
+        controls=tuple(_plastic_controls())
+        + (
+            inspector.InspectorControl(
+                key="linked",
+                label="Colour",
+                kind=inspector.CONTROL_COLOUR,
+                value=(0.0, 0.0, 0.0),
+                text="from texture",
+                read_only=True,
+            ),
+        )
+    )
     items = inspector.layout(model, 320.0, 900.0, 1.0)
     label = next(item for item in items if item.kind == inspector.ITEM_LABEL)
     assert label.interactive is False
