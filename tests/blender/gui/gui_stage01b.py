@@ -70,14 +70,62 @@ def _show_workspace(name: str):
         if workspace is None:
             log("missing workspace", name)
             return
-        win.workspace = workspace
+        # Switch through the top-bar dropdown's operator so the task focus (Library tab,
+        # Properties section) and the Rendered/Properties viewport chrome are applied.
+        result = {"CANCELLED"}
+        try:
+            with bpy.context.temp_override(window=win, screen=win.screen):
+                result = bpy.ops.plinth.switch_workspace(workspace=name)
+        except Exception:  # noqa: BLE001
+            log(traceback.format_exc())
+        if result != {"FINISHED"}:
+            win.workspace = workspace
 
     return step
+
+
+def _log_state(tag: str) -> None:
+    try:
+        import importlib
+
+        library = importlib.import_module(f"{MODULE}.ui.library")
+        properties_panel = importlib.import_module(f"{MODULE}.ui.properties_panel")
+        win = window()
+        log("state", tag, "workspace", win.workspace.name)
+        for area in win.screen.areas:
+            if area.type != "VIEW_3D":
+                continue
+            space = area.spaces.active
+            ui = next((r for r in area.regions if r.type == "UI"), None)
+            category = getattr(ui, "active_panel_category", None) if ui is not None else None
+            log(
+                "state",
+                tag,
+                "area",
+                area.x,
+                "shading",
+                space.shading.type,
+                "show_ui",
+                space.show_region_ui,
+                "category",
+                category,
+            )
+        log(
+            "state",
+            tag,
+            "library_tab",
+            library.state().tab,
+            "properties_focus",
+            properties_panel.focused_section(),
+        )
+    except Exception:  # noqa: BLE001
+        log(traceback.format_exc())
 
 
 def _shot(name: str, settle_ticks: int = 8):
     def step() -> None:
         settle(settle_ticks)
+        _log_state(name)
         screenshot(name)
 
     return step

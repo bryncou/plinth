@@ -28,6 +28,7 @@ _PREF_SNAPSHOT: list[tuple[Any, str, Any]] = []
 _EXIT_HANDLER = None
 _LOCK_SNAPSHOT: list[tuple[Any, str, Any]] = []
 _LOCK_EXIT_HANDLER = None
+_SIDEBAR_TIMER = False
 
 
 # Stage 01b requirement 4: layout locks kept inside Plinth Studio only.
@@ -583,6 +584,17 @@ def _apply_space_blender(space) -> None:
 def _role_for_areas(screen) -> list[str | None]:
     areas = studio_draw.viewport_areas(screen)
     rects = [(area.x, area.y, area.width, area.height) for area in areas]
+    if len(areas) == 3:
+        # Graph: the centre is the Shader Editor, so the three viewports are bottom/left/right.
+        if any(rect[2] <= 0 or rect[3] <= 0 for rect in rects):
+            return [studio_core.ROLE_BOTTOM, studio_core.ROLE_LEFT, studio_core.ROLE_RIGHT]
+        roles: list[str | None] = [None, None, None]
+        bottom = min(range(3), key=lambda index: rects[index][3])
+        tall = sorted((index for index in range(3) if index != bottom), key=lambda i: rects[i][0])
+        roles[tall[0]] = studio_core.ROLE_LEFT
+        roles[tall[1]] = studio_core.ROLE_RIGHT
+        roles[bottom] = studio_core.ROLE_BOTTOM
+        return roles
     roles = studio_core.assign_viewport_roles(rects)
     if len(areas) == 4 and any(rect[2] <= 0 or rect[3] <= 0 for rect in rects):
         roles = [
@@ -592,6 +604,93 @@ def _role_for_areas(screen) -> list[str | None]:
             studio_core.ROLE_RIGHT,
         ]
     return roles
+
+
+def _set_sidebar_category(area, category: str = "Properties") -> None:
+    """Make the Plinth Properties tab the visible sidebar tab (never Blender's Item tab)."""
+    try:
+        regions = list(area.regions)
+    except Exception:  # noqa: BLE001
+        return
+    for region in regions:
+        if getattr(region, "type", "") != "UI":
+            continue
+        try:
+            region.active_panel_category = category
+        except Exception:  # noqa: BLE001 - read-only in background/unsupported regions
+            pass
+
+
+def _right_area(screen):
+    """The right-hand (Properties sidebar) viewport of a task workspace screen."""
+    areas = studio_draw.viewport_areas(screen)
+    roles = _role_for_areas(screen)
+    for index, area in enumerate(areas):
+        if index < len(roles) and roles[index] == studio_core.ROLE_RIGHT:
+            return area
+    return None
+
+
+def _ensure_sidebar_category() -> bool:
+    """Show the Properties sidebar tab on the right of the active task workspace."""
+    try:
+        windows = list(bpy.context.window_manager.windows)
+    except Exception:  # noqa: BLE001
+        return False
+    if not windows:
+        return False
+    screen = getattr(windows[0], "screen", None)
+    if screen is None:
+        return False
+    task = _task_for_screen(screen)
+    if task == studio_core.STUDIO_TASK:
+        return False
+    area = _right_area(screen)
+    if area is None:
+        return False
+    _set_sidebar_category(area, "Properties")
+    try:
+        area.tag_redraw()
+    except Exception:  # noqa: BLE001
+        pass
+    return True
+
+
+def _sidebar_category_tick():
+    """Keep the Properties tab active after workspace switches (the tab list builds on draw)."""
+    global _SIDEBAR_TIMER
+    if not (_TEMPLATE_ACTIVE and _STUDIO_MODE) or bpy.app.background:
+        _SIDEBAR_TIMER = False
+        return None
+    try:
+        _ensure_sidebar_category()
+    except Exception:  # noqa: BLE001
+        pass
+    return 0.25
+
+
+def _ensure_sidebar_timer() -> None:
+    global _SIDEBAR_TIMER
+    if bpy.app.background:
+        return
+    try:
+        if bpy.app.timers.is_registered(_sidebar_category_tick):
+            _SIDEBAR_TIMER = True
+            return
+        bpy.app.timers.register(_sidebar_category_tick, first_interval=0.25, persistent=True)
+        _SIDEBAR_TIMER = True
+    except Exception:  # noqa: BLE001
+        _SIDEBAR_TIMER = False
+
+
+def _stop_sidebar_timer() -> None:
+    global _SIDEBAR_TIMER
+    _SIDEBAR_TIMER = False
+    try:
+        if bpy.app.timers.is_registered(_sidebar_category_tick):
+            bpy.app.timers.unregister(_sidebar_category_tick)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _all_screens() -> list:
@@ -620,12 +719,25 @@ def _studio_screens() -> list:
 
 def _task_for_screen(screen) -> str:
     """The Plinth task key of the workspace that owns ``screen``."""
+    screen_name = str(getattr(screen, "name", "") or "")
+    task = studio_core.task_for_workspace_name(screen_name)
+    if task != studio_core.STUDIO_TASK:
+        return task
+    try:
+        window = getattr(bpy.context, "window", None)
+        workspace = getattr(window, "workspace", None)
+        if workspace is not None and getattr(workspace, "screen", None) == screen:
+            task = studio_core.task_for_workspace_name(workspace.name)
+            if task != studio_core.STUDIO_TASK:
+                return task
+    except Exception:  # noqa: BLE001
+        pass
     try:
         for workspace in bpy.data.workspaces:
-            if screen in workspace.screens:
-                task = workspace.get("plinth_task")
-                if isinstance(task, str) and task:
-                    return task
+            if any(item == screen for item in workspace.screens):
+                stored = workspace.get("plinth_task")
+                if isinstance(stored, str) and stored:
+                    return stored
                 return studio_core.task_for_workspace_name(workspace.name)
     except Exception:  # noqa: BLE001
         pass
@@ -661,6 +773,50 @@ def _apply_area_with_context(window, screen, area, callback) -> None:
         pass
 
 
+def _apply_screen_viewports(window, screen, task: str) -> None:
+    """Apply Studio viewport settings (Rendered centre, Properties sidebar) to one screen."""
+    areas = studio_draw.viewport_areas(screen)
+    roles = _role_for_areas(screen)
+    for index, area in enumerate(areas):
+        role = roles[index] if index < len(roles) else None
+        space = area.spaces.active
+        if space is None or space.type != "VIEW_3D":
+            continue
+        # Graph: the left dock is a small live preview; other tasks render the centre view.
+        rendered = role == studio_core.ROLE_CENTER or (
+            task == "graph" and role == studio_core.ROLE_LEFT
+        )
+        toolbar = role == studio_core.ROLE_CENTER and task != studio_core.STUDIO_TASK
+        properties = role == studio_core.ROLE_RIGHT and task != studio_core.STUDIO_TASK
+        _apply_area_with_context(
+            window,
+            screen,
+            area,
+            lambda space=space, rendered=rendered, toolbar=toolbar, properties=properties: (
+                _apply_space_studio(
+                    space,
+                    rendered=rendered,
+                    toolbar=toolbar,
+                    properties=properties,
+                )
+            ),
+        )
+        if properties:
+            _set_sidebar_category(area, "Properties")
+        try:
+            area.tag_redraw()
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        if window is not None:
+            with bpy.context.temp_override(window=window, screen=screen):
+                screen.show_statusbar = False
+        else:
+            screen.show_statusbar = False
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def apply_studio_viewports(context=None) -> None:
     """Apply Studio viewport settings to Studio screens only (idempotent)."""
     _suppress_viewport_info()
@@ -668,45 +824,32 @@ def apply_studio_viewports(context=None) -> None:
     for window, screen in _window_screens():
         if studio_screens and screen not in studio_screens:
             continue
-        areas = studio_draw.viewport_areas(screen)
-        roles = _role_for_areas(screen)
-        task = _task_for_screen(screen)
-        for index, area in enumerate(areas):
-            role = roles[index] if index < len(roles) else None
-            space = area.spaces.active
-            if space is None or space.type != "VIEW_3D":
-                continue
-            # Graph: the left dock is a small live preview; other tasks render the centre view.
-            rendered = role == studio_core.ROLE_CENTER or (
-                task == "graph" and role == studio_core.ROLE_LEFT
-            )
-            toolbar = role == studio_core.ROLE_CENTER and task != studio_core.STUDIO_TASK
-            properties = role == studio_core.ROLE_RIGHT and task != studio_core.STUDIO_TASK
-            _apply_area_with_context(
-                window,
-                screen,
-                area,
-                lambda space=space, rendered=rendered, toolbar=toolbar, properties=properties: (
-                    _apply_space_studio(
-                        space,
-                        rendered=rendered,
-                        toolbar=toolbar,
-                        properties=properties,
-                    )
-                ),
-            )
-            try:
-                area.tag_redraw()
-            except Exception:  # noqa: BLE001
-                pass
+        _apply_screen_viewports(window, screen, _task_for_screen(screen))
+
+
+def apply_workspace_viewports(workspace, context=None) -> None:
+    """Apply Studio viewport settings to one workspace's screen (used after switching)."""
+    screens = list(getattr(workspace, "screens", []) or [])
+    if not screens:
+        return
+    window = getattr(context, "window", None) if context is not None else None
+    if window is None:
         try:
-            if window is not None:
-                with bpy.context.temp_override(window=window, screen=screen):
-                    screen.show_statusbar = False
-            else:
-                screen.show_statusbar = False
+            window = bpy.context.window
         except Exception:  # noqa: BLE001
-            pass
+            window = None
+    if window is None:
+        try:
+            windows = list(bpy.context.window_manager.windows)
+            window = windows[0] if windows else None
+        except Exception:  # noqa: BLE001
+            window = None
+    name = str(getattr(workspace, "name", "") or "")
+    task = studio_core.task_for_workspace_name(name)
+    if task == studio_core.STUDIO_TASK:
+        task = _task_for_screen(screens[0])
+    for screen in screens:
+        _apply_screen_viewports(window, screen, task)
 
 
 def apply_blender_viewports(context=None) -> None:
@@ -1031,6 +1174,20 @@ def _activate_active_window() -> None:
     # A Shader Editor dock opened by Open graph turns back into its Studio viewport.
     finish_inspector.restore_studio_areas()
     apply_studio_viewports()
+    # Apply the task focus and viewport chrome (Rendered centre, Properties sidebar tab) to
+    # every Plinth workspace screen so switching shows the right layout immediately.
+    try:
+        for name in _plinth_workspace_names():
+            workspace = bpy.data.workspaces.get(name)
+            if workspace is not None:
+                apply_workspace_viewports(workspace)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        workspaces.apply_task_focus(workspaces.active_task(bpy.context))
+    except Exception:  # noqa: BLE001
+        pass
+    _ensure_sidebar_timer()
     try:
         for screen in _all_screens():
             for area in screen.areas:
@@ -1078,6 +1235,7 @@ def register_template_ui() -> None:
     _append_stock_menu()
     _ensure_load_handler()
     _apply_layout_locks()
+    _ensure_sidebar_timer()
     _schedule_activation()
 
 
@@ -1087,6 +1245,7 @@ def unregister_template_ui() -> None:
     _TEMPLATE_ACTIVE = False
     _STUDIO_MODE = False
     _TIMER_PENDING = False
+    _stop_sidebar_timer()
     _remove_stock_menu()
     try:
         if _LOAD_HANDLER is not None and _LOAD_HANDLER in bpy.app.handlers.load_post:
@@ -1118,11 +1277,13 @@ def set_studio_mode(active: bool, context=None) -> None:
         _setup_studio_ui()
         _append_stock_menu()
         _apply_layout_locks()
+        _ensure_sidebar_timer()
         _activate_active_window()
     else:
         if not _TEMPLATE_ACTIVE or not _STUDIO_MODE:
             return
         _STUDIO_MODE = False
+        _stop_sidebar_timer()
         _restore_layout_locks()
         _teardown_studio_ui()
         apply_blender_viewports(context)

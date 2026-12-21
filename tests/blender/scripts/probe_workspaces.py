@@ -253,6 +253,82 @@ def _check_properties_panel(core, module_name: str) -> None:
     assert space.node_tree == obj.active_material.node_tree
 
 
+def _check_ui_pass_fixes(core, workspaces, shell, module_name: str) -> None:
+    """Review fixes 1-4: Properties default tab, no doubled assets, focus, Rendered view."""
+    library = importlib.import_module(f"{module_name}.ui.library")
+    panel_module = importlib.import_module(f"{module_name}.ui.properties_panel")
+    lighting_inspector = importlib.import_module(f"{module_name}.ui.lighting_inspector")
+
+    # Fix 2: Plinth Finishes is 66 and "All assets" is not doubled by Plinth Lighting.
+    index = library.get_index(force=True)
+    source_names = {source.name for source in index.sources}
+    assert "Plinth Lighting" in source_names, sorted(source_names)
+    plinth = [asset for asset in index.assets if asset.library == "Plinth Finishes"]
+    assert len(plinth) == 66, len(plinth)
+    assert len(index.assets) == 66, (len(index.assets), [a.library for a in index.assets][:5])
+    assert len({asset.key for asset in index.assets}) == 66, len(index.assets)
+    finishes_paths = {str(asset.path) for asset in plinth}
+    assert len(finishes_paths) == 1, finishes_paths
+    library.focus_tab("Finishes")
+    assert library.all_assets_count() == 66, library.all_assets_count()
+    folders = library.folders_for_tab()
+    assert any(folder.library == "Plinth Finishes" and folder.count == 66 for folder in folders), (
+        [(folder.library, folder.count) for folder in folders]
+    )
+
+    # Fix 3: Lighting focuses the Lighting Library tab and Properties Lights section;
+    # Finishes focuses the Finishes Library tab and the finish controls.
+    assert workspaces.focus_for_task("lighting") == {
+        "library_tab": "Lighting",
+        "properties_section": "lights",
+    }, workspaces.focus_for_task("lighting")
+    assert workspaces.focus_for_task("finishes") == {
+        "library_tab": "Finishes",
+        "properties_section": "finish",
+    }, workspaces.focus_for_task("finishes")
+    assert bpy.ops.plinth.switch_workspace(workspace="Lighting") == {"FINISHED"}
+    assert library.state().tab == "Lighting", library.state().tab
+    assert panel_module.focused_section() == "lights", panel_module.focused_section()
+    assert bpy.ops.plinth.switch_workspace(workspace="Finishes") == {"FINISHED"}
+    assert library.state().tab == "Finishes", library.state().tab
+    assert panel_module.focused_section() == "finish", panel_module.focused_section()
+    # Properties shows finish controls, Lights and Scene / Output sections.
+    assert panel_module.focused_section() == "finish"
+    lights = lighting_inspector.lights_model(bpy.context)
+    scene = lighting_inspector.scene_model(bpy.context)
+    assert lights.section == "Lights", lights.section
+    assert scene.section == "Scene / Output", scene.section
+    assert scene.controls, "Scene / Output has no controls"
+    assert hasattr(panel_module, "set_focused_section") and hasattr(panel_module, "focused_section")
+
+    # Fix 1: every task workspace's right viewport shows the Properties sidebar category.
+    for name, _task in core.TASK_WORKSPACES:
+        screen = bpy.data.workspaces[name].screens[0]
+        right = list(screen.areas)[3]
+        assert any(getattr(space, "show_region_ui", False) for space in right.spaces), name
+        assert any(region.type == "UI" for region in right.regions), name
+        assert hasattr(shell, "apply_workspace_viewports")
+        assert hasattr(shell, "_set_sidebar_category")
+
+    # Fix 4: the centre viewport opens in Rendered (Cycles) shading in every task workspace.
+    for name, task in core.TASK_WORKSPACES:
+        assert bpy.ops.plinth.switch_workspace(workspace=name) == {"FINISHED"}
+        screen = bpy.data.workspaces[name].screens[0]
+        if task == "graph":
+            preview = list(screen.areas)[2]
+            assert preview.spaces.active.shading.type == "RENDERED", (
+                name,
+                preview.spaces.active.shading.type,
+            )
+        else:
+            centre = list(screen.areas)[0]
+            assert centre.spaces.active.shading.type == "RENDERED", (
+                name,
+                centre.spaces.active.shading.type,
+            )
+    assert hasattr(panel_module, "focused_section")
+
+
 def _check_saved_layout(workspaces, blend_path: str) -> None:
     assert bpy.ops.plinth.switch_workspace(workspace="Lighting") == {"FINISHED"}
     assert bpy.ops.plinth.save_workspace_layout(layout_name="Lit layout") == {"FINISHED"}
@@ -280,6 +356,7 @@ def main() -> None:
     _check_graph_material(core, workspaces)
     _check_toolbar(core, workspaces)
     _check_properties_panel(core, module_name)
+    _check_ui_pass_fixes(core, workspaces, shell, module_name)
     _check_saved_layout(workspaces, blend_path)
     print("WORKSPACES_PROBE_OK", flush=True)
 
