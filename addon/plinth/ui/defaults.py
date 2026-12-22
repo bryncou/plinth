@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 
 from ..core import devices as devices_core
+from ..core import light_settings as light_core
 from ..core import studio as studio_core
 
 
@@ -261,6 +262,10 @@ def apply_studio_defaults(
     cycles.use_preview_adaptive_sampling = True
     cycles.samples = studio_core.PREVIEW_SAMPLES
     cycles.preview_samples = studio_core.PREVIEW_SAMPLES
+    # The Product lighting preset; the other values it sets are already Blender's defaults.
+    product = light_core.PRESET_BY_KEY["PRODUCT"].settings
+    cycles.caustics_reflective = product.caustics
+    cycles.caustics_refractive = product.caustics
 
     scene.view_settings.view_transform = studio_core.VIEW_TRANSFORM
     scene.view_settings.exposure = studio_core.EXPOSURE

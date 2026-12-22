@@ -482,7 +482,7 @@ class PLINTH_PT_studio(bpy.types.Panel):
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "render"
-    bl_order = 0
+    bl_order = 8
 
     @classmethod
     def poll(cls, context: Any) -> bool:

@@ -21,7 +21,7 @@ import bpy
 
 from ..core import camera as camera_core
 from ..core import studio as studio_core
-from . import icons, scene_collections
+from . import camera_builder, icons, scene_collections
 
 # Stage 05c camera names; the Free camera is a real camera object when Stage 05c builds it.
 FREE_CAMERA_NAME = "Free Camera"
@@ -171,20 +171,20 @@ def _view3d_region_3d(context: Any) -> Any:
     return None
 
 
-def _studio_centre_region_3d() -> Any:
-    """RegionView3D of the Studio centre 3D view (for the Free camera toggle)."""
-    screens: list[Any] = []
-    try:
-        workspace = bpy.data.workspaces.get(studio_core.STUDIO_NAME)
-        if workspace is not None:
-            screens.extend(workspace.screens)
-    except Exception:  # noqa: BLE001
-        pass
-    for screen in screens:
+def studio_centre_space() -> Any:
+    """The Studio's centre 3D View space (or None)."""
+    workspace = bpy.data.workspaces.get(studio_core.STUDIO_NAME)
+    for screen in workspace.screens if workspace is not None else ():
         for area in screen.areas:
             if area.type == "VIEW_3D":
-                return area.spaces.active.region_3d
+                return area.spaces.active
     return None
+
+
+def _studio_centre_region_3d() -> Any:
+    """RegionView3D of the Studio centre 3D view."""
+    space = studio_centre_space()
+    return space.region_3d if space is not None else None
 
 
 def is_free_view() -> bool:
@@ -197,8 +197,6 @@ def is_free_view() -> bool:
 
 def _add_camera_from_view(context: Any) -> Any:
     """Add a camera like Add Camera does, then put it where the 3D View looks from."""
-    from . import camera_builder
-
     region_3d = _view3d_region_3d(context) or _studio_centre_region_3d()
     view = region_3d.view_matrix.inverted() if region_3d is not None else None
     distance = float(region_3d.view_distance) if region_3d is not None else 0.0
@@ -225,8 +223,19 @@ class PLINTH_UL_cameras(bpy.types.UIList):
             for obj in _scene_camera_objects(scene)
             if getattr(obj, "data", None) is not None
         }
-        flags = [self.bitflag_filter_item if item in used else 0 for item in cameras]
-        return flags, []
+        # The search field in the list's footer; the Free Camera stays first, then A to Z.
+        flags = bpy.types.UI_UL_list.filter_items_by_name(
+            self.filter_name, self.bitflag_filter_item, cameras, "name"
+        ) or [self.bitflag_filter_item] * len(cameras)
+        flags = [flag if item in used else 0 for flag, item in zip(flags, cameras, strict=True)]
+        ranked = sorted(
+            range(len(cameras)),
+            key=lambda i: (cameras[i].name != FREE_CAMERA_NAME, cameras[i].name.casefold()),
+        )
+        order = [0] * len(cameras)
+        for position, index in enumerate(ranked):
+            order[index] = position
+        return flags, order
 
     def draw_item(
         self,
@@ -239,12 +248,27 @@ class PLINTH_UL_cameras(bpy.types.UIList):
         active_propname: str,
         index: int,
     ) -> None:
-        row = layout.row(align=True)
         obj = _camera_object_for_data(item, context)
-        name = obj.name if obj is not None else (item.name or "Camera")
-        row.label(text=name, icon=icons.FREE_CAMERA)
-        if obj is not None and obj.get("plinth_locked", False):
-            row.label(text="", icon=icons.LOCK)
+        if obj is None:
+            layout.label(text=item.name, icon=icons.FREE_CAMERA)
+            return
+        row = layout.row(align=True)
+        if _is_free_camera(obj):
+            row.label(text=obj.name, icon=icons.FREE_CAMERA)
+            return
+        locked = camera_builder.is_locked(obj)
+        name = row.row(align=True)
+        name.active = not locked
+        name.prop(obj, "name", text="", emboss=False, icon=icons.FREE_CAMERA)
+        if camera_builder.read_saved(obj) is None or camera_builder.is_unsaved(obj, context.scene):
+            name.label(text="(unsaved)")
+        row.prop(
+            obj.plinth_camera,
+            "locked",
+            text="",
+            emboss=False,
+            icon=icons.LOCK if locked else icons.UNLOCKED,
+        )
 
 
 class PLINTH_OT_cam_add_from_view(bpy.types.Operator):
@@ -279,12 +303,24 @@ class PLINTH_OT_camera_free_view(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class PLINTH_PT_cameras(bpy.types.Panel):
-    """Cameras: the cameras list, Add Camera / From View and Lock camera.
+class PLINTH_OT_camera_look_through(bpy.types.Operator):
+    """Look through the active camera again."""
 
-    First panel of the Camera tab (``bl_order`` 0) and the only open section by default
-    (G5); every other section is collapsed.
-    """
+    bl_idname = "plinth.camera_look_through"
+    bl_label = "Look Through Camera"
+    bl_description = "The view has left the camera. Look through the active camera again"
+    bl_options = {"REGISTER"}
+
+    def execute(self, _context: Any):
+        region_3d = _studio_centre_region_3d()
+        if region_3d is None:
+            return {"CANCELLED"}
+        region_3d.view_perspective = "CAMERA"
+        return {"FINISHED"}
+
+
+class PLINTH_PT_cameras(bpy.types.Panel):
+    """Cameras: the list, with add, delete, reset and save beside it."""
 
     bl_idname = "PLINTH_PT_cameras"
     bl_label = "Cameras"
@@ -303,16 +339,6 @@ class PLINTH_PT_cameras(bpy.types.Panel):
         ui = context.window_manager.plinth_ui
         sync_camera_index(context)
 
-        row = layout.row(align=True)
-        free = is_free_view()
-        row.operator(
-            "plinth.camera_free_view",
-            text="Free camera",
-            icon=icons.FREE_CAMERA,
-            depress=free,
-        )
-        row.label(text="in view" if free else "")
-
         row = layout.row()
         row.template_list(
             "PLINTH_UL_cameras",
@@ -321,76 +347,26 @@ class PLINTH_PT_cameras(bpy.types.Panel):
             "cameras",
             ui,
             "cameras_index",
-            rows=3,
-            maxrows=3,
+            rows=5,
+            maxrows=8,
         )
+        col = row.column(align=True)
+        col.operator("plinth.cam_add", text="", icon=icons.ADD)
+        col.operator("plinth.cam_add_from_view", text="", icon=icons.FROM_VIEW)
+        col.operator("plinth.cam_delete", text="", icon=icons.DELETE)
+        col.separator()
+        col.operator("plinth.cam_reset", text="", icon=icons.RESET)
+        col.operator("plinth.cam_save", text="", icon=icons.SAVE)
 
-        row = layout.row(align=True)
-        row.operator("plinth.cam_add", text="Add Camera", icon=icons.ADD)
-        row.operator("plinth.cam_add_from_view", text="From View", icon=icons.FROM_VIEW)
-
-        col = layout.column(align=True)
-        col.use_property_split = True
-        col.use_property_decorate = False
-        active = scene.camera if scene is not None else None
-        free_camera = _is_free_camera(active)
-        lock_row = col.row()
-        lock_row.use_property_decorate = False
-        lock_row.active = active is not None and not free_camera
-        lock_row.prop(ui, "camera_locked", text="Lock camera")
-        if active is None:
-            col.label(text="No active camera", icon=icons.INFO)
-        elif free_camera:
-            col.label(text="Free camera can't be locked", icon=icons.INFO)
-
-
-class PLINTH_PT_camera_position(bpy.types.Panel):
-    """Position and orientation: the camera object's own Transform (Stage 06 adds orbit).
-
-    Second section of the Camera tab (G5), collapsed by default like every section except
-    Cameras: Cameras, Position and orientation, Lens, Stereoscopy, Depth of Field, Camera,
-    Safe Areas.
-    """
-
-    bl_idname = "PLINTH_PT_camera_position"
-    bl_label = "Position and orientation"
-    bl_space_type = "PROPERTIES"
-    bl_region_type = "WINDOW"
-    bl_context = "data"
-    bl_options = {"DEFAULT_CLOSED"}
-    bl_order = 10
-
-    @classmethod
-    def poll(cls, context: Any) -> bool:
-        return _studio_poll()
-
-    def draw(self, context: Any) -> None:
-        layout = self.layout
-        scene = context.scene
-        camera = scene.camera if scene is not None else None
-        if camera is None or camera.type != "CAMERA":
+        if scene.camera is None:
             layout.label(text="No active camera", icon=icons.INFO)
-            return
-        col = layout.column(align=True)
-        col.use_property_split = True
-        col.use_property_decorate = False
-        col.prop(camera, "location")
-        mode = str(getattr(camera, "rotation_mode", "XYZ"))
-        if mode == "QUATERNION":
-            col.prop(camera, "rotation_quaternion")
-        elif mode == "AXIS_ANGLE":
-            col.prop(camera, "rotation_axis_angle")
-        else:
-            col.prop(camera, "rotation_euler")
-        col.prop(camera, "scale")
+        elif is_free_view():
+            layout.operator("plinth.camera_look_through", icon=icons.FROM_VIEW)
 
 
-# G5 order: Cameras (0, open), Position and orientation (10), Blender's Lens (20),
-# Stereoscopy (30, Blender's own poll - only when multiview stereo is on), Depth of Field
-# (40/41), Blender's Camera (50) and Safe Areas (60), collapsed at the end.
+# Order: Cameras (0), Position and orientation (10), Lens settings (20) and Stereo (30) are
+# Plinth's; then Blender's Depth of Field (40/41), Camera (50) and Safe Areas (60).
 STOCK_PANEL_ORDER: tuple[tuple[str, int], ...] = (
-    ("DATA_PT_lens", 20),
-    ("DATA_PT_camera_stereoscopy", 30),
     ("DATA_PT_camera_dof", 40),
     ("DATA_PT_camera_dof_aperture", 41),
     ("CYCLES_CAMERA_PT_dof", 40),
@@ -497,8 +473,8 @@ _CLASSES: tuple[type[Any], ...] = (
     PLINTH_UL_cameras,
     PLINTH_OT_cam_add_from_view,
     PLINTH_OT_camera_free_view,
+    PLINTH_OT_camera_look_through,
     PLINTH_PT_cameras,
-    PLINTH_PT_camera_position,
 )
 
 

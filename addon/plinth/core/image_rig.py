@@ -11,7 +11,8 @@ Every control here is a front end for ordinary Blender data:
   when the view transform exposes a matching contrast look, and to a curve preset on the
   same composite curve otherwise.
 * **Plinth Image** is a compositor node group chained after the LightMix tree with Contrast,
-  Saturation, Vibrance, Denoise blend and Bloom sections, each with an on/off input.
+  Saturation, Vibrance, Denoise blend, Bloom, Chromatic aberration and Vignette sections,
+  each with an on/off input.
 
 Pure Python only (no ``bpy``): the maths and specs are unit-tested without Blender.
 ``addon/plinth/ui/image_rig.py`` writes the Blender data.
@@ -220,6 +221,11 @@ KEY_IMAGE_GROUP = "plinth_image_group"
 CONTRAST_PIVOT = 0.18
 BLOOM_TYPE = "Bloom"
 BLOOM_QUALITY = "High"
+# Lens Distortion's Dispersion at a chromatic aberration of 1: strong but still readable.
+ABERRATION_DISPERSION = 0.2
+# Distance from the image centre (1.0 is a corner) where the vignette starts, at sizes 0 and 1.
+VIGNETTE_START_MIN = 0.0
+VIGNETTE_START_MAX = 0.9
 
 
 @dataclass(frozen=True)
@@ -248,6 +254,11 @@ IMAGE_CONTROLS: tuple[ImageControl, ...] = (
     ImageControl("bloom_radius", "Bloom radius", 0.5, 0.0, 1.0, 0.01, "bloom"),
     ImageControl("bloom_threshold", "Bloom threshold", 1.0, 0.0, 10.0, 0.01, "bloom"),
     ImageControl("bloom_on", "Bloom on", 0.0, 0.0, 1.0, 1.0, "bloom"),
+    ImageControl("vignette_strength", "Vignette strength", 0.5, 0.0, 1.0, 0.01, "vignette"),
+    ImageControl("vignette_size", "Vignette size", 0.5, 0.0, 1.0, 0.01, "vignette"),
+    ImageControl("vignette_on", "Vignette on", 0.0, 0.0, 1.0, 1.0, "vignette"),
+    ImageControl("aberration", "Chromatic aberration", 0.1, 0.0, 1.0, 0.01, "aberration"),
+    ImageControl("aberration_on", "Chromatic aberration on", 0.0, 0.0, 1.0, 1.0, "aberration"),
 )
 IMAGE_CONTROL_BY_KEY: dict[str, ImageControl] = {
     control.key: control for control in IMAGE_CONTROLS
@@ -258,6 +269,8 @@ IMAGE_SECTIONS: tuple[tuple[str, str, str], ...] = (
     ("vibrance", "Vibrance", "vibrance_on"),
     ("denoise", "Denoise blend", "denoise_on"),
     ("bloom", "Bloom", "bloom_on"),
+    ("vignette", "Vignette", "vignette_on"),
+    ("aberration", "Chromatic aberration", "aberration_on"),
 )
 IMAGE_SECTION_ON_KEY: dict[str, str] = {name: on_key for name, _label, on_key in IMAGE_SECTIONS}
 IMAGE_SECTION_BY_ON_KEY: dict[str, str] = {
@@ -277,7 +290,7 @@ def clamp_image_control(key: str, value: float) -> float:
 
 
 def section_for_control(key: str) -> str:
-    """Return the section name (contrast, saturation, vibrance, denoise, bloom)."""
+    """Return the section name of one control, such as ``contrast``."""
     return IMAGE_CONTROL_BY_KEY[str(key)].section
 
 
@@ -324,3 +337,15 @@ def bloom_parameters(
         max(0.0, min(10.0, float(threshold))),
     )
 
+
+def vignette_start(size: float) -> float:
+    """Distance from the centre where darkening starts; a larger size keeps more clear."""
+    amount = max(0.0, min(1.0, float(size)))
+    return VIGNETTE_START_MIN + (VIGNETTE_START_MAX - VIGNETTE_START_MIN) * amount
+
+
+def vignette_factor(distance: float, strength: float, size: float) -> float:
+    """Brightness multiplier at ``distance`` from the centre (1.0 is a corner)."""
+    start = vignette_start(size)
+    ramp = max(0.0, min(1.0, (float(distance) - start) / (1.0 - start)))
+    return 1.0 - max(0.0, min(1.0, float(strength))) * ramp * ramp

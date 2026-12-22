@@ -16,6 +16,7 @@ from . import (
     asset_browser,
     camera_inspector,
     camera_ops,
+    camera_settings,
     camera_tab,
     drop_adapter,
     drops,
@@ -26,9 +27,11 @@ from . import (
     finish_menus,
     finish_rules,
     image_rig,
+    image_styles,
     image_tab,
     import_ops,
     library,
+    light_settings,
     lighting_inspector,
     lighting_ops,
     lighting_tab,
@@ -97,11 +100,14 @@ def register() -> None:
     camera_ops.register()
     camera_inspector.register()
     material_tab.register()
+    camera_settings.register()
     camera_tab.register()
     scene_tab.register()
     rounded_edges.register()
     environment_tab.register()
+    light_settings.register()
     lighting_tab.register()
+    image_styles.register()
     image_tab.register()
     project_tabs.register()
     screen_contract.register()
@@ -121,10 +127,13 @@ def unregister() -> None:
     rounded_edges.unregister()
     scene_tab.unregister()
     camera_tab.unregister()
+    camera_settings.unregister()
     material_tab.unregister()
     environment_tab.unregister()
     lighting_tab.unregister()
+    light_settings.unregister()
     image_tab.unregister()
+    image_styles.unregister()
     drops.unregister_keymaps()
     library.unregister_asset_libraries()
     library.invalidate_index()

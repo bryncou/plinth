@@ -14,9 +14,10 @@ from __future__ import annotations
 WHITELIST: dict[str, tuple[str, ...]] = {
     "object": ("OBJECT_PT_transform", "OBJECT_PT_visibility"),
     "scene": (),
-    "material": ("CYCLES_PT_context_material",),
+    # Plinth's Material panel shows the slots itself, below the tab buttons.
+    "material": (),
+    # Plinth's own Lens settings and Stereo panels replace Blender's Lens and Stereoscopy.
     "data": (
-        "DATA_PT_lens",
         "DATA_PT_camera_dof",
         "DATA_PT_camera_dof_aperture",
         # Under Cycles Blender's own Depth of Field panel is CYCLES_CAMERA_PT_dof
@@ -25,7 +26,6 @@ WHITELIST: dict[str, tuple[str, ...]] = {
         "CYCLES_CAMERA_PT_dof_aperture",
         "DATA_PT_camera",
         "DATA_PT_camera_safe_areas",
-        "DATA_PT_camera_stereoscopy",
     ),
     # Environment tab (G6): Blender's raw World Surface node panel and world Settings are
     # hidden in Studio; the Environment tab shows only the Plinth panels on the real data.

@@ -326,21 +326,16 @@ _PATCHED_HEADERS: list[tuple[type, Any]] = []
 # registered, so an already-registered stock panel is unregistered and registered again with
 # the Studio values (and restored the same way on teardown). ``bl_order``: Plinth's own
 # panels are 0, the Scene tab's Blender panels are 10 (Position) and 20 (Visibility), the
-# Camera tab's are 10..50 (Lens, DOF + Aperture, Camera, Safe areas, Stereoscopy) and the
-# Camera tab's "Position and orientation" is 100.
+# Camera tab's are 20..40 (DOF + Aperture, Camera, Safe areas).
 _STOCK_PANEL_TUNING: tuple[tuple[str, str | None, int], ...] = (
     ("OBJECT_PT_transform", "Position", 10),
     ("OBJECT_PT_visibility", None, 20),
-    # Material tab: Blender's headerless slot list stays under the Project tab buttons (-100).
-    ("CYCLES_PT_context_material", None, -50),
-    ("DATA_PT_lens", None, 10),
     ("DATA_PT_camera_dof", None, 20),
     ("DATA_PT_camera_dof_aperture", None, 21),
     ("CYCLES_CAMERA_PT_dof", None, 20),
     ("CYCLES_CAMERA_PT_dof_aperture", None, 21),
     ("DATA_PT_camera", None, 30),
     ("DATA_PT_camera_safe_areas", None, 40),
-    ("DATA_PT_camera_stereoscopy", None, 50),
     # Environment tab: Plinth Environments (0) and Settings (10), then Blender's World
     # Surface (20) and Settings (30).
     ("CYCLES_WORLD_PT_surface", None, 20),
