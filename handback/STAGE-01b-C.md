@@ -655,10 +655,7 @@ PLINTH_C_COLLAPSE='ENVIRONMENT:PLINTH_PT_environment_ground,IMAGE:PLINTH_PT_imag
   option. `PROJECT_TABS_OK` on 5.2.2.
 - `make test-unit` (`.venv` Python): 140 passed, 1 skipped (`OCP` not installed).
 - `ruff check addon importer_service tools tests`: All checks passed.
-- `PLINTH_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender make test-blender`
-  (5.2.2): all non-CAD tests pass except the expected `test_01_environment` Blender
-  version pin (5.2.2 vs 5.2.6); CAD/lighting worker tests need `PLINTH_WORKER_PYTHON`
-  (not set in this shell). Targeted criterion-7 probe passes after the final code.
+- `PLINTH_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender PLINTH_WORKER_PYTHON=/tmp/plinth-worker-venv/bin/python make test-blender` (5.2.2): **56 passed, 1 failed** — only `test_01_environment::test_blender_version_matches_tools_pin` (5.2.2 vs pinned 5.2.6, expected); `test_13_project_tabs` PASSED with the extended G5-G7 probe. (Without `PLINTH_WORKER_PYTHON`, the CAD/lighting worker tests fail as before; the targeted criterion-7 probe still passes: `PROJECT_TABS_OK`.)
 
 ## Known issues / not done in this task
 
