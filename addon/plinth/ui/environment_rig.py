@@ -92,7 +92,7 @@ def hdri_node(world: Any) -> Any:
         return node
     background = background_node(world)
     source = _source(background.inputs["Color"]) if background is not None else None
-    while is_pin(source):
+    while source is not None and is_pin(source):
         source = _source(source.inputs["Color"])
     if source is not None and source.name == CONTRAST_NODE:
         source = _source(source.inputs["Color"])
