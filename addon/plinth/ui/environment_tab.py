@@ -745,9 +745,7 @@ class PLINTH_UL_environments(bpy.types.UIList):
         # Double-click renames, as in Blender's own lists.
         row.prop(item, "name", text="", emboss=False, icon=icons.WORLD)
         locked = rig.is_locked(item)
-        sub = row.row(align=True)
-        sub.active = locked
-        sub.operator(
+        row.operator(
             "plinth.env_lock",
             text="",
             icon=icons.LOCK if locked else icons.UNLOCKED,
