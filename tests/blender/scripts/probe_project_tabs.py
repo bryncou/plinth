@@ -162,32 +162,30 @@ def main() -> None:
     # Scene tab: Part panel first, then Blender's own Transform shown as "Position".
     scene_tab = importlib.import_module(f"{module_name}.ui.scene_tab")
     camera_tab = importlib.import_module(f"{module_name}.ui.camera_tab")
+    camera_settings = importlib.import_module(f"{module_name}.ui.camera_settings")
     transform = bpy.types.OBJECT_PT_transform
     assert transform.bl_label == "Position", transform.bl_label
     assert scene_tab.PLINTH_PT_scene_part.bl_order < transform.bl_order
     assert transform.bl_order < bpy.types.OBJECT_PT_visibility.bl_order
-    # Camera tab (G5): Cameras (open) -> Position and orientation -> Lens -> Stereoscopy ->
-    # Depth of Field -> Camera -> Safe Areas, every section collapsed except Cameras.
+    # Camera tab: Cameras -> Position and orientation -> Lens settings -> Stereo -> Blender's
+    # Depth of Field -> Camera -> Safe Areas. Plinth's lens and stereo replace Blender's.
     def _options(cls):
         return set(getattr(cls, "bl_options", set()) or set())
 
     cameras_panel = camera_tab.PLINTH_PT_cameras
-    position_panel = camera_tab.PLINTH_PT_camera_position
+    position_panel = camera_settings.PLINTH_PT_camera_position
     assert cameras_panel.bl_order == 0
     assert position_panel.bl_order == 10
     assert "DEFAULT_CLOSED" not in _options(cameras_panel)
     assert "DEFAULT_CLOSED" in _options(position_panel)
-    lens_panel = getattr(bpy.types, "DATA_PT_lens", None)
-    assert lens_panel is not None and lens_panel.is_registered
-    assert cameras_panel.bl_order < position_panel.bl_order < lens_panel.bl_order
-    assert "DEFAULT_CLOSED" in _options(lens_panel), lens_panel.bl_options
-    stereo_panel = getattr(bpy.types, "DATA_PT_camera_stereoscopy", None)
-    if stereo_panel is not None and stereo_panel.is_registered:
-        assert lens_panel.bl_order < stereo_panel.bl_order
-        assert "DEFAULT_CLOSED" in _options(stereo_panel)
-        after_stereo = stereo_panel.bl_order
-    else:
-        after_stereo = lens_panel.bl_order
+    lens_panel = camera_settings.PLINTH_PT_camera_lens
+    stereo_panel = camera_settings.PLINTH_PT_camera_stereo
+    for name in ("DATA_PT_lens", "DATA_PT_camera_stereoscopy"):
+        stock = getattr(bpy.types, name, None)
+        assert stock is None or not stock.is_registered, name
+    assert [panel.bl_order for panel in (lens_panel, stereo_panel)] == [20, 30]
+    assert "DEFAULT_CLOSED" not in _options(lens_panel), lens_panel.bl_options
+    assert "DEFAULT_CLOSED" in _options(stereo_panel), stereo_panel.bl_options
     dof_panels = [
         getattr(bpy.types, name, None)
         for name in ("DATA_PT_camera_dof", "CYCLES_CAMERA_PT_dof")
@@ -195,7 +193,7 @@ def main() -> None:
     dof_panels = [panel for panel in dof_panels if panel is not None and panel.is_registered]
     assert dof_panels, "no Depth of Field panel registered"
     for dof_panel in dof_panels:
-        assert after_stereo < dof_panel.bl_order < bpy.types.DATA_PT_camera.bl_order
+        assert stereo_panel.bl_order < dof_panel.bl_order < bpy.types.DATA_PT_camera.bl_order
         assert "DEFAULT_CLOSED" in _options(dof_panel), dof_panel.bl_options
         aperture = getattr(
             bpy.types,
@@ -209,9 +207,9 @@ def main() -> None:
     assert bpy.types.DATA_PT_camera.bl_order < bpy.types.DATA_PT_camera_safe_areas.bl_order
     assert "DEFAULT_CLOSED" in _options(bpy.types.DATA_PT_camera)
     assert "DEFAULT_CLOSED" in _options(bpy.types.DATA_PT_camera_safe_areas)
-    assert camera_tab.PLINTH_PT_camera_position.bl_label == "Position and orientation"
+    assert position_panel.bl_label == "Position and orientation"
     assert camera_tab.PLINTH_PT_cameras.bl_label == "Cameras"
-    assert lens_panel.bl_label == "Lens"
+    assert lens_panel.bl_label == "Lens settings"
     cycles_dof = getattr(bpy.types, "CYCLES_CAMERA_PT_dof", None)
     if cycles_dof is not None:
         assert cycles_dof.is_registered
@@ -223,10 +221,6 @@ def main() -> None:
     assert material_tab.PLINTH_PT_part.bl_order < material_tab.PLINTH_PT_finish.bl_order
     assert (
         material_tab.PLINTH_PT_finish.bl_order
-        < material_tab.PLINTH_PT_finish_settings.bl_order
-    )
-    assert (
-        material_tab.PLINTH_PT_finish_settings.bl_order
         < material_tab.PLINTH_PT_finish_advanced.bl_order
     )
     assert (
@@ -278,6 +272,8 @@ def main() -> None:
     environment_tab = importlib.import_module(f"{module_name}.ui.environment_tab")
     lighting_tab = importlib.import_module(f"{module_name}.ui.lighting_tab")
     image_tab = importlib.import_module(f"{module_name}.ui.image_tab")
+    image_styles = importlib.import_module(f"{module_name}.ui.image_styles")
+    light_settings = importlib.import_module(f"{module_name}.ui.light_settings")
     core_lighting = importlib.import_module(f"{module_name}.core.lighting")
     lighting_builder = importlib.import_module(f"{module_name}.ui.lighting_builder")
 
@@ -310,8 +306,7 @@ def main() -> None:
     for name in ("CYCLES_WORLD_PT_surface", "CYCLES_WORLD_PT_settings"):
         world_panel = getattr(bpy.types, name, None)
         assert world_panel is None or not world_panel.is_registered, name
-    # No placeholder controls: only the real Stage 05 data panels exist (no Contrast, no
-    # Size/Height, no colour/backplate background modes, no occlusion/flatten/ground size).
+    # What each control does is checked in rendered pixels by probe_environment.py.
     assert not hasattr(environment_tab, "PLINTH_PT_environment_settings")
 
     # Real Stage 05 backdrop data: Brightness (EV) reads/writes the world Background.
@@ -425,6 +420,15 @@ def main() -> None:
     assert lighting_tab.PLINTH_PT_studio.bl_context == "render"
     assert lighting_tab.PLINTH_PT_lights.bl_context == "render"
     assert lighting_tab.PLINTH_PT_lightmix.bl_context == "render"
+    settings_panels = [
+        light_settings.PLINTH_PT_light_presets,
+        light_settings.PLINTH_PT_light_environment,
+        light_settings.PLINTH_PT_light_general,
+        light_settings.PLINTH_PT_light_technique,
+    ]
+    assert [panel.bl_order for panel in settings_panels] == [0, 2, 4, 6]
+    assert all(panel.poll(bpy.context) for panel in settings_panels)
+    assert settings_panels[-1].bl_order < lighting_tab.PLINTH_PT_studio.bl_order
     assert lighting_tab.PLINTH_PT_studio.bl_order < lighting_tab.PLINTH_PT_lights.bl_order
     assert lighting_tab.PLINTH_PT_lights.bl_order < lighting_tab.PLINTH_PT_lightmix.bl_order
     light_paths = getattr(bpy.types, "CYCLES_RENDER_PT_light_paths", None)
@@ -516,25 +520,37 @@ def main() -> None:
     gain_socket = lightmix_tree.nodes["Gain Fill"].inputs["B"]
     assert abs(gain_socket.default_value[0] - 2.0 ** -0.5) < 1.0e-5
 
-    # Image tab (G7): Resolution at the top, Tone mapping, Curves, Denoise, Region render,
-    # then Blender's Format and Output collapsed at the end.
+    # Image tab: Resolution, Image styles, the settings of the style, Region render, then
+    # Blender's Format and Output collapsed at the end.
     _set_tab(wm, "IMAGE")
     assert space.context == "OUTPUT", space.context
     image_panels = [
         image_tab.PLINTH_PT_image_resolution,
+        image_styles.PLINTH_PT_image_styles,
         image_tab.PLINTH_PT_image_tone,
         image_tab.PLINTH_PT_image_curves,
+        image_tab.PLINTH_PT_image_look,
         image_tab.PLINTH_PT_image_denoise,
+        image_tab.PLINTH_PT_image_bloom,
+        image_tab.PLINTH_PT_image_vignette,
+        image_tab.PLINTH_PT_image_aberration,
         image_tab.PLINTH_PT_region_render,
     ]
     assert [panel.bl_label for panel in image_panels] == [
         "Resolution",
-        "Tone mapping",
+        "Image styles",
+        "Adjustments",
         "Curves",
+        "Look",
         "Denoise",
+        "Bloom",
+        "Vignette",
+        "Chromatic aberration",
         "Region render",
     ], [panel.bl_label for panel in image_panels]
-    assert [panel.bl_order for panel in image_panels] == [0, 10, 20, 30, 40]
+    assert [panel.bl_order for panel in image_panels] == [
+        0, 5, 10, 20, 22, 23, 24, 26, 28, 40
+    ]
     for panel in image_panels:
         assert panel.bl_context == "output"
         assert panel.is_registered and panel.poll(bpy.context)
@@ -652,8 +668,9 @@ def main() -> None:
     assert image_tab.PLINTH_PT_image_tone.poll(bpy.context) is True
     assert image_tab.PLINTH_PT_image_resolution.poll(bpy.context) is True
     # Back to Studio reapplies the G5-G7 panel order and collapsed defaults.
-    assert camera_tab.PLINTH_PT_cameras.bl_order < bpy.types.DATA_PT_lens.bl_order
-    assert "DEFAULT_CLOSED" in _options(bpy.types.DATA_PT_lens)
+    assert lens_panel.bl_order < bpy.types.DATA_PT_camera.bl_order
+    lens = getattr(bpy.types, "DATA_PT_lens", None)
+    assert lens is None or not lens.is_registered
     assert image_tab.PLINTH_PT_region_render.bl_order < bpy.types.RENDER_PT_format.bl_order
     assert "DEFAULT_CLOSED" in _options(bpy.types.RENDER_PT_format)
     for name in ("CYCLES_WORLD_PT_surface", "CYCLES_WORLD_PT_settings"):

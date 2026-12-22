@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from .compat import BLENDER_OBJECT_LABEL
 
 TEMPLATE_ID = "plinth_studio"
-TEMPLATE_VERSION = "1.0.6"
+TEMPLATE_VERSION = "1.0.7"
 STUDIO_NAME = "Studio"
 
 LIBRARY_TABS: tuple[str, ...] = ("Finishes", "Lighting", "Backdrops", "Textures")

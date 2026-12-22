@@ -16,6 +16,7 @@ from . import (
     asset_browser,
     camera_inspector,
     camera_ops,
+    camera_settings,
     camera_tab,
     drop_adapter,
     drops,
@@ -25,14 +26,19 @@ from . import (
     finish_inspector,
     finish_menus,
     finish_rules,
+    finish_textures,
     image_rig,
+    image_styles,
     image_tab,
     import_ops,
     library,
+    light_settings,
     lighting_inspector,
     lighting_ops,
     lighting_tab,
     material_tab,
+    model_sets,
+    multi_material,
     plinth_props,
     preferences,
     project_tabs,
@@ -97,13 +103,23 @@ def register() -> None:
     camera_ops.register()
     camera_inspector.register()
     material_tab.register()
+    multi_material.register()
+    finish_textures.register()
+    camera_settings.register()
     camera_tab.register()
+    model_sets.register()
     scene_tab.register()
+    rounded_edges.register()
     environment_tab.register()
+    light_settings.register()
     lighting_tab.register()
+    image_styles.register()
     image_tab.register()
     project_tabs.register()
     screen_contract.register()
+    from . import studio_shell
+
+    studio_shell.resume_studio_later()
 
 
 def unregister() -> None:
@@ -114,12 +130,19 @@ def unregister() -> None:
     finish_menus.detach()
     drop_adapter.unregister()
     project_tabs.unregister()
+    rounded_edges.unregister()
     scene_tab.unregister()
+    model_sets.unregister()
     camera_tab.unregister()
+    camera_settings.unregister()
+    finish_textures.unregister()
+    multi_material.unregister()
     material_tab.unregister()
     environment_tab.unregister()
     lighting_tab.unregister()
+    light_settings.unregister()
     image_tab.unregister()
+    image_styles.unregister()
     drops.unregister_keymaps()
     library.unregister_asset_libraries()
     library.invalidate_index()

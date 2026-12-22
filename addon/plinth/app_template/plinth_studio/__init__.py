@@ -11,7 +11,7 @@ kept in sync by ``tools/make_startup.py``.
 
 from __future__ import annotations
 
-TEMPLATE_VERSION = "1.0.6"
+TEMPLATE_VERSION = "1.0.7"
 
 _STUDIO_MODULE = None
 MISSING_ADDON_MESSAGE = "Plinth Studio needs the Plinth extension enabled"

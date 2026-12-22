@@ -113,9 +113,22 @@ def reset_curve_shortcuts(scene) -> dict[str, float]:
 
 
 def response_curve(scene) -> str:
-    """Return the stored response-curve choice (Linear by default)."""
-    raw = str(scene.get(core.KEY_RESPONSE_CURVE, core.RESPONSE_LINEAR) or "").lower()
-    return raw if raw in core.RESPONSE_CURVES else core.RESPONSE_LINEAR
+    """Return the response curve in effect, read from the look and the curve themselves.
+
+    Reading the real settings keeps the choice right after the user changes Look or the curve.
+    """
+    view = scene.view_settings
+    look = str(view.look)
+    contrast_choices = (core.RESPONSE_LOW_CONTRAST, core.RESPONSE_HIGH_CONTRAST)
+    for response in contrast_choices:
+        if look in core.look_candidates(response):
+            return response
+    if view.use_curve_mapping:
+        _mapping, curve = _composite_curve(view)
+        preset = core.response_curve_preset_of(_curve_points(curve))
+        if preset in contrast_choices:
+            return str(preset)
+    return core.RESPONSE_LINEAR
 
 
 def set_response_curve(scene, choice: str) -> dict[str, Any]:
@@ -244,24 +257,20 @@ def build_plinth_image_group(*, replace: bool = False):
     for Saturation, Separate/Combine Color plus Math nodes for Vibrance, a Mix for the
     Denoise blend with the Noisy Image pass, and a Glare node (Type Bloom) for Bloom.
     """
-    existing = bpy.data.node_groups.get(core.IMAGE_GROUP_NAME)
-    if existing is not None and not replace and _group_is_valid(existing):
-        return existing
-    if existing is not None:
-        group = existing
-        group.nodes.clear()
-        for item in list(group.interface.items_tree):
-            group.interface.remove(item)
-    else:
+    group = bpy.data.node_groups.get(core.IMAGE_GROUP_NAME)
+    if group is not None and not replace and _group_is_valid(group):
+        return group
+    if group is None:
         group = bpy.data.node_groups.new(core.IMAGE_GROUP_NAME, "CompositorNodeTree")
     group[core.KEY_IMAGE_GROUP] = True
-    group.interface.new_socket(
-        name=core.GROUP_INPUT_IMAGE, in_out="INPUT", socket_type="NodeSocketColor"
-    )
-    group.interface.new_socket(
-        name=core.GROUP_INPUT_NOISY, in_out="INPUT", socket_type="NodeSocketColor"
-    )
+    group.nodes.clear()
+    # Sockets already there stay, so a node using an older group keeps its values and links.
+    for name in (core.GROUP_INPUT_IMAGE, core.GROUP_INPUT_NOISY):
+        if not _interface_socket(group, name, "INPUT"):
+            group.interface.new_socket(name=name, in_out="INPUT", socket_type="NodeSocketColor")
     for control in core.IMAGE_CONTROLS:
+        if _interface_socket(group, control.label, "INPUT"):
+            continue
         item = group.interface.new_socket(
             name=control.label, in_out="INPUT", socket_type="NodeSocketFloat"
         )
@@ -269,9 +278,10 @@ def build_plinth_image_group(*, replace: bool = False):
         item.min_value = float(control.minimum)
         item.max_value = float(control.maximum)
         item.description = f"Plinth Image: {control.label}"
-    group.interface.new_socket(
-        name=core.GROUP_OUTPUT_IMAGE, in_out="OUTPUT", socket_type="NodeSocketColor"
-    )
+    if not _interface_socket(group, core.GROUP_OUTPUT_IMAGE, "OUTPUT"):
+        group.interface.new_socket(
+            name=core.GROUP_OUTPUT_IMAGE, in_out="OUTPUT", socket_type="NodeSocketColor"
+        )
     gin = group.nodes.new("NodeGroupInput")
     gin.name = "Controls"
     gin.location = (-1400.0, 0.0)
@@ -397,8 +407,77 @@ def build_plinth_image_group(*, replace: bool = False):
     _bloom_node, final = _mix_rgba(
         group, "MIX", denoised, glare.outputs["Image"], bloom_on, name="Bloom Bypass"
     )
-    group.links.new(final, gout.inputs[0])
+    group.links.new(
+        _add_vignette(group, _add_aberration(group, final, control_socket), control_socket),
+        gout.inputs[0],
+    )
     return group
+
+
+def _add_aberration(group, image, control_socket):
+    """Chromatic aberration: a Lens Distortion node's Dispersion, bypassed when off."""
+    lens = group.nodes.new("CompositorNodeLensdist")
+    lens.name = lens.label = "Chromatic Aberration"
+    group.links.new(image, _input_socket(lens, "Image", "RGBA"))
+    # Fit crops the frame a little, so no coloured border shows at the edges.
+    _input_socket(lens, "Fit", "BOOLEAN").default_value = True
+    dispersion = _math(
+        group, "MULTIPLY", control_socket("aberration"), core.ABERRATION_DISPERSION,
+        name="Aberration Dispersion",
+    )
+    group.links.new(dispersion, _input_socket(lens, "Dispersion", "VALUE"))
+    _node, result = _mix_rgba(
+        group, "MIX", image, lens.outputs["Image"], control_socket("aberration_on"),
+        name="Aberration Bypass",
+    )
+    return result
+
+
+def _add_vignette(group, image, control_socket):
+    """Vignette: darken by the squared distance from the centre (``core.vignette_factor``)."""
+    coordinates = group.nodes.new("CompositorNodeImageCoordinates")
+    coordinates.name = "Vignette Coordinates"
+    group.links.new(image, _input_socket(coordinates, "Image", "RGBA"))
+    axes = group.nodes.new("ShaderNodeSeparateXYZ")
+    axes.name = "Vignette Axes"
+    group.links.new(coordinates.outputs["Normalized"], axes.inputs[0])
+    squares = []
+    for axis in ("X", "Y"):
+        centred = _math(
+            group, "SUBTRACT", axes.outputs[axis], 0.5, name=f"Vignette {axis} Centred"
+        )
+        squares.append(_math(group, "MULTIPLY", centred, centred, name=f"Vignette {axis} Squared"))
+    # A corner is at a squared distance of 0.5, so doubling puts the corners at 1.
+    total = _math(group, "ADD", *squares, name="Vignette Sum")
+    doubled = _math(group, "MULTIPLY", total, 2.0, name="Vignette Doubled")
+    distance = _math(group, "SQRT", doubled, name="Vignette Distance")
+    start = _math(
+        group, "MULTIPLY", control_socket("vignette_size"), core.VIGNETTE_START_MAX,
+        name="Vignette Start",
+    )
+    beyond = _math(group, "SUBTRACT", distance, start, name="Vignette Beyond Start")
+    span = _math(group, "SUBTRACT", 1.0, start, name="Vignette Span")
+    ramp = _math(group, "DIVIDE", beyond, span, name="Vignette Ramp", clamp=True)
+    falloff = _math(group, "MULTIPLY", ramp, ramp, name="Vignette Falloff")
+    strength = _math(
+        group, "MULTIPLY", control_socket("vignette_strength"), control_socket("vignette_on"),
+        name="Vignette Amount",
+    )
+    darkening = _math(group, "MULTIPLY", strength, falloff, name="Vignette Darkening")
+    factor = _math(group, "SUBTRACT", 1.0, darkening, name="Vignette Factor", clamp=True)
+    # Colour only: the alpha of a transparent render stays as it is.
+    separate = group.nodes.new("CompositorNodeSeparateColor")
+    separate.name = "Vignette Separate"
+    group.links.new(image, _input_socket(separate, "Image", "RGBA"))
+    combine = group.nodes.new("CompositorNodeCombineColor")
+    combine.name = "Vignette Combine"
+    for label in ("Red", "Green", "Blue"):
+        channel = _math(
+            group, "MULTIPLY", separate.outputs[label], factor, name=f"Vignette {label}"
+        )
+        group.links.new(channel, _input_socket(combine, label, "VALUE"))
+    group.links.new(separate.outputs["Alpha"], _input_socket(combine, "Alpha", "VALUE"))
+    return combine.outputs[0]
 
 
 
@@ -461,6 +540,12 @@ def _fallback_tree(scene):
     output.location = (520.0, 0.0)
     tree.links.new(render_layers.outputs["Image"], _output_image_socket(output))
     return tree
+
+
+def has_plinth_image(scene) -> bool:
+    """Whether the scene's compositor already contains the ``Plinth Image`` node."""
+    tree = scene.compositing_node_group
+    return tree is not None and _find_image_node(tree) is not None
 
 
 def ensure_plinth_image(scene, *, rebuild_group: bool = False):
@@ -674,7 +759,7 @@ class PLINTH_OT_response_curve_set(bpy.types.Operator):
 
 
 class PLINTH_OT_image_set_control(bpy.types.Operator):
-    """Set one Plinth Image compositor control (contrast, saturation, vibrance, denoise, bloom)."""
+    """Set one Plinth Image compositor control, such as contrast or bloom."""
 
     bl_idname = "plinth.image_set_control"
     bl_label = "Set Image Control"
@@ -707,7 +792,7 @@ class PLINTH_OT_image_reset(bpy.types.Operator):
 
     bl_idname = "plinth.image_reset"
     bl_label = "Reset Image Controls"
-    bl_description = "Reset contrast, saturation, vibrance, denoise blend and bloom"
+    bl_description = "Reset every compositor control of the image, from contrast to vignette"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod

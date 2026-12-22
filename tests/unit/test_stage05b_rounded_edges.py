@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 from plinth.core import rounded_edges as core
 
@@ -60,3 +62,16 @@ def test_node_and_property_names_match_the_spec() -> None:
     assert core.KEY_ROUND_M == "plinth_round_m"
     assert core.KEY_ROUND_QUALITY == "plinth_round_quality"
     assert core.DEFAULT_RADIUS_MM == 1.0
+
+
+def test_minimum_edge_angle_range_and_names() -> None:
+    assert core.KEY_ROUND_MIN_ANGLE == "plinth_round_min_angle"
+    assert core.DEFAULT_MIN_ANGLE == pytest.approx(math.radians(30.0))
+    assert core.clamp_min_angle(-1.0) == 0.0
+    assert core.clamp_min_angle(10.0) == pytest.approx(math.radians(90.0))
+    assert core.mix_node_name(0) == "Plinth Rounded Edges Mix"
+    assert core.mix_node_name(1) == "Plinth Rounded Edges Mix 2"
+    # The other nodes share the prefix but are not Bevel nodes.
+    assert core.is_bevel_node_name(core.bevel_node_name(1))
+    assert not core.is_bevel_node_name(core.ANGLE_NODE_NAME)
+    assert not core.is_bevel_node_name(core.mix_node_name(1))

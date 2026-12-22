@@ -741,6 +741,11 @@ class PLINTH_OT_cam_add(_CameraOpBase, bpy.types.Operator):
     bl_description = "Duplicate the active camera as Camera 1, Camera 2... and make it active"
     bl_options = {"REGISTER", "UNDO"}
 
+    @classmethod
+    def poll(cls, context):
+        # Unlike the navigation operators this also works in the free view and with no camera.
+        return not _scene_read_only(context)
+
     def execute(self, context):
         scene = _context_scene(context)
         camera = builder.add_camera(scene, context=context)

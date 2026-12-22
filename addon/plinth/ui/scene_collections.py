@@ -85,8 +85,11 @@ def move_objects(scene: Any, objects: Iterable[Any], target: Any) -> int:
 
 
 def place_imported(scene: Any, objects: Iterable[Any]) -> Any:
-    """Put freshly imported parts into the **Model** collection (first import creates it)."""
-    return move_objects(scene, objects, model_collection(scene))
+    """Put freshly imported parts into the active model set (first import creates **Model**)."""
+    from . import model_sets
+
+    target = model_sets.active_set(scene) or model_collection(scene)
+    return move_objects(scene, objects, target)
 
 
 def place_rig_in_studio(scene: Any, collection: Any) -> Any:

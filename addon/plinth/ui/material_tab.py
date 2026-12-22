@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Material tab: Part (Link / Unlink), Finish, Settings, Advanced and In this scene.
+"""Material tab: Material, Multi-material, Properties or Textures, and In this scene.
 
 Layout-spec §2.4 (Material tab, ``space.context = "MATERIAL"``, unpinned) and Step C item 4.
 Reuses the reviewed ``staging/panels/part/part.py`` prototype (link/unlink operators and the
@@ -22,7 +22,7 @@ import bpy
 from ..core import colour as colour_core
 from ..core import finishes as finishes_core
 from ..core import inspector as inspector_core
-from . import finish_inspector, icons, plinth_props
+from . import finish_inspector, icons, lighting_builder, part_slots, plinth_props
 
 _SYNCING = False
 
@@ -54,6 +54,29 @@ def _active_part(context: Any) -> Any:
     return obj
 
 
+VIEW_LIST = "LIST"
+VIEW_GRID = "GRID"
+VIEW_ITEMS = (
+    (VIEW_LIST, "List", "Show the materials as a list", icons.SHOW_LIST, 0),
+    (VIEW_GRID, "Thumbnails", "Show the materials as thumbnails", icons.SHOW_GRID, 1),
+)
+PAGE_PROPERTIES = "PROPERTIES"
+PAGE_TEXTURES = "TEXTURES"
+PAGE_ITEMS = (
+    (PAGE_PROPERTIES, "Properties", "The controls of this material"),
+    (PAGE_TEXTURES, "Textures", "Images on the controls of this material"),
+)
+
+
+def page_is(context: Any, page: str) -> bool:
+    """Whether the Material tab shows ``page`` for a part that has a material."""
+    return (
+        _studio_poll()
+        and _active_material(context) is not None
+        and context.window_manager.plinth_ui.material_page == page
+    )
+
+
 def _active_material(context: Any) -> Any:
     return finish_inspector.active_material(context)
 
@@ -72,9 +95,12 @@ def _shared_part_count(context: Any, material: Any) -> int:
 
 
 def _materials_used_in_scene(context: Any) -> list[Any]:
-    """Materials on any scene object's material slots, in first-use order."""
+    """Materials on the scene's parts, in first-use order; not those of the ground."""
     seen: list[Any] = []
+    ground = set(lighting_builder.ground_objects(context.scene).values())
     for obj in context.scene.objects:
+        if obj in ground:
+            continue
         for slot in getattr(obj, "material_slots", ()):
             material = slot.material
             if material is not None and material not in seen:
@@ -308,9 +334,12 @@ def _draw_controls(layout: Any, proxy: Any, material: Any, controls: Any) -> Non
             operator.key = control.key
             continue
         if control.read_only:
-            row = col.row(align=True)
-            row.active = False
-            row.label(text=f"{label}: {control.text or 'from texture'}")
+            split = col.split(factor=0.4)
+            split.active = False
+            name = split.row()
+            name.alignment = "RIGHT"
+            name.label(text=label)
+            split.label(text=control.text or "From texture")
             continue
         if control.kind == inspector_core.CONTROL_COLOUR:
             col.prop(proxy, attr, text=label)
@@ -410,9 +439,85 @@ class PLINTH_OT_material_use_in_scene(bpy.types.Operator):
         index = finish_inspector.material_slot_index(obj)
         if index >= len(obj.material_slots):
             return {"CANCELLED"}
-        obj.material_slots[index].material = material
+        part_slots.assign(obj, index, material)
         finish_inspector._redraw_areas(context)
         return {"FINISHED"}
+
+
+class PLINTH_OT_material_edit(bpy.types.Operator):
+    """Select the parts with this material and edit it here"""
+
+    bl_idname = "plinth.material_edit"
+    bl_label = "Edit Material"
+    bl_options = {"REGISTER", "UNDO"}
+
+    material: bpy.props.StringProperty(name="Material", default="")  # type: ignore[valid-type]
+    open_tab: bpy.props.BoolProperty(options={"HIDDEN", "SKIP_SAVE"})  # type: ignore[valid-type]
+
+    def execute(self, context: Any):
+        material = bpy.data.materials.get(self.material)
+        parts = [
+            obj
+            for obj in context.view_layer.objects
+            if obj.type == "MESH"
+            and not obj.hide_select
+            and obj.visible_get()
+            and material in part_slots.slot_materials(obj)
+        ]
+        if material is None or not parts:
+            self.report({"INFO"}, "No visible part uses this material")
+            return {"CANCELLED"}
+        for obj in context.view_layer.objects:
+            obj.select_set(obj in parts)
+        active = context.view_layer.objects.active
+        part = active if active in parts else parts[0]
+        context.view_layer.objects.active = part
+        part.active_material_index = part_slots.slot_materials(part).index(material)
+        if self.open_tab:
+            from . import project_tabs
+
+            project_tabs.set_tab(context, project_tabs.TAB_MATERIAL)
+        return {"FINISHED"}
+
+
+class PLINTH_OT_material_choose(bpy.types.Operator):
+    """Choose this material in the list"""
+
+    bl_idname = "plinth.material_choose"
+    bl_label = "Choose Material"
+    bl_options = {"INTERNAL"}
+
+    material: bpy.props.StringProperty(name="Material", default="")  # type: ignore[valid-type]
+
+    def execute(self, context: Any):
+        index = bpy.data.materials.find(self.material)
+        if index < 0:
+            return {"CANCELLED"}
+        context.window_manager.plinth_ui.in_scene_material_index = index
+        return {"FINISHED"}
+
+
+def unlink_finishes(context: Any, parts: list[Any]) -> int:
+    """Give each of ``parts`` its own copy of every shared material; returns the slot count."""
+    shared = {
+        slot.material
+        for obj in parts
+        for slot in obj.material_slots
+        if slot.material is not None and _shared_part_count(context, slot.material) > 1
+    }
+    changed = 0
+    for obj in parts:
+        copies: dict[Any, Any] = {}
+        for index, slot in enumerate(obj.material_slots):
+            material = slot.material
+            if material not in shared:
+                continue
+            if material not in copies:
+                copies[material] = material.copy()
+                copies[material].name = f"{material.name} ({obj.name})"
+            part_slots.assign(obj, index, copies[material])
+            changed += 1
+    return changed
 
 
 class PLINTH_OT_part_finish_unlink(bpy.types.Operator):
@@ -442,32 +547,7 @@ class PLINTH_OT_part_finish_unlink(bpy.types.Operator):
         if not parts:
             self.report({"INFO"}, "Select one or more parts")
             return {"CANCELLED"}
-        shared = {
-            slot.material
-            for obj in parts
-            for slot in obj.material_slots
-            if slot.material is not None and _shared_part_count(context, slot.material) > 1
-        }
-        if not shared:
-            self.report({"INFO"}, "Nothing to unlink")
-            return {"CANCELLED"}
-        copies: dict[tuple[str, str], Any] = {}
-        changed = 0
-        for obj in parts:
-            for slot in obj.material_slots:
-                material = slot.material
-                if material is None or material not in shared:
-                    continue
-                key = (obj.name, material.name)
-                copy = copies.get(key)
-                if copy is None:
-                    copy = material.copy()
-                    copy.name = f"{material.name} ({obj.name})"
-                    copies[key] = copy
-                if slot.material != copy:
-                    slot.material = copy
-                    changed += 1
-        if not changed:
+        if not unlink_finishes(context, parts):
             self.report({"INFO"}, "Nothing to unlink")
             return {"CANCELLED"}
         return {"FINISHED"}
@@ -508,7 +588,7 @@ class PLINTH_OT_part_finish_link(bpy.types.Operator):
             for index, slot in enumerate(obj.material_slots):
                 material = source[min(index, len(source) - 1)]
                 if material is not None and slot.material != material:
-                    slot.material = material
+                    part_slots.assign(obj, index, material)
                     changed += 1
         if not changed:
             self.report({"INFO"}, "Already sharing the active finish")
@@ -546,7 +626,10 @@ class PLINTH_UL_scene_materials(bpy.types.UIList):
     def filter_items(self, context: Any, data: Any, propname: str) -> tuple[list[int], list[int]]:
         materials = getattr(data, propname)
         used = _materials_used_in_scene(context)
-        flags = [self.bitflag_filter_item if item in used else 0 for item in materials]
+        flags = bpy.types.UI_UL_list.filter_items_by_name(
+            self.filter_name, self.bitflag_filter_item, materials, "name"
+        ) or [self.bitflag_filter_item] * len(materials)
+        flags = [flag if item in used else 0 for flag, item in zip(flags, materials, strict=True)]
         return flags, []
 
     def draw_item(
@@ -561,7 +644,7 @@ class PLINTH_UL_scene_materials(bpy.types.UIList):
         index: int,
     ) -> None:
         row = layout.row(align=True)
-        row.label(text=item.name or "Material", icon=icons.MATERIAL)
+        row.prop(item, "name", text="", emboss=False, icon_value=layout.icon(item))
         count = 0
         for obj in context.scene.objects:
             if obj.type == "MESH" and any(slot.material == item for slot in obj.material_slots):
@@ -570,10 +653,10 @@ class PLINTH_UL_scene_materials(bpy.types.UIList):
 
 
 class PLINTH_PT_part(bpy.types.Panel):
-    """Part: finish name, shared/unique state and Link / Unlink (part.py prototype)."""
+    """Material: name, preview, type and how many parts share it."""
 
     bl_idname = "PLINTH_PT_material_part"
-    bl_label = "Part"
+    bl_label = "Material"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "material"
@@ -585,31 +668,51 @@ class PLINTH_PT_part(bpy.types.Panel):
 
     def draw(self, context: Any) -> None:
         layout = self.layout
+        obj = _active_part(context)
         material = _active_material(context)
-        col = layout.column(align=True)
-        col.use_property_split = True
-        col.use_property_decorate = False
+        if obj is not None and len(obj.material_slots) > 1:
+            layout.template_list(
+                "MATERIAL_UL_matslots", "", obj, "material_slots", obj, "active_material_index",
+                rows=2,
+            )
         if material is None:
-            col.label(text="No finish on this part")
             layout.label(text="No finish on this part", icon=icons.INFO)
+            row = layout.row(align=True)
+            row.operator("plinth.part_finish_link", text="Link", icon=icons.LINKED)
+            return
+        split = layout.split(factor=0.68)
+        col = split.column()
+        row = col.row(align=True)
+        row.prop(material, "name", text="")
+        row.operator("plinth.library_save_finish", text="", icon=icons.SAVE_TO_LIBRARY)
+        buttons = col.column(align=True)
+        buttons.operator("plinth.open_graph", text="Material Graph", icon=icons.OPEN_GRAPH)
+        buttons.operator("plinth.multi_material_create", icon=icons.MULTI_MATERIAL)
+        finish = finish_inspector.finish_type_of(material)
+        if finish is not None:
+            col.menu(PLINTH_MT_finish_type.bl_idname, text=finish.label)
         else:
-            col.prop(material, "name", text="Finish")
-            count = _shared_part_count(context, material)
-            if count > 1:
-                layout.label(text=f"Shared by {count} parts", icon=icons.LINKED)
-            else:
-                layout.label(text="Unique finish", icon=icons.UNLINK)
+            col.label(text=plinth_props.material_finish_label(material))
+        split.template_icon(icon_value=layout.icon(material), scale=5.0)
+
         row = layout.row(align=True)
-        row.active = material is not None
-        row.operator("plinth.part_finish_link", text="Link", icon=icons.LINKED)
-        row.operator("plinth.part_finish_unlink", text="Unlink", icon=icons.UNLINK)
+        count = _shared_part_count(context, material)
+        if count > 1:
+            row.label(text=f"Shared by {count} parts", icon=icons.LINKED)
+        else:
+            row.label(text="Unique finish", icon=icons.UNLINK)
+        row.operator("plinth.part_finish_link", text="Link")
+        row.operator("plinth.part_finish_unlink", text="Unlink")
+        layout.row(align=True).prop(
+            context.window_manager.plinth_ui, "material_page", expand=True
+        )
 
 
 class PLINTH_PT_finish(bpy.types.Panel):
-    """Finish: type dropdown and the at most six basic controls of the finish type."""
+    """Properties: the at most six basic controls of the finish type."""
 
     bl_idname = "PLINTH_PT_finish"
-    bl_label = "Finish"
+    bl_label = "Properties"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "material"
@@ -617,76 +720,18 @@ class PLINTH_PT_finish(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context: Any) -> bool:
-        return _studio_poll()
+        return page_is(context, PAGE_PROPERTIES)
 
     def draw(self, context: Any) -> None:
         layout = self.layout
         material = _active_material(context)
         model = finish_inspector.build_model(context, material)
-        if material is None:
-            layout.label(text=model.note or "No finish on this part", icon=icons.INFO)
-            return
-        if model.has_finish:
-            # A Plinth finish: type dropdown and the real finish controls (each proxy
-            # property writes straight into the finish group input and is re-read from it).
-            if model.type_choices:
-                row = layout.row(align=True)
-                row.label(text="Type")
-                row.menu(PLINTH_MT_finish_type.bl_idname, text=model.type_label or "Choose")
-            proxy = context.window_manager.plinth_ui.finish_proxy
-            _sync_proxy(proxy, material, model)
-            _draw_controls(layout, proxy, material, model.controls)
-        # A custom finish (no Plinth group) has no finish controls: only the note line.
-        if model.note:
+        # Each proxy property writes straight into the real socket and is re-read from it.
+        proxy = context.window_manager.plinth_ui.finish_proxy
+        _sync_proxy(proxy, material, model)
+        _draw_controls(layout, proxy, material, model.controls)
+        if not (model.controls or model.advanced):
             layout.label(text=model.note, icon=icons.INFO)
-        row = layout.row(align=True)
-        row.active = bool(model.open_graph)
-        row.operator("plinth.open_graph", text="Open graph", icon=icons.OPEN_GRAPH)
-        if model.can_make_unique:
-            row.operator("plinth.finish_make_unique", text="Make unique", icon=icons.MAKE_UNIQUE)
-        row = layout.row(align=True)
-        row.operator(
-            "plinth.library_save_finish",
-            text="Save to library\u2026",
-            icon=icons.SAVE_TO_LIBRARY,
-        )
-
-
-class PLINTH_PT_finish_settings(bpy.types.Panel):
-    """Settings: the finish's name, type and single-user state."""
-
-    bl_idname = "PLINTH_PT_finish_settings"
-    bl_label = "Settings"
-    bl_space_type = "PROPERTIES"
-    bl_region_type = "WINDOW"
-    bl_context = "material"
-    bl_order = 20
-
-    @classmethod
-    def poll(cls, context: Any) -> bool:
-        return _studio_poll()
-
-    def draw(self, context: Any) -> None:
-        layout = self.layout
-        material = _active_material(context)
-        if material is None:
-            layout.label(text="No finish on this part", icon=icons.INFO)
-            return
-        model = finish_inspector.build_model(context, material)
-        col = layout.column(align=True)
-        col.use_property_split = True
-        col.use_property_decorate = False
-        col.prop(material, "name", text="Finish name")
-        split = layout.split(factor=0.4)
-        split.label(text="Type")
-        split.label(text=model.type_label or plinth_props.material_finish_label(material))
-        count = _shared_part_count(context, material)
-        split = layout.split(factor=0.4)
-        split.label(text="Used by")
-        split.label(text="1 part" if count == 1 else f"{count} parts")
-        row = layout.row(align=True)
-        row.active = model.can_make_unique
-        row.operator("plinth.finish_make_unique", text="Make unique", icon=icons.MAKE_UNIQUE)
 
 
 class PLINTH_PT_finish_advanced(bpy.types.Panel):
@@ -702,14 +747,11 @@ class PLINTH_PT_finish_advanced(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context: Any) -> bool:
-        return _studio_poll()
+        return page_is(context, PAGE_PROPERTIES)
 
     def draw(self, context: Any) -> None:
         layout = self.layout
         material = _active_material(context)
-        if material is None:
-            layout.label(text="No finish on this part", icon=icons.INFO)
-            return
         model = finish_inspector.build_model(context, material)
         if not model.advanced:
             layout.label(text="No advanced controls")
@@ -740,26 +782,53 @@ class PLINTH_PT_in_this_scene(bpy.types.Panel):
         if not used:
             layout.label(text="No materials in this scene", icon=icons.INFO)
             return
-        row = layout.row()
-        row.template_list(
-            "PLINTH_UL_scene_materials",
-            "",
-            bpy.data,
-            "materials",
-            ui,
-            "in_scene_material_index",
-            rows=4,
-            maxrows=6,
-        )
+        row = layout.row(align=True)
+        row.prop(ui, "material_view", expand=True)
+        grid = ui.material_view == VIEW_GRID
+        if grid:
+            row.separator()
+            row.prop(ui, "material_filter", text="", icon=icons.SEARCH)
+            row.prop(ui, "material_icon_size", text="", slider=True)
+            self._draw_grid(layout, ui, used)
+        else:
+            layout.template_list(
+                "PLINTH_UL_scene_materials",
+                "",
+                bpy.data,
+                "materials",
+                ui,
+                "in_scene_material_index",
+                rows=4,
+                maxrows=8,
+            )
         index = int(ui.in_scene_material_index)
         materials = list(bpy.data.materials)
         active = materials[index] if 0 <= index < len(materials) else None
         row = layout.row(align=True)
-        operator = row.operator(
-            "plinth.material_use_in_scene", text="Use on active part", icon=icons.USE_MATERIAL
-        )
-        operator.material = active.name if active is not None else ""
         row.enabled = active is not None and active in used
+        name = active.name if active is not None else ""
+        row.operator("plinth.material_edit", text="Edit", icon=icons.SELECT).material = name
+        row.operator(
+            "plinth.material_use_in_scene", text="Use on active part", icon=icons.USE_MATERIAL
+        ).material = name
+
+    def _draw_grid(self, layout: Any, ui: Any, used: list[Any]) -> None:
+        wanted = ui.material_filter.casefold()
+        size = ui.material_icon_size
+        chosen = ui.in_scene_material_index
+        grid = layout.grid_flow(
+            row_major=True, columns=max(1, round(16.0 / size)), even_columns=True, align=True
+        )
+        for material in used:
+            if wanted not in material.name.casefold():
+                continue
+            cell = grid.column(align=True)
+            cell.template_icon(icon_value=layout.icon(material), scale=size)
+            cell.operator(
+                PLINTH_OT_material_choose.bl_idname,
+                text=material.name,
+                depress=bpy.data.materials.find(material.name) == chosen,
+            ).material = material.name
 
 
 _CLASSES: tuple[type[Any], ...] = (
@@ -767,13 +836,14 @@ _CLASSES: tuple[type[Any], ...] = (
     PLINTH_OT_finish_control_choice,
     PLINTH_OT_finish_control_popup,
     PLINTH_OT_material_use_in_scene,
+    PLINTH_OT_material_edit,
+    PLINTH_OT_material_choose,
     PLINTH_OT_part_finish_unlink,
     PLINTH_OT_part_finish_link,
     PLINTH_MT_finish_type,
     PLINTH_UL_scene_materials,
     PLINTH_PT_part,
     PLINTH_PT_finish,
-    PLINTH_PT_finish_settings,
     PLINTH_PT_finish_advanced,
     PLINTH_PT_in_this_scene,
 )

@@ -14,9 +14,10 @@ from __future__ import annotations
 WHITELIST: dict[str, tuple[str, ...]] = {
     "object": ("OBJECT_PT_transform", "OBJECT_PT_visibility"),
     "scene": (),
-    "material": ("CYCLES_PT_context_material",),
+    # Plinth's Material panel shows the slots itself, below the tab buttons.
+    "material": (),
+    # Plinth's own Lens settings and Stereo panels replace Blender's Lens and Stereoscopy.
     "data": (
-        "DATA_PT_lens",
         "DATA_PT_camera_dof",
         "DATA_PT_camera_dof_aperture",
         # Under Cycles Blender's own Depth of Field panel is CYCLES_CAMERA_PT_dof
@@ -25,7 +26,6 @@ WHITELIST: dict[str, tuple[str, ...]] = {
         "CYCLES_CAMERA_PT_dof_aperture",
         "DATA_PT_camera",
         "DATA_PT_camera_safe_areas",
-        "DATA_PT_camera_stereoscopy",
     ),
     # Environment tab (G6): Blender's raw World Surface node panel and world Settings are
     # hidden in Studio; the Environment tab shows only the Plinth panels on the real data.
@@ -37,7 +37,12 @@ WHITELIST: dict[str, tuple[str, ...]] = {
         "CYCLES_RENDER_PT_light_paths_clamping",
         "CYCLES_RENDER_PT_light_paths_caustics",
         "CYCLES_RENDER_PT_light_paths_fast_gi",
+        # The Sampling panel itself draws nothing: its settings live in these sub-panels.
         "CYCLES_RENDER_PT_sampling",
+        "CYCLES_RENDER_PT_sampling_viewport",
+        "CYCLES_RENDER_PT_sampling_viewport_denoise",
+        "CYCLES_RENDER_PT_sampling_render",
+        "CYCLES_RENDER_PT_sampling_render_denoise",
     ),
     "output": ("RENDER_PT_format", "RENDER_PT_output"),
 }

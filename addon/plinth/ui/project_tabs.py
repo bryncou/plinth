@@ -593,6 +593,20 @@ class PLINTH_PG_window(bpy.types.PropertyGroup):
         default=0,
         min=0,
     )
+    material_page: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Page", items=material_tab.PAGE_ITEMS
+    )
+    material_view: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="View", items=material_tab.VIEW_ITEMS
+    )
+    material_filter: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="Filter",
+        description="Show only materials with this in their name",
+        options={"TEXTEDIT_UPDATE"},
+    )
+    material_icon_size: bpy.props.FloatProperty(  # type: ignore[valid-type]
+        name="Thumbnail size", default=4.0, min=2.5, max=8.0
+    )
     finish_proxy: bpy.props.PointerProperty(type=material_tab.PLINTH_PG_finish_proxy)  # type: ignore[valid-type]
     library_category: bpy.props.EnumProperty(  # type: ignore[valid-type]
         name="Library Category",
@@ -711,6 +725,9 @@ def draw_tab_row(layout, context) -> None:
 def draw_project_tabs(self, context) -> None:
     """Draw the tab grid in the Studio Project area's first panel."""
     draw_tab_row(self.layout, context)
+    if current_tab(context) == TAB_MATERIAL and not _has_active_object(context):
+        # Blender has no Material context without an active object and shows another one.
+        self.layout.label(text="Click a part to see its material", icon="INFO")
 
 
 class _ProjectTabsPanel(bpy.types.Panel):
@@ -814,6 +831,12 @@ def _unsubscribe_msgbus() -> None:
         bpy.msgbus.clear_by_owner(_MSGBUS_OWNER)
     except Exception:  # noqa: BLE001
         pass
+
+
+def resubscribe_msgbus() -> None:
+    """Subscribe again after a file load; without this the Scene tab ignores selection."""
+    _unsubscribe_msgbus()
+    _subscribe_msgbus()
 
 
 def register() -> None:
