@@ -573,6 +573,90 @@ Cameras collections + Outliner). Order per task: item 2 first, then item 1.
   installed template `startup.blend` with `wm.open_mainfile(filepath=...)` and uses
   `plinth.open_blend` / `plinth.open_studio` for the Studio paths.
 
+## KeyShot gap pass — G5, G6, G7 (branch `ui-v3-tabs`)
+
+Branch `ui-v3-tabs`; commits (one per tab):
+`3e10062` (G5 Camera), `1fae955` (G6 Environment), `e61eb25` (G7 Image), plus the
+probe/tool/screenshot handback commit. Files: `camera_tab.py`, `environment_tab.py`,
+`image_tab.py`, `project_tabs.py` (panel-order hook only), `panel_whitelist.py` (world
+panels removed in Studio), `studio_ops.py` (restores stock panel options on Open in
+Blender), `tools/take_stage01b_c_shots.py`, `tests/blender/scripts/probe_project_tabs.py`.
+
+### G5 Camera (`camera_tab.py`)
+
+Order: **Cameras** (0, open) → **Position and orientation** (10, collapsed) → Blender's
+**Lens** (20, collapsed) → Blender's **Stereoscopy** (30, only when its own poll says the
+camera/render has multiview stereo; Cycles polls it false) → **Depth of Field** (40/41,
+collapsed) → Blender's **Camera** (50, collapsed) → Blender's **Safe Areas** (60,
+collapsed). `project_tabs.apply_screen()` calls `camera_tab.ensure_panel_order()` after
+the shell retune; `restore_panel_options()` puts stock `bl_order` / `bl_options` back on
+Open in Blender and addon unregister.
+
+### G6 Environment (`environment_tab.py`, `panel_whitelist.py`)
+
+- **Environments**: worlds list + preview thumbnail of the active environment image (the
+  world's `TEX_ENVIRONMENT` node image, `image.preview_ensure()` + `layout.template_icon`,
+  shown as `studio.exr` in the gate shot).
+- **Adjustments**: Brightness (EV) on the real `Backdrop Background` Strength.
+- **Transform**: Rotation on the real Stage 05 `Backdrop Rotation` Mapping node Z rotation.
+- **Background**: Lighting environment checkbox on the real Stage 05 backdrop on/off
+  switch (`set_backdrop_control("on")` / `backdrop_on`).
+- **Ground**: real Stage 05 Ground object controls (Show ground, Ground shadows, Shadow
+  strength, Reflections, Roughness, Transparent).
+- Blender's raw `CYCLES_WORLD_PT_surface` and `CYCLES_WORLD_PT_settings` are removed from
+  the Studio world whitelist; they return on Open in Blender.
+- **Needs Stage 05b** (no real data, left out, no placeholders): Adjustments Contrast;
+  Transform Size/Height; Background Colour and Backplate image modes; Ground Occlusion,
+  Flatten and Ground size.
+
+### G7 Image (`image_tab.py`, `studio_ops.py`)
+
+Order: **Resolution** (0, open; real `render.resolution_x/_y` + Blender's
+`RENDER_PT_format_presets` menu in the header) → **Tone mapping** (10; real
+`view_settings` View, Look, Exposure, Gamma, Use White Balance, Temperature, Tint) →
+**Curves** (20, collapsed; Blender's `use_curve_mapping` header checkbox +
+`template_curve_mapping(view_settings, "curve_mapping")`) → **Denoise** (30, collapsed;
+Cycles `use_denoising` header checkbox + real denoiser/prefilter/quality) → **Region
+render** (40, existing) → Blender's **Format** (50, collapsed) → **Output** (60,
+collapsed). **Needs Stage 05b**: Colour, Bloom and the Curve shortcut presets (not in G7
+yet; no Stage 05b data).
+
+### Gate screenshots (5.2.2 GUI, 1440×900 request → 2880×1658 PNG)
+
+Re-taken with `tools/take_stage01b_c_shots.py`; camera with product defaults, environment
+and image with screenshot-only collapse to fit the 829 pt window:
+
+```
+BLENDER_USER_RESOURCES=/tmp/ui3tabs-user PLINTH_C_ONLY=ENVIRONMENT,IMAGE \
+PLINTH_C_COLLAPSE='ENVIRONMENT:PLINTH_PT_environment_ground,IMAGE:PLINTH_PT_image_tone' \
+  /Applications/Blender.app/Contents/MacOS/Blender --factory-startup \
+  --window-geometry 20 40 1440 900 --python tools/take_stage01b_c_shots.py
+```
+
+- `C-tab-camera.png`: `v Cameras` → Free camera, Shot Camera, Add Camera, From View, Lock
+  camera; `> Position and orientation`, `> Lens`, `Depth of Field`, `> Camera`, `> Safe
+  Areas`; order logged 0 / 10 / 20 / 40 / 50 / 60.
+- `C-tab-environment.png`: `v Environments` → worlds list, preview `studio.exr`;
+  `v Adjustments` → Brightness -1.64; `v Transform` → Rotation; `v Background` →
+  Lighting environment; `> Ground`. No Surface or Settings panel.
+- `C-tab-image.png`: `v Resolution` → 1920 × 1080; `> Tone mapping` (collapsed for the
+  shot), `Curves`, `Denoise`, `v Region render` → Draw Region / Clear, Crop to region,
+  Left 480 / Top 270 / Width 960 / Height 540 px, `> Format`, `> Output`; orders logged
+  0 / 10 / 20 / 30 / 40 / 50 / 60.
+
+### Tests and probe
+
+- Criterion-7 probe extended (not weakened): new Camera order + collapsed defaults;
+  Environment panel labels/order/real context, world panels absent inside Studio and
+  restored outside, environment image/preview helper, Mapping rotation read/write,
+  backdrop switch read/write, Ground proxy read/write on a real `GroundSpec`; Image panel
+  labels/order/defaults, Resolution presets menu, real curves/denoise props, Format/Output
+  collapsed at end; Open in Blender → Back to Studio restores/reapplies every order and
+  option. `PROJECT_TABS_OK` on 5.2.2.
+- `make test-unit` (`.venv` Python): 140 passed, 1 skipped (`OCP` not installed).
+- `ruff check addon importer_service tools tests`: All checks passed.
+- `PLINTH_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender PLINTH_WORKER_PYTHON=/tmp/plinth-worker-venv/bin/python make test-blender` (5.2.2): **56 passed, 1 failed** — only `test_01_environment::test_blender_version_matches_tools_pin` (5.2.2 vs pinned 5.2.6, expected); `test_13_project_tabs` PASSED with the extended G5-G7 probe. (Without `PLINTH_WORKER_PYTHON`, the CAD/lighting worker tests fail as before; the targeted criterion-7 probe still passes: `PROJECT_TABS_OK`.)
+
 ## Known issues / not done in this task
 
 - Environment, Lighting and Image tab panels (Step C item 4 remainder) were completed in

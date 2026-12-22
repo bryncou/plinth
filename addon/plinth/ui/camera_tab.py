@@ -324,8 +324,8 @@ class PLINTH_OT_camera_free_view(bpy.types.Operator):
 class PLINTH_PT_cameras(bpy.types.Panel):
     """Cameras: the cameras list, Add Camera / From View and Lock camera.
 
-    First panel of the Camera tab (``bl_order`` 0, above Blender's own Lens panel which
-    studio_shell retunes to 10 on enter).
+    First panel of the Camera tab (``bl_order`` 0) and the only open section by default
+    (G5); every other section is collapsed.
     """
 
     bl_idname = "PLINTH_PT_cameras"
@@ -387,15 +387,20 @@ class PLINTH_PT_cameras(bpy.types.Panel):
 
 
 class PLINTH_PT_camera_position(bpy.types.Panel):
-    """Position and orientation: the camera object's own Transform (Stage 06 adds orbit)."""
+    """Position and orientation: the camera object's own Transform (Stage 06 adds orbit).
+
+    Second section of the Camera tab (G5), collapsed by default like every section except
+    Cameras: Cameras, Position and orientation, Lens, Stereoscopy, Depth of Field, Camera,
+    Safe Areas.
+    """
 
     bl_idname = "PLINTH_PT_camera_position"
     bl_label = "Position and orientation"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "data"
-    # Last panel of the Camera tab, below Lens, DOF, Camera and Safe areas (orders 10-50).
-    bl_order = 100
+    bl_options = {"DEFAULT_CLOSED"}
+    bl_order = 10
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -422,6 +427,114 @@ class PLINTH_PT_camera_position(bpy.types.Panel):
         col.prop(camera, "scale")
 
 
+# G5 order: Cameras (0, open), Position and orientation (10), Blender's Lens (20),
+# Stereoscopy (30, Blender's own poll - only when multiview stereo is on), Depth of Field
+# (40/41), Blender's Camera (50) and Safe Areas (60), collapsed at the end.
+STOCK_PANEL_ORDER: tuple[tuple[str, int], ...] = (
+    ("DATA_PT_lens", 20),
+    ("DATA_PT_camera_stereoscopy", 30),
+    ("DATA_PT_camera_dof", 40),
+    ("DATA_PT_camera_dof_aperture", 41),
+    ("CYCLES_CAMERA_PT_dof", 40),
+    ("CYCLES_CAMERA_PT_dof_aperture", 41),
+    ("DATA_PT_camera", 50),
+    ("DATA_PT_camera_safe_areas", 60),
+)
+# Stock panel state we changed while Studio is active:
+# name -> (had bl_order, original bl_order, had bl_options, original bl_options)
+_SAVED_STOCK: dict[str, tuple[bool, Any, bool, Any]] = {}
+
+
+def _stock_panel_name(cls: Any) -> str:
+    return str(getattr(cls, "__name__", ""))
+
+
+def ensure_panel_order() -> None:
+    """Give Blender's own Camera panels the G5 order and collapsed default in Studio."""
+    if not _studio_poll():
+        return
+    entries: list[tuple[Any, int]] = []
+    for name, order in STOCK_PANEL_ORDER:
+        cls = getattr(bpy.types, name, None)
+        if cls is None or not getattr(cls, "is_registered", False):
+            continue
+        options = set(getattr(cls, "bl_options", set()) or set())
+        if getattr(cls, "bl_order", None) == order and "DEFAULT_CLOSED" in options:
+            continue
+        entries.append((cls, order))
+    if not entries:
+        return
+    for cls, _order in reversed(entries):
+        name = _stock_panel_name(cls)
+        if name not in _SAVED_STOCK:
+            _SAVED_STOCK[name] = (
+                "bl_order" in cls.__dict__,
+                cls.__dict__.get("bl_order"),
+                "bl_options" in cls.__dict__,
+                cls.__dict__.get("bl_options"),
+            )
+        try:
+            bpy.utils.unregister_class(cls)
+        except Exception:  # noqa: BLE001
+            pass
+    for cls, order in entries:
+        original = _SAVED_STOCK.get(_stock_panel_name(cls))
+        try:
+            cls.bl_order = int(order)
+            options = set(getattr(cls, "bl_options", set()) or set())
+            options.add("DEFAULT_CLOSED")
+            cls.bl_options = options
+            bpy.utils.register_class(cls)
+        except Exception:  # noqa: BLE001
+            try:
+                if original is not None:
+                    if original[0]:
+                        cls.bl_order = original[1]
+                    elif "bl_order" in cls.__dict__:
+                        delattr(cls, "bl_order")
+                    if original[2]:
+                        cls.bl_options = original[3]
+                    elif "bl_options" in cls.__dict__:
+                        delattr(cls, "bl_options")
+                bpy.utils.register_class(cls)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def restore_panel_options() -> None:
+    """Put Blender's stock Camera panel options/orders back (Open in Blender / unregister)."""
+    if not _SAVED_STOCK:
+        return
+    saved = list(_SAVED_STOCK.items())
+    _SAVED_STOCK.clear()
+    for name, (had_order, order, had_options, options) in saved:
+        cls = getattr(bpy.types, name, None)
+        if cls is None:
+            continue
+        was_registered = bool(getattr(cls, "is_registered", False))
+        if was_registered:
+            try:
+                bpy.utils.unregister_class(cls)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            if had_order:
+                cls.bl_order = order
+            elif "bl_order" in cls.__dict__:
+                delattr(cls, "bl_order")
+            if had_options:
+                cls.bl_options = options
+            elif "bl_options" in cls.__dict__:
+                delattr(cls, "bl_options")
+        except Exception:  # noqa: BLE001
+            pass
+        if was_registered:
+            try:
+                bpy.utils.register_class(cls)
+            except Exception:  # noqa: BLE001
+                pass
+
+
 _CLASSES: tuple[type[Any], ...] = (
     PLINTH_UL_cameras,
     PLINTH_OT_cam_add,
@@ -442,6 +555,7 @@ def register() -> None:
 
 
 def unregister() -> None:
+    restore_panel_options()
     for cls in reversed(_CLASSES):
         if cls.is_registered:
             try:

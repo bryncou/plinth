@@ -36,6 +36,7 @@ from . import (
     camera_tab,
     environment_tab,
     icons,
+    image_tab,
     lighting_tab,
     material_tab,
 )
@@ -394,10 +395,27 @@ def _request_refresh() -> None:
         _REFRESH_PENDING = False
 
 
+def apply_panel_order() -> None:
+    """Apply the Studio ``bl_order`` / default-collapse of the tabs' stock panels (G5-G7).
+
+    Stock panel classes cannot be edited in ``studio_shell`` from these tabs, so each tab
+    module re-tunes the Blender panels it shows after the shell has retuned the whitelist.
+    Idempotent and Studio-only; the original values are restored on Open in Blender.
+    """
+    for module in (camera_tab, environment_tab, image_tab):
+        try:
+            ensure = getattr(module, "ensure_panel_order", None)
+            if ensure is not None:
+                ensure()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def apply_screen(screen, context, tab: str | None = None) -> None:
     """Set ``context`` and the pin on every Properties area of ``screen``."""
     if screen is None:
         return
+    apply_panel_order()
     if tab is None:
         tab = current_tab(context)
     context_str, pin = tab_target(tab, context)

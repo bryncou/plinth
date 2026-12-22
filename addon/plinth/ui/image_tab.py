@@ -1,22 +1,24 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Image tab: Tone mapping, Blender's Format panel and Region render.
+"""Image tab: Resolution, Tone mapping, Curves, Denoise, Region render, Format / Output.
 
-Layout-spec §2.4 (Image tab, ``space.context = "OUTPUT"``, unpinned) and Step C item 4.
+Layout-spec §2.4 (Image tab, ``space.context = "OUTPUT"``, unpinned), Step C item 4 and
+Gap G7:
 
-* **Tone mapping** draws Blender's own colour-management widgets through
-  ``template_colormanaged_view_settings(scene, "view_settings")``: view transform, look,
-  exposure, gamma, white balance and the curves (the same real ``scene.view_settings``
-  Stage 05 writes for exposure, white balance and view transform).
-* Blender's own **Format** panel (``RENDER_PT_format``) and **Output** panel stay in the
-  tab through the Studio whitelist.
-* **Region render** reuses the reviewed ``staging/panels/region_render/region_render.py``
-  prototype bound directly to the real ``scene.render`` border settings
-  (``use_border``, ``use_crop_to_border``, ``border_min/max_*``) with the Left / Top /
-  Width / Height pixel readout and the review fix-up: **Draw Region** and **Clear**
-  operator buttons.
+* **Resolution** at the very top: Blender's own ``render.resolution_x`` / ``_y`` and
+  Blender's render presets menu (``RENDER_PT_format_presets``).
+* **Tone mapping**: Blender's colour-management widgets on the real ``scene.view_settings``
+  (view transform, look, exposure, gamma, white balance).
+* **Curves** (Blender's own colour-management curve widget, collapsed by default): the
+  header ``use_curve_mapping`` checkbox and ``template_curve_mapping`` on ``view_settings``.
+* **Denoise** (collapsed by default): Cycles ``scene.cycles.use_denoising`` with its header
+  checkbox plus the real ``denoiser`` / ``denoising_prefilter`` / ``denoising_quality``.
+* **Region render**: the real ``scene.render`` border settings with Draw Region / Clear
+  and the Left / Top / Width / Height px readout.
+* Blender's own **Format** (``RENDER_PT_format``) and **Output** (``RENDER_PT_output``)
+  panels are collapsed at the end.
 
-No placeholder properties are stored: the panel reads and writes ``scene.render``.
+No placeholder properties are stored: every control reads and writes real scene data.
 """
 
 from __future__ import annotations
@@ -35,6 +37,100 @@ def _studio_poll() -> bool:
         return bool(studio_shell.is_studio_mode())
     except Exception:  # noqa: BLE001
         return False
+
+
+# G7 order after the Plinth panels: Blender's Format then Output, collapsed at the end.
+STOCK_PANEL_ORDER: tuple[tuple[str, int], ...] = (
+    ("RENDER_PT_format", 50),
+    ("RENDER_PT_output", 60),
+)
+_SAVED_STOCK: dict[str, tuple[bool, Any, bool, Any]] = {}
+
+
+def ensure_panel_order() -> None:
+    """Order and collapse Blender's Format / Output panels at the end in Studio."""
+    if not _studio_poll():
+        return
+    entries: list[tuple[Any, int]] = []
+    for name, order in STOCK_PANEL_ORDER:
+        cls = getattr(bpy.types, name, None)
+        if cls is None or not getattr(cls, "is_registered", False):
+            continue
+        options = set(getattr(cls, "bl_options", set()) or set())
+        if getattr(cls, "bl_order", None) == order and "DEFAULT_CLOSED" in options:
+            continue
+        entries.append((cls, order))
+    if not entries:
+        return
+    for cls, _order in reversed(entries):
+        name = str(getattr(cls, "__name__", ""))
+        if name not in _SAVED_STOCK:
+            _SAVED_STOCK[name] = (
+                "bl_order" in cls.__dict__,
+                cls.__dict__.get("bl_order"),
+                "bl_options" in cls.__dict__,
+                cls.__dict__.get("bl_options"),
+            )
+        try:
+            bpy.utils.unregister_class(cls)
+        except Exception:  # noqa: BLE001
+            pass
+    for cls, order in entries:
+        original = _SAVED_STOCK.get(str(getattr(cls, "__name__", "")))
+        try:
+            cls.bl_order = int(order)
+            options = set(getattr(cls, "bl_options", set()) or set())
+            options.add("DEFAULT_CLOSED")
+            cls.bl_options = options
+            bpy.utils.register_class(cls)
+        except Exception:  # noqa: BLE001
+            try:
+                if original is not None:
+                    if original[0]:
+                        cls.bl_order = original[1]
+                    elif "bl_order" in cls.__dict__:
+                        delattr(cls, "bl_order")
+                    if original[2]:
+                        cls.bl_options = original[3]
+                    elif "bl_options" in cls.__dict__:
+                        delattr(cls, "bl_options")
+                bpy.utils.register_class(cls)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def restore_panel_options() -> None:
+    """Put Blender's stock Format / Output panel options/orders back."""
+    if not _SAVED_STOCK:
+        return
+    saved = list(_SAVED_STOCK.items())
+    _SAVED_STOCK.clear()
+    for name, (had_order, order, had_options, options) in saved:
+        cls = getattr(bpy.types, name, None)
+        if cls is None:
+            continue
+        was_registered = bool(getattr(cls, "is_registered", False))
+        if was_registered:
+            try:
+                bpy.utils.unregister_class(cls)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            if had_order:
+                cls.bl_order = order
+            elif "bl_order" in cls.__dict__:
+                delattr(cls, "bl_order")
+            if had_options:
+                cls.bl_options = options
+            elif "bl_options" in cls.__dict__:
+                delattr(cls, "bl_options")
+        except Exception:  # noqa: BLE001
+            pass
+        if was_registered:
+            try:
+                bpy.utils.register_class(cls)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -152,6 +248,38 @@ class PLINTH_OT_region_clear(bpy.types.Operator):
 # Panels
 
 
+class PLINTH_PT_image_resolution(bpy.types.Panel):
+    """Resolution at the top: real render.resolution_x / _y and Blender's presets menu."""
+
+    bl_idname = "PLINTH_PT_image_resolution"
+    bl_label = "Resolution"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "output"
+    bl_order = 0
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _studio_poll()
+
+    def draw_header_preset(self, _context: Any) -> None:
+        presets = getattr(bpy.types, "RENDER_PT_format_presets", None)
+        if presets is not None:
+            try:
+                presets.draw_panel_header(self.layout)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        render = context.scene.render
+        row = layout.row(align=True)
+        row.prop(render, "resolution_x", text="X")
+        row.prop(render, "resolution_y", text="Y")
+
+
 class PLINTH_PT_image_tone(bpy.types.Panel):
     """Tone mapping: Blender's own colour-management widgets on view_settings."""
 
@@ -160,7 +288,7 @@ class PLINTH_PT_image_tone(bpy.types.Panel):
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "output"
-    bl_order = 20
+    bl_order = 10
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -170,7 +298,82 @@ class PLINTH_PT_image_tone(bpy.types.Panel):
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
-        layout.template_colormanaged_view_settings(context.scene, "view_settings")
+        view = context.scene.view_settings
+        col = layout.column(align=True)
+        col.prop(view, "view_transform", text="View")
+        col.prop(view, "look", text="Look")
+        col.prop(view, "exposure")
+        col.prop(view, "gamma")
+        col.separator()
+        col.prop(view, "use_white_balance")
+        sub = col.column(align=True)
+        sub.active = bool(view.use_white_balance)
+        sub.prop(view, "white_balance_temperature", text="Temperature")
+        sub.prop(view, "white_balance_tint", text="Tint")
+
+
+class PLINTH_PT_image_curves(bpy.types.Panel):
+    """Curves: Blender's own view_settings curve widget, collapsed by default."""
+
+    bl_idname = "PLINTH_PT_image_curves"
+    bl_label = "Curves"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "output"
+    bl_options = {"DEFAULT_CLOSED"}
+    bl_order = 20
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _studio_poll()
+
+    def draw_header(self, context: Any) -> None:
+        self.layout.use_property_decorate = False
+        self.layout.prop(context.scene.view_settings, "use_curve_mapping", text="")
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        view = context.scene.view_settings
+        layout.use_property_split = False
+        layout.use_property_decorate = False
+        layout.active = bool(view.use_curve_mapping)
+        layout.template_curve_mapping(view, "curve_mapping", type="COLOR", levels=True)
+
+
+class PLINTH_PT_image_denoise(bpy.types.Panel):
+    """Denoise: Cycles scene.cycles.use_denoising with its header checkbox."""
+
+    bl_idname = "PLINTH_PT_image_denoise"
+    bl_label = "Denoise"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "output"
+    bl_options = {"DEFAULT_CLOSED"}
+    bl_order = 30
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        scene = getattr(context, "scene", None)
+        return _studio_poll() and scene is not None and hasattr(scene, "cycles")
+
+    def draw_header(self, context: Any) -> None:
+        cycles = getattr(context.scene, "cycles", None)
+        if cycles is not None:
+            self.layout.prop(cycles, "use_denoising", text="")
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        cycles = getattr(context.scene, "cycles", None)
+        if cycles is None:
+            layout.label(text="Cycles is not available", icon=icons.INFO)
+            return
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        col = layout.column(align=True)
+        col.active = bool(cycles.use_denoising)
+        col.prop(cycles, "denoiser", text="Denoiser")
+        col.prop(cycles, "denoising_prefilter", text="Prefilter")
+        col.prop(cycles, "denoising_quality", text="Quality")
 
 
 class PLINTH_PT_region_render(bpy.types.Panel):
@@ -181,7 +384,7 @@ class PLINTH_PT_region_render(bpy.types.Panel):
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "output"
-    bl_order = 30
+    bl_order = 40
 
     @classmethod
     def poll(cls, context: Any) -> bool:
@@ -226,7 +429,10 @@ class PLINTH_PT_region_render(bpy.types.Panel):
 _CLASSES: tuple[type[Any], ...] = (
     PLINTH_OT_region_draw,
     PLINTH_OT_region_clear,
+    PLINTH_PT_image_resolution,
     PLINTH_PT_image_tone,
+    PLINTH_PT_image_curves,
+    PLINTH_PT_image_denoise,
     PLINTH_PT_region_render,
 )
 
@@ -241,6 +447,7 @@ def register() -> None:
 
 
 def unregister() -> None:
+    restore_panel_options()
     for cls in reversed(_CLASSES):
         if cls.is_registered:
             try:

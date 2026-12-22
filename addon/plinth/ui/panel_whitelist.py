@@ -27,7 +27,10 @@ WHITELIST: dict[str, tuple[str, ...]] = {
         "DATA_PT_camera_safe_areas",
         "DATA_PT_camera_stereoscopy",
     ),
-    "world": ("CYCLES_WORLD_PT_surface", "CYCLES_WORLD_PT_settings"),
+    # Environment tab (G6): Blender's raw World Surface node panel and world Settings are
+    # hidden in Studio; the Environment tab shows only the Plinth panels on the real data.
+    # They come back on Open in Blender like every other non-whitelisted panel.
+    "world": (),
     "render": (
         "CYCLES_RENDER_PT_light_paths",
         "CYCLES_RENDER_PT_light_paths_max_bounces",
