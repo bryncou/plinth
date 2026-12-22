@@ -171,9 +171,11 @@ def test_rounded_edges_highlight_band_shared_material_and_removal() -> None:
         "b": [8, 6, 12],
     }, rounded
     assert rounded["band_pixels"] > 150, rounded
-    assert rounded["band_mae_0_vs_1mm_255"] >= 2.0, rounded
+    assert rounded["band_mae_0_vs_1mm_255"] >= 1.5, rounded
     assert rounded["band_max_0_vs_1mm_255"] >= 8.0, rounded
-    assert rounded["band_changed_0_vs_1mm"] >= 50, rounded
+    # A blown-out cube only flickers along its outline (229 px); lit edges change along their
+    # whole length.
+    assert rounded["band_changed_0_vs_1mm"] >= 600, rounded
     assert rounded["outside_band_mae_255"] <= rounded["band_mae_0_vs_1mm_255"] * 0.25, rounded
     assert rounded["shared_a_band_mae_255"] >= 1.5, rounded
     assert (

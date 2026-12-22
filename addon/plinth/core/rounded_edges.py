@@ -55,6 +55,19 @@ QUALITY_SAMPLES: dict[str, int] = {
 }
 
 
+def bevel_node_name(index: int) -> str:
+    """Name of the Nth Bevel node in a tree: the plain name first, then ``... 2``, ``... 3``."""
+    return NODE_NAME if index <= 0 else f"{NODE_NAME} {index + 1}"
+
+
+def is_bevel_node_name(name: str) -> bool:
+    """Whether a node name is one of Plinth's Bevel nodes (not the radius Attribute node)."""
+    text = str(name)
+    return text == NODE_NAME or (
+        text.startswith(f"{NODE_NAME} ") and text[len(NODE_NAME) + 1 :].isdigit()
+    )
+
+
 def normalize_quality(value: str) -> str:
     """Return a valid quality id or raise ``ValueError``."""
     text = str(value or "").strip().lower()
