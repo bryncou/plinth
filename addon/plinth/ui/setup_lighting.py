@@ -162,6 +162,8 @@ def _apply_world(scene: Any, item: Any) -> None:
         fresh.name = name
         item.environment = fresh
     environment_rig.activate(scene, item.environment)
+    # Activating puts it in the light mix of the lighting that is being replaced.
+    item.environment.lightgroup = kept.lightgroup
 
 
 # ---------------------------------------------------------------------------
@@ -200,8 +202,11 @@ def _rig_collection(scene: Any) -> Any:
 
 
 def _rig_values(scene: Any) -> dict[str, Any] | None:
+    """The studio lighting in the scene, or ``None`` when nothing of it is left."""
     collection = _rig_collection(scene)
-    if collection is None:
+    if collection is None or not any(
+        obj.get(core.KEY_RIG_OBJECT) for obj in collection.all_objects
+    ):
         return None
     return {"name": collection.name, "keys": _plinth_keys(collection)}
 
@@ -218,6 +223,12 @@ def _ensure_rig_collection(scene: Any, values: dict[str, Any] | None) -> Any:
         collection.name = values["name"]
     _write_keys(collection, values["keys"])
     return collection
+
+
+def _remove_empty_rig(scene: Any) -> None:
+    collection = _rig_collection(scene)
+    if collection is not None and not collection.all_objects:
+        bpy.data.collections.remove(collection)
 
 
 def _apply_lights(scene: Any, wanted: dict[str, Any], rig: Any) -> None:
@@ -384,5 +395,7 @@ def apply(scene: Any, item: Any, wanted: dict[str, Any]) -> None:
     _apply_lights(scene, wanted["lights"], rig)
     if not snapshot_matches(_ground_values(scene), wanted["ground"]):
         _apply_ground(scene, wanted["ground"], rig)
+    if wanted["rig"] is None:
+        _remove_empty_rig(scene)
     if not snapshot_matches(_mix_values(scene), wanted["mix"]):
         _apply_mix(scene, item, wanted["mix"])

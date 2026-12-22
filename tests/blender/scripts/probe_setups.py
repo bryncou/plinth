@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Headless probe: saved setups bring back the whole picture.
 
-Run as: blender -b --factory-startup --python probe_setups.py -- <extension module> <file.blend>
-With ``--reopen`` it only checks the setups of a file an earlier run saved. Prints one
-``SETUPS_<name>_OK`` line for each group of checks.
+Run as: blender -b --factory-startup --python probe_setups.py -- <extension module> <folder>
+<check>... where each check is a name in ``CHECKS``. Prints one ``SETUPS_<CHECK>_OK`` line each.
 """
 
 from __future__ import annotations
@@ -12,7 +11,6 @@ from __future__ import annotations
 import importlib
 import json
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -21,8 +19,8 @@ import bpy
 import numpy as np
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :]
-MODULE, OUTPUT = ARGS[0], Path(ARGS[1])
-WORK = Path(tempfile.mkdtemp(prefix="plinth-setups-"))
+MODULE, WORK = ARGS[0], Path(ARGS[1])
+SAVED, WANTED, SHOTS = WORK / "setups.blend", WORK / "wanted.json", WORK / "shots.npy"
 FINISHED = {"FINISHED"}
 SWITCH_LIMIT_S = 0.3
 
@@ -31,6 +29,7 @@ def _module(name: str) -> Any:
     return importlib.import_module(f"{MODULE}.{name}")
 
 
+assert bpy.ops.preferences.addon_enable(module=MODULE) == FINISHED
 setups = _module("ui.setups")
 builder = _module("ui.lighting_builder")
 cameras = _module("ui.camera_builder")
@@ -338,6 +337,26 @@ def check_another_scene() -> None:
     print("SETUPS_ANOTHER_SCENE_OK")
 
 
+def check_without_studio_lighting() -> None:
+    """A file from stock Blender, before and after studio lighting is added to it."""
+    bpy.ops.wm.read_homefile(use_factory_startup=True)
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    lamp = bpy.data.objects["Light"]
+    bare = setups.add(scene, "Bare").uid
+    builder.apply_studio_preset(bpy.context, "clean_white")
+    lamp.hide_render = lamp.hide_viewport = True
+    studio = setups.add(scene, "Studio").uid
+    assert setups.apply(scene, setups.find(scene, bare)) == []
+    assert setups.changes(scene, setups.active(scene)) == []
+    assert not lamp.hide_render and not builder.softbox_objects(scene)
+    assert not builder.ground_objects(scene) and scene.compositing_node_group is None
+    assert setups.apply(scene, setups.find(scene, studio)) == []
+    assert setups.changes(scene, setups.active(scene)) == []
+    assert lamp.hide_render and len(builder.softbox_objects(scene)) > 1
+    print("SETUPS_WITHOUT_STUDIO_LIGHTING_OK")
+
+
 def check_speed() -> None:
     scene = new_scene()
     model = bpy.data.collections["Model"]
@@ -369,22 +388,25 @@ def check_speed() -> None:
 
 def save_file() -> None:
     scene = new_scene()
-    uids, wanted = make_three(scene)
+    shots: list[Any] = []
+    uids, wanted = make_three(scene, shots)
     setups.apply(scene, setups.find(scene, uids[0]))
-    bpy.ops.wm.save_as_mainfile(filepath=str(OUTPUT))
-    OUTPUT.with_suffix(".json").write_text(json.dumps([uids, wanted]), encoding="utf-8")
+    bpy.ops.wm.save_as_mainfile(filepath=str(SAVED))
+    WANTED.write_text(json.dumps([uids, wanted]), encoding="utf-8")
+    np.save(SHOTS, np.array(shots))
     print("SETUPS_SAVED_OK")
 
 
 def check_reopened() -> None:
-    bpy.ops.wm.open_mainfile(filepath=str(OUTPUT))
+    uids, wanted = json.loads(WANTED.read_text(encoding="utf-8"))
+    shots = np.load(SHOTS)
+    bpy.ops.wm.open_mainfile(filepath=str(SAVED))
     scene = bpy.context.scene
-    uids, wanted = json.loads(OUTPUT.with_suffix(".json").read_text(encoding="utf-8"))
-    assert setups.active(scene).uid == uids[0] and not setups.is_changed(
-        scene, setups.active(scene)
-    )
+    assert setups.active(scene).uid == uids[0]
+    assert setups.changes(scene, setups.active(scene)) == []
     for index in (1, 2, 0):
         expect(scene, uids[index], wanted[index])
+        expect_render(scene, shots[index])
     print("SETUPS_REOPENED_OK")
 
 
@@ -394,9 +416,10 @@ CHECKS = {
     "deleted": check_deleted_things_come_back,
     "list": check_list,
     "another_scene": check_another_scene,
+    "without_studio_lighting": check_without_studio_lighting,
     "speed": check_speed,
-    "save": save_file,
-    "reopen": check_reopened,
+    "saved": save_file,
+    "reopened": check_reopened,
 }
-for wanted_check in ARGS[2:]:
-    CHECKS[wanted_check]()
+for name in ARGS[2:]:
+    CHECKS[name]()
