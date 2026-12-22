@@ -135,7 +135,7 @@ def render_thumbnail(scene: Any, collection: Any) -> None:
     sets = model_sets(scene)
     shown = {item: (item.hide_viewport, item.hide_render) for item in sets}
     render = scene.render
-    values = {
+    values: dict[str, Any] = {
         "resolution_x": THUMBNAIL_PX,
         "resolution_y": THUMBNAIL_PX,
         "resolution_percentage": 100,
@@ -145,10 +145,10 @@ def render_thumbnail(scene: Any, collection: Any) -> None:
         "use_multiview": False,
         "use_file_extension": True,
     }
-    image_values = {"file_format": "PNG", "color_mode": "RGBA"}
-    kept = {name: getattr(render, name) for name in (*values, "filepath")}
+    image_values: dict[str, Any] = {"file_format": "PNG", "color_mode": "RGBA"}
+    kept: dict[str, Any] = {name: getattr(render, name) for name in (*values, "filepath")}
     image_settings = render.image_settings
-    kept_image = {name: getattr(image_settings, name) for name in image_values}
+    kept_image: dict[str, Any] = {name: getattr(image_settings, name) for name in image_values}
     kept_samples = scene.cycles.samples
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "thumbnail.png"

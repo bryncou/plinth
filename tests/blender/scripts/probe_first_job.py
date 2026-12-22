@@ -211,9 +211,9 @@ def _check_subscriptions_survive_a_load() -> None:
     assert calls, "the Scene tab no longer follows the selection after a file load"
     shell = _module("ui.studio_shell")
     assert shell.is_studio_mode() and shell.is_override_active()
-    # The Project tab buttons stay above Blender's headerless slot list on the Material tab.
-    slots = bpy.types.CYCLES_PT_context_material.bl_order
-    assert tabs.PLINTH_PT_project_tabs_material.bl_order < slots
+    # Blender's headerless slot list never pushes the Project tab buttons down.
+    slots = getattr(bpy.types, "CYCLES_PT_context_material", None)
+    assert slots is None or not slots.is_registered
     print("FIRST_JOB_SUBSCRIPTIONS_OK")
 
 

@@ -106,9 +106,11 @@ def test_image_controls_have_identity_defaults_and_ranges() -> None:
         "vibrance": "vibrance_on",
         "denoise": "denoise_on",
         "bloom": "bloom_on",
+        "vignette": "vignette_on",
+        "aberration": "aberration_on",
     }
     sections = {section for section, _label, _on_key in core.IMAGE_SECTIONS}
-    assert sections == {"contrast", "saturation", "vibrance", "denoise", "bloom"}
+    assert sections == set(core.IMAGE_SECTION_ON_KEY)
     for control in core.IMAGE_CONTROLS:
         assert control.key in core.IMAGE_CONTROL_BY_KEY
         assert control.minimum <= control.default <= control.maximum
@@ -148,3 +150,10 @@ def test_contrast_saturation_vibrance_and_bloom_maths() -> None:
     assert math.isfinite(core.inv_weight(0.25))
     assert core.inv_weight(0.25) == pytest.approx(0.75)
 
+
+def test_vignette_keeps_the_middle_and_darkens_the_corners() -> None:
+    assert core.vignette_factor(0.0, 1.0, 0.5) == 1.0
+    assert core.vignette_factor(1.0, 1.0, 0.5) == 0.0
+    assert core.vignette_factor(1.0, 0.0, 0.5) == 1.0
+    # A larger size leaves more of the image clear.
+    assert core.vignette_factor(0.8, 1.0, 0.8) > core.vignette_factor(0.8, 1.0, 0.2)
