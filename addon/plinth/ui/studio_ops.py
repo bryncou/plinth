@@ -229,8 +229,15 @@ class PLINTH_OT_open_in_blender(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        from . import studio_shell
+        from . import camera_tab, image_tab, studio_shell
 
+        # Put the stock panel options/orders of the Camera and Image tabs back before the
+        # Studio shell restores Blender's own UI, so nothing Studio-only leaks out.
+        try:
+            camera_tab.restore_panel_options()
+            image_tab.restore_panel_options()
+        except Exception:  # noqa: BLE001
+            pass
         studio_shell.set_studio_mode(False, context)
         return {"FINISHED"}
 
