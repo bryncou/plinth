@@ -38,6 +38,9 @@ ASSET_LIBRARY_NAME = "Plinth Lighting"
 LIGHTMIX_TREE_NAME = "PLINTH LightMix"
 GROUND_MATERIAL_NAME = "Ground"
 GROUND_OBJECT_NAME = "Ground"
+# The sample startup scene ships with a 5 m studio floor mesh. It is scenery, not a
+# product part: framing and rig scaling must never measure it as part of the model.
+BACKDROP_FLOOR_NAME = "Backdrop Floor"
 GROUND_MESH_NAME = "Ground Plane"
 CYCLORAMA_MESH_NAME = "Cyclorama"
 # Script-generated cyclorama profile at design scale (metres): flat floor out to
@@ -109,6 +112,18 @@ def _is_rig_object(obj) -> bool:
         return False
 
 
+def is_model_mesh(obj) -> bool:
+    """True for a visible product mesh: never rig, ground planes, backdrop floor or lights."""
+    if getattr(obj, "type", "") != "MESH":
+        return False
+    try:
+        if _is_rig_object(obj):
+            return False
+    except Exception:  # noqa: BLE001
+        pass
+    return getattr(obj, "name", "") not in {GROUND_OBJECT_NAME, BACKDROP_FLOOR_NAME}
+
+
 def model_mesh_objects(scene) -> list:
     """Return the product mesh objects of a scene (everything except the rig)."""
     objects = []
@@ -117,11 +132,8 @@ def model_mesh_objects(scene) -> list:
     except Exception:  # noqa: BLE001
         candidates = []
     for obj in candidates:
-        if getattr(obj, "type", "") != "MESH":
-            continue
-        if _is_rig_object(obj) or obj.name == GROUND_OBJECT_NAME:
-            continue
-        objects.append(obj)
+        if is_model_mesh(obj):
+            objects.append(obj)
     return objects
 
 

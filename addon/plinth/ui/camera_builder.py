@@ -104,8 +104,27 @@ def _default_free_camera_matrix(scene) -> tuple[list[list[float]], float]:
     if not bounds.get("points"):
         centre = (0.0, 0.0, 0.0)
         distance = 2.0
-    else:
-        distance = core.frame_distance(bounds["dims"], core.LENS_MM_DEFAULT)
+        matrix = core.matrix_from_spherical(
+            centre, distance, -45.0, core.ISO_INCLINATION_DEG, 0.0
+        )
+        return matrix, distance
+    dims = bounds["dims"]
+    # Build the orientation first at unit distance, then fit the product's bounding box
+    # into the rendered camera frame (lens, sensor and aspect) so the product fills most
+    # of the frame instead of being a speck.
+    probe = core.matrix_from_spherical(
+        centre, 1.0, -45.0, core.ISO_INCLINATION_DEG, 0.0
+    )
+    right, up, back = core.axes_from_matrix(probe)
+    forward = (-back[0], -back[1], -back[2])
+    distance = core.frame_fit_distance(
+        dims,
+        right,
+        up,
+        forward,
+        lens_mm=core.LENS_MM_DEFAULT,
+        aspect=_aspect(scene),
+    )
     matrix = core.matrix_from_spherical(
         centre, distance, -45.0, core.ISO_INCLINATION_DEG, 0.0
     )
@@ -558,16 +577,13 @@ def top_level_collection_for(scene, obj):
 
 def collection_bbox_centre(collection):
     """World bounding-box centre of all product meshes inside ``collection``."""
+    from . import lighting_builder
+
     points = []
     for candidate in _collection_descendants(collection):
         for obj in candidate.objects:
-            if getattr(obj, "type", "") != "MESH":
+            if not lighting_builder.is_model_mesh(obj):
                 continue
-            try:
-                if obj.get(lighting_core.KEY_RIG_OBJECT):
-                    continue
-            except Exception:  # noqa: BLE001
-                pass
             try:
                 matrix = obj.matrix_world
                 for corner in obj.bound_box:
@@ -668,9 +684,11 @@ def resolve_target(
 def _bounds_for_objects(
     objects,
 ) -> tuple[tuple[float, float, float], tuple[float, float, float]] | None:
+    from . import lighting_builder
+
     points: list[tuple[float, float, float]] = []
     for obj in objects:
-        if getattr(obj, "type", "") != "MESH":
+        if not lighting_builder.is_model_mesh(obj):
             continue
         try:
             matrix = obj.matrix_world
@@ -714,14 +732,26 @@ def frame_camera(camera, scene, *, selected: bool = False, context=None) -> dict
         bounds = (model["centre"], model["dims"])
     centre, dims = bounds
     data = camera.data
+    matrix = matrix_of(camera)
+    right, up, back = core.axes_from_matrix(matrix)
+    forward = (-back[0], -back[1], -back[2])
     if str(getattr(data, "type", "PERSP")) == core.LENS_ORTHO:
         data.ortho_scale = core.ortho_scale_for(dims)
         distance = core.frame_distance(dims, core.LENS_MM_DEFAULT)
     else:
-        distance = core.frame_distance(dims, float(data.lens))
-    matrix = matrix_of(camera)
-    right, up, back = core.axes_from_matrix(matrix)
-    forward = (-back[0], -back[1], -back[2])
+        distance = core.frame_fit_distance(
+            dims,
+            right,
+            up,
+            forward,
+            lens_mm=float(data.lens),
+            sensor_width=float(getattr(data, "sensor_width", core.SENSOR_WIDTH_DEFAULT)),
+            sensor_height=float(
+                getattr(data, "sensor_height", core.SENSOR_HEIGHT_DEFAULT)
+            ),
+            sensor_fit=str(getattr(data, "sensor_fit", "AUTO")),
+            aspect=_aspect(scene),
+        )
     position = tuple(
         float(centre[i]) - forward[i] * distance for i in range(3)
     )

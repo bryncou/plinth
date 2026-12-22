@@ -359,6 +359,44 @@ def test_frame_distance_reuses_stage_05_framing_and_ortho_scale() -> None:
     assert cam.ortho_scale_for(dims) == pytest.approx(0.30 / cam.ORTHO_FRAME_FILL)
 
 
+def test_frame_fit_distance_fills_the_camera_frame_without_clipping() -> None:
+    dims = (0.12, 0.08, 0.18)
+    target = (0.0, 0.0, 0.09)
+    probe = cam.matrix_from_spherical(
+        target, 1.0, -45.0, cam.ISO_INCLINATION_DEG, 0.0
+    )
+    right, up, back = cam.axes_from_matrix(probe)
+    forward = (-back[0], -back[1], -back[2])
+    distance = cam.frame_fit_distance(
+        dims, right, up, forward, lens_mm=50.0, aspect=16.0 / 9.0
+    )
+    # Never closer than Stage 05's framing distance; the real 16:9 frame needs more room.
+    assert distance > cam.frame_distance(dims, 50.0)
+    fitted = cam.matrix_from_spherical(
+        target, distance, -45.0, cam.ISO_INCLINATION_DEG, 0.0
+    )
+    ys = []
+    for sign_x in (-1.0, 1.0):
+        for sign_y in (-1.0, 1.0):
+            for sign_z in (-1.0, 1.0):
+                point = (
+                    target[0] + sign_x * dims[0] * 0.5,
+                    target[1] + sign_y * dims[1] * 0.5,
+                    target[2] + sign_z * dims[2] * 0.5,
+                )
+                value = cam.ndc_y(fitted, point, lens_mm=50.0, aspect=16.0 / 9.0)
+                assert value is not None
+                ys.append(value)
+    assert min(ys) >= 0.0 and max(ys) <= 1.0
+    assert max(ys) - min(ys) <= cam.FRAME_FILL + 1e-6
+    assert max(ys) - min(ys) >= cam.FRAME_FILL - 0.05
+    # Long lenses need roughly proportionally more distance.
+    longer = cam.frame_fit_distance(
+        dims, right, up, forward, lens_mm=100.0, aspect=16.0 / 9.0
+    )
+    assert distance * 1.9 < longer < distance * 2.0
+
+
 def test_camera_names_and_list_order() -> None:
     assert cam.next_camera_name([]) == "Camera 1"
     assert cam.next_camera_name(["Camera 1", "Camera 3"]) == "Camera 2"

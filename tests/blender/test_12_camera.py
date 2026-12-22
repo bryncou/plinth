@@ -213,14 +213,23 @@ def test_criterion_1_navigation_maths_through_blender_camera_data() -> None:
         _close(builder.get_distance(free, scene), distance_before, 1e-9)
         _close(float(free.data.lens), lens_before, 1e-9)
 
-    # Frame fits the model using Stage 05's framing maths and the current FOV.
+    # Frame fits the model into the rendered camera frame and the current FOV.
     lens = float(free.data.lens)
     result = builder.frame_camera(free, scene, context=bpy.context)
     assert result is not None
     lighting_builder = _mod("ui.lighting_builder")
     centre = tuple(lighting_builder.model_bounds(scene)["centre"])
     assert _length(Vector(_target(builder, free, scene)) - Vector(centre)) <= 1e-6
-    expected_distance = core.frame_distance(result["dims"], lens)
+    frame_right, frame_up, frame_back = core.axes_from_matrix(builder.matrix_of(free))
+    expected_distance = core.frame_fit_distance(
+        result["dims"],
+        frame_right,
+        frame_up,
+        (-frame_back[0], -frame_back[1], -frame_back[2]),
+        lens_mm=lens,
+        aspect=float(scene.render.resolution_x) / float(scene.render.resolution_y),
+    )
+    assert expected_distance >= core.frame_distance(result["dims"], lens)
     assert abs(builder.get_distance(free, scene) - expected_distance) <= 1e-6
 
     # Stay above ground clamps inclination to >= 0.
@@ -966,6 +975,79 @@ def test_panel_controls_spherical_absolute_lens_shift_and_level() -> None:
     button_items = {item.key: item for item in items if item.kind == inspector.ITEM_BUTTON}
     assert finish_inspector.activate_item(bpy.context, button_items["camera:delete"])
     assert scene.camera.name == "Free Camera"
+
+
+def _projected_bbox(scene, camera, objects):
+    points = []
+    for obj in objects:
+        matrix = obj.matrix_world
+        for corner in obj.bound_box:
+            points.append(matrix @ Vector(corner))
+    xs = []
+    ys = []
+    for point in points:
+        co = world_to_camera_view(scene, camera, point)
+        xs.append(float(co.x))
+        ys.append(float(co.y))
+    return min(xs), max(xs), min(ys), max(ys)
+
+
+def test_criterion_6_free_camera_and_set_target_part_frame_the_sample_product() -> None:
+    """The sample product fills the camera frame after Free camera init and target Part."""
+    result = bpy.ops.wm.open_mainfile(filepath=str(ADDON_TEMPLATE / "startup.blend"))
+    assert result == {"FINISHED"}
+    scene = bpy.context.scene
+    scene.render.resolution_x = 1920
+    scene.render.resolution_y = 1080
+    assert bpy.ops.plinth.apply_studio_preset(preset_id="clean_white") == {"FINISHED"}
+    builder = _mod("ui.camera_builder")
+    core = _core()
+    lighting_builder = _mod("ui.lighting_builder")
+    free = bpy.data.objects.get(core.FREE_CAMERA_NAME)
+    assert builder.is_camera(free)
+    scene.camera = free
+    bpy.context.view_layer.update()
+    parts = lighting_builder.model_mesh_objects(scene)
+    names = sorted(obj.name for obj in parts)
+    assert names == ["Speaker Body", "Speaker Driver", "Speaker Tweeter"], names
+
+    # The backdrop floor must not be measured as model geometry.
+    bounds = lighting_builder.model_bounds(scene)
+    assert max(bounds["dims"]) <= 0.25, bounds["dims"]
+    assert builder.get_distance(free, scene) < 2.0, builder.get_distance(free, scene)
+
+    x0, x1, y0, y1 = _projected_bbox(scene, free, parts)
+    coverage = y1 - y0
+    assert coverage >= 0.25, ("Free camera coverage", coverage, (y0, y1))
+    assert y0 >= -1.0e-3 and y1 <= 1.0 + 1.0e-3, ("Free camera clipping", y0, y1)
+
+    # Set camera target -> Part keeps the camera position and the product well framed.
+    before_position = tuple(builder.matrix_of(free)[i][3] for i in range(3))
+    resolved = builder.resolve_target(scene, "PART", object_name="Speaker Body")
+    assert resolved is not None
+    assert builder.set_camera_target(free, scene, resolved[0]) is not None
+    after_position = tuple(builder.matrix_of(free)[i][3] for i in range(3))
+    assert _length(Vector(after_position) - Vector(before_position)) <= 1e-6
+    bpy.context.view_layer.update()
+    x0, x1, y0, y1 = _projected_bbox(scene, free, parts)
+    coverage_part = y1 - y0
+    assert coverage_part >= 0.25, ("Set target Part coverage", coverage_part, (y0, y1))
+    assert y0 >= -1.0e-3 and y1 <= 1.0 + 1.0e-3, ("Set target Part clipping", y0, y1)
+
+    # Add camera duplicates the active camera's framing.
+    added = builder.add_camera(scene, context=bpy.context)
+    assert added is not None and added.name == "Camera 1"
+    bpy.context.view_layer.update()
+    x0, x1, y0, y1 = _projected_bbox(scene, added, parts)
+    coverage_added = y1 - y0
+    assert coverage_added >= 0.25, ("Add camera coverage", coverage_added, (y0, y1))
+    print(
+        "[camera] sample product frame coverage:",
+        f"free={coverage:.3f}",
+        f"part={coverage_part:.3f}",
+        f"added={coverage_added:.3f}",
+        f"distance={builder.get_distance(free, scene):.3f} m",
+    )
 
 
 def test_criterion_5_stock_compat_named_saved_locked_cameras() -> None:

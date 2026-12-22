@@ -593,6 +593,66 @@ def frame_distance(dims: Sequence[float], lens_mm: float = LENS_MM_DEFAULT) -> f
     return base * (max(float(lens_mm), 1.0e-6) / LENS_MM_DEFAULT)
 
 
+# Fraction of the rendered frame height/width the product bounding box fills when a
+# camera (or Frame) is placed around it. 65 % leaves a visible margin all round.
+FRAME_FILL = 0.65
+
+
+def frame_fit_distance(
+    dims: Sequence[float],
+    right: Sequence[float],
+    up: Sequence[float],
+    forward: Sequence[float],
+    *,
+    lens_mm: float = LENS_MM_DEFAULT,
+    sensor_width: float = SENSOR_WIDTH_DEFAULT,
+    sensor_height: float = SENSOR_HEIGHT_DEFAULT,
+    sensor_fit: str = "AUTO",
+    aspect: float = 16.0 / 9.0,
+    fill: float = FRAME_FILL,
+) -> float:
+    """Distance that fits the world-axis bounding box ``dims`` in the camera frame.
+
+    Unlike :func:`frame_distance` (Stage 05's viewport helper, which assumes a 39.6 deg
+    vertical field of view), this uses the lens, sensor and rendered frame aspect so the
+    product fills ``fill`` of the frame without being cut off at any view angle.
+    ``right``, ``up`` and ``forward`` are the camera basis vectors; the target is the
+    bounding-box centre. At least :func:`frame_distance` is always returned, so Stage 05's
+    framing stays the lower bound.
+    """
+    sizes = [abs(float(value)) for value in dims]
+    lens = max(float(lens_mm), 1.0e-6)
+    width = max(float(sensor_width), 1.0e-6)
+    height = max(float(sensor_height), 1.0e-6)
+    frame_aspect = max(float(aspect), 1.0e-9)
+    sensor = sensor_effective(width, height, sensor_fit)
+    tan_half = sensor / (2.0 * lens)
+    vertical_half_tan = 2.0 * frame_y_half(sensor_fit, frame_aspect) * tan_half
+    horizontal_half_tan = vertical_half_tan * frame_aspect
+    if vertical_half_tan <= 1.0e-12 or horizontal_half_tan <= 1.0e-12:
+        return frame_distance(sizes, lens)
+    fraction = clamp(fill, 0.05, 1.0)
+    forward_v = _vec(forward)
+    right_v = _vec(right)
+    up_v = _vec(up)
+    needed = 1.0e-4
+    for sign_x in (-1.0, 1.0):
+        for sign_y in (-1.0, 1.0):
+            for sign_z in (-1.0, 1.0):
+                corner = (
+                    sign_x * sizes[0] * 0.5,
+                    sign_y * sizes[1] * 0.5,
+                    sign_z * sizes[2] * 0.5,
+                )
+                depth_offset = _dot(corner, forward_v)
+                vertical = abs(_dot(corner, up_v)) / (fraction * vertical_half_tan)
+                horizontal = abs(_dot(corner, right_v)) / (
+                    fraction * horizontal_half_tan
+                )
+                needed = max(needed, vertical - depth_offset, horizontal - depth_offset)
+    return max(needed, frame_distance(sizes, lens))
+
+
 def ortho_scale_for(dims: Sequence[float]) -> float:
     """Orthographic scale that fits the largest bounding-box dimension with margin."""
     return max(max(float(value) for value in dims) / ORTHO_FRAME_FILL, ORTHO_SCALE_MIN)
