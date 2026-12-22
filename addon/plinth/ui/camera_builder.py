@@ -972,12 +972,28 @@ def level_and_estimate_vertical_shift(camera, scene, *, context=None) -> dict[st
 
 def sync_lock_gizmo(context=None) -> None:
     """Hide Blender's navigation gizmo on Studio viewports while the active camera is locked."""
+    screens = []
     try:
         workspace = bpy.data.workspaces.get("Studio")
-        screens = list(workspace.screens) if workspace is not None else []
+        if workspace is not None:
+            screens.extend(list(workspace.screens))
     except Exception:  # noqa: BLE001
-        screens = []
+        pass
+    try:
+        for window in bpy.context.window_manager.windows:
+            current = getattr(window, "screen", None)
+            if current is not None:
+                screens.append(current)
+    except Exception:  # noqa: BLE001
+        pass
+    seen: set[str] = set()
+    unique_screens = []
     for screen in screens:
+        name = str(getattr(screen, "name", ""))
+        if name not in seen:
+            seen.add(name)
+            unique_screens.append(screen)
+    for screen in unique_screens:
         try:
             areas = [area for area in screen.areas if area.type == "VIEW_3D"]
         except Exception:  # noqa: BLE001
@@ -993,12 +1009,11 @@ def sync_lock_gizmo(context=None) -> None:
                 camera = scene.camera
             except Exception:  # noqa: BLE001
                 camera = None
-            if is_locked(camera):
-                try:
-                    space.show_gizmo_navigate = False
-                    area.tag_redraw()
-                except Exception:  # noqa: BLE001
-                    pass
+            try:
+                space.show_gizmo_navigate = not is_locked(camera)
+                area.tag_redraw()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def lock_camera(camera, scene=None, *, context=None) -> bool:

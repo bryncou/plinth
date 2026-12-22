@@ -463,6 +463,7 @@ def test_criterion_3_cameras_add_save_reset_lock_round_trip() -> None:
     assert builder.unlock_camera(added, scene)
     assert not builder.is_locked(added)
     assert tuple(added.lock_location) == (False, False, False)
+    assert area.spaces.active.show_gizmo_navigate is True
     assert builder.tumble_camera(added, scene, 5.0, 0.0)
 
     # Shift+N cycles scene.camera through the list (Free Camera first).
