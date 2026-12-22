@@ -1843,6 +1843,13 @@ def _check_gizmo_scroll_and_ui(core, builder, softbox, other, shell):
     """Scroll-wheel controls + top bar tool + H keymap and modal operator."""
     from types import SimpleNamespace
 
+    # With no Softbox picked the wheel stays Blender's zoom: the scroll operators poll False.
+    for obj in bpy.context.view_layer.objects:
+        obj.select_set(False)
+    bpy.context.view_layer.objects.active = None
+    assert not bpy.ops.plinth.light_scroll_up.poll()
+    assert not bpy.ops.plinth.light_scroll_size_up.poll()
+
     # Scroll-wheel over a selected Softbox: brightness +-0.1 EV, Ctrl+scroll size x1.1.
     bpy.context.view_layer.objects.active = softbox
     softbox.select_set(True)
