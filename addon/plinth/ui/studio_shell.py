@@ -17,6 +17,7 @@ from . import (
     defaults,
     draw_hooks,
     finish_inspector,
+    icons,
     panel_whitelist,
     screen_contract,
     studio_draw,
@@ -301,6 +302,7 @@ class PLINTH_HT_topbar(bpy.types.Header):
         row = layout.row()
         row.alignment = "RIGHT"
         row.operator("wm.search_menu", text="Search", icon="VIEWZOOM")
+        row.operator("plinth.add_render", text="Add to Queue", icon=icons.ADD)
         row.operator("render.render", text="Render", icon="RENDER_STILL")
 
 

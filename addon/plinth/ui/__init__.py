@@ -12,6 +12,7 @@ from typing import Any
 
 import bpy
 
+from ..render_queue import runner
 from . import (
     asset_browser,
     camera_inspector,
@@ -42,6 +43,7 @@ from . import (
     plinth_props,
     preferences,
     project_tabs,
+    render_tab,
     rounded_edges,
     scene_tab,
     screen_contract,
@@ -115,6 +117,8 @@ def register() -> None:
     lighting_tab.register()
     image_styles.register()
     image_tab.register()
+    runner.register()
+    render_tab.register()
     project_tabs.register()
     screen_contract.register()
     from . import studio_shell
@@ -130,6 +134,8 @@ def unregister() -> None:
     finish_menus.detach()
     drop_adapter.unregister()
     project_tabs.unregister()
+    render_tab.unregister()
+    runner.unregister()
     rounded_edges.unregister()
     scene_tab.unregister()
     model_sets.unregister()

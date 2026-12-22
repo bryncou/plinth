@@ -1,14 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The six Project tabs at the top of the Properties area (layout-spec §2.4).
+"""The Project tabs at the top of the Properties area (layout-spec §2.4).
 
 ``wm.plinth_ui.project_tab`` is a WindowManager property (so it is not a render input). The
 Studio Project column keeps the Scene Outliner at the top on every tab (a fixed 30% of the
 column height, set in ``tools/make_startup.py``). Directly under it, the first thing in the
-Properties area, a Studio-only headerless panel draws the six tabs with an icon AND a text
-label each, using Blender's own expanded-enum / grid-flow widgets and icons from
-:mod:`plinth.ui.icons`. At the 1440x900 Project column width the six labels do not fit in one
-row, so they are laid out as two rows of three (never truncated). Studio hides Blender's
+Properties area, a Studio-only headerless panel draws six tabs with an icon AND a text
+label each, using Blender's own enum buttons and icons from :mod:`plinth.ui.icons`. At the
+1440x900 Project column width the six labels do not fit in one row, so they are laid out as two
+rows of three (never truncated). Render Queue, the seventh, has the full width under them,
+because its text also tells how far the queue is. Studio hides Blender's
 Properties navigation/search row (header + vertical tab bar) for this; the stock Properties
 header and navigation bar are untouched outside Studio and in plain Blender. Each tab sets
 every Studio Properties editor's ``space.context`` and ``space.pin_id`` exactly as the spec
@@ -23,6 +24,7 @@ Camera        ``DATA``                                      ``scene.camera`` (Ob
 Environment   ``WORLD``                                     ``scene.world``
 Lighting      ``RENDER``                                    none
 Image         ``OUTPUT``                                    none
+Render Queue  ``VIEW_LAYER``                                none
 ============  ============================================  =========================
 """
 
@@ -39,6 +41,7 @@ from . import (
     image_tab,
     lighting_tab,
     material_tab,
+    render_tab,
 )
 
 TAB_SCENE = "SCENE"
@@ -47,6 +50,7 @@ TAB_CAMERA = "CAMERA"
 TAB_ENVIRONMENT = "ENVIRONMENT"
 TAB_LIGHTING = "LIGHTING"
 TAB_IMAGE = "IMAGE"
+TAB_RENDER = "RENDER"
 
 TAB_ORDER: tuple[str, ...] = (
     TAB_SCENE,
@@ -55,6 +59,7 @@ TAB_ORDER: tuple[str, ...] = (
     TAB_ENVIRONMENT,
     TAB_LIGHTING,
     TAB_IMAGE,
+    TAB_RENDER,
 )
 
 # Blender EnumProperty items: (identifier, name, description, icon, unique number).
@@ -101,6 +106,13 @@ _TAB_ITEMS = (
         icons.TAB_IMAGE,
         5,
     ),
+    (
+        TAB_RENDER,
+        render_tab.TITLE,
+        "Renders that wait here and then run one after another",
+        icons.TAB_RENDER,
+        6,
+    ),
 )
 
 # Context per tab when nothing special applies (Scene depends on the active object).
@@ -111,17 +123,18 @@ TAB_CONTEXT: dict[str, str] = {
     TAB_ENVIRONMENT: "WORLD",
     TAB_LIGHTING: "RENDER",
     TAB_IMAGE: "OUTPUT",
+    TAB_RENDER: "VIEW_LAYER",
 }
 
 # Blender 5.2 gates each Properties context on a ``SpaceProperties.show_properties_*`` flag:
 # the ``space.context`` enum only accepts contexts whose flag is on (the navigation-bar tab
-# visibility toggles). The Studio template leaves most off, so the six Plinth tabs turn on
+# visibility toggles). The Studio template leaves most off, so the Plinth tabs turn on
 # exactly the contexts they drive and turn every other stock context off.
 _TAB_FLAGS: dict[str, bool] = {
     "show_properties_tool": False,
     "show_properties_render": True,
     "show_properties_output": True,
-    "show_properties_view_layer": False,
+    "show_properties_view_layer": True,
     "show_properties_scene": True,
     "show_properties_world": True,
     "show_properties_collection": False,
@@ -234,6 +247,8 @@ def tab_target(tab: str, context) -> tuple[str, object | None]:
         return "RENDER", None
     if tab == TAB_IMAGE:
         return "OUTPUT", None
+    if tab == TAB_RENDER:
+        return "VIEW_LAYER", None
     return "OBJECT", None
 
 
@@ -284,7 +299,7 @@ def is_scene_outliner(screen, area) -> bool:
 
 
 def _apply_tab_flags(space) -> bool:
-    """Enable exactly the Properties context tabs the six Plinth tabs use."""
+    """Enable exactly the Properties context tabs the Plinth tabs use."""
     changed = False
     for attr, value in _TAB_FLAGS.items():
         try:
@@ -700,11 +715,12 @@ def _studio_poll() -> bool:
 
 
 def draw_tab_row(layout, context) -> None:
-    """Draw the six Project tabs with icon AND text label, filling the column width.
+    """Draw the Project tabs with icon AND text label, filling the column width.
 
-    At the 1440x900 Project column width the six labels do not fit in one row: they are laid
-    out as two rows of three equal-width buttons (``grid_flow`` with an expanded enum, so
-    Blender itself sizes and highlights them). A wide column gets one row of six.
+    At the 1440x900 Project column width the first six labels do not fit in one row: they are
+    laid out as two rows of three equal-width buttons (a ``grid_flow`` of enum buttons, so
+    Blender itself sizes and highlights them). A wide column gets one row of six. Render Queue
+    has its own row under them.
     """
     try:
         ui = context.window_manager.plinth_ui
@@ -713,13 +729,15 @@ def draw_tab_row(layout, context) -> None:
     rows = studio_core.project_tab_rows(_pt_width(context))
     if len(rows) == 1:
         row = layout.row(align=True)
-        row.scale_y = TAB_ROW_SCALE_Y
-        row.prop(ui, "project_tab", expand=True)
-        return
-    columns = max(len(tabs) for tabs in rows)
-    flow = layout.grid_flow(row_major=True, columns=columns, even_columns=True, even_rows=True)
-    flow.scale_y = TAB_ROW_SCALE_Y
-    flow.prop(ui, "project_tab", expand=True)
+    else:
+        columns = max(len(tabs) for tabs in rows)
+        row = layout.grid_flow(row_major=True, columns=columns, even_columns=True, even_rows=True)
+    row.scale_y = TAB_ROW_SCALE_Y
+    for tab in (tab for tabs in rows for tab in tabs):
+        row.prop_enum(ui, "project_tab", tab)
+    queue = layout.row()
+    queue.scale_y = TAB_ROW_SCALE_Y
+    queue.prop_enum(ui, "project_tab", TAB_RENDER, text=render_tab.tab_text())
 
 
 def draw_project_tabs(self, context) -> None:
@@ -731,7 +749,7 @@ def draw_project_tabs(self, context) -> None:
 
 
 class _ProjectTabsPanel(bpy.types.Panel):
-    """Headerless first panel of a Properties context: the six Project tabs."""
+    """Headerless first panel of a Properties context: the Project tabs."""
 
     bl_label = "Project"
     bl_space_type = "PROPERTIES"
@@ -783,6 +801,11 @@ class PLINTH_PT_project_tabs_output(_ProjectTabsPanel):
     bl_context = "output"
 
 
+class PLINTH_PT_project_tabs_view_layer(_ProjectTabsPanel):
+    bl_idname = "PLINTH_PT_project_tabs_view_layer"
+    bl_context = "view_layer"
+
+
 PROJECT_TAB_PANELS: tuple[type[bpy.types.Panel], ...] = (
     PLINTH_PT_project_tabs_object,
     PLINTH_PT_project_tabs_scene,
@@ -791,6 +814,7 @@ PROJECT_TAB_PANELS: tuple[type[bpy.types.Panel], ...] = (
     PLINTH_PT_project_tabs_world,
     PLINTH_PT_project_tabs_render,
     PLINTH_PT_project_tabs_output,
+    PLINTH_PT_project_tabs_view_layer,
 )
 
 _CLASSES: tuple[type, ...] = (PLINTH_PG_window, *PROJECT_TAB_PANELS)

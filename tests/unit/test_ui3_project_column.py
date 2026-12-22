@@ -5,7 +5,7 @@
 Bryn's decision: the Scene Outliner stays at the top of the Project column on every tab at a
 fixed 30% of the column height (no tab-driven collapse or area_move); the six Project tabs
 are the first row of the Properties area directly under it, always icon + text label, as two
-rows of three at the 1440x900 Project column width.
+rows of three at the 1440x900 Project column width. Render Queue has its own row under them.
 """
 
 from __future__ import annotations
@@ -66,13 +66,22 @@ def test_wide_column_uses_one_row_of_all_six_tabs() -> None:
 def test_project_tabs_are_drawn_in_studio_properties_with_icons_and_labels() -> None:
     text = (EXTENSION_DIR / "ui" / "project_tabs.py").read_text(encoding="utf-8")
     assert "def draw_tab_row" in text
-    assert "grid_flow" in text and "expand=True" in text
+    assert "grid_flow" in text and "prop_enum" in text
     assert "icon_only" not in text
     for label in ("Scene", "Material", "Camera", "Environment", "Lighting", "Image"):
         assert f'"{label}"' in text
-    # Seven context panels (object, scene, material, data, world, render, output) draw the
-    # tabs as the first thing in the Properties region, Studio only.
-    for context in ("object", "scene", "material", "data", "world", "render", "output"):
+    # Eight context panels draw the tabs as the first thing in the Properties region, Studio
+    # only. The View Layer context belongs to Render Queue.
+    for context in (
+        "object",
+        "scene",
+        "material",
+        "data",
+        "world",
+        "render",
+        "output",
+        "view_layer",
+    ):
         assert f'bl_context = "{context}"' in text
     assert "PROJECT_TAB_PANELS" in text
     assert 'bl_region_type = "WINDOW"' in text
