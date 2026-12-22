@@ -392,6 +392,18 @@ def check_worlds_and_preview() -> None:
     print("ENVIRONMENT_WORLDS_OK")
 
 
+def check_studio_defaults_keep_preset_world() -> None:
+    """Starting the Studio must not replace a preset's designed background."""
+    scene = reset()
+    rig, _tab, builder, _core = modules()
+    builder.apply_studio_preset(bpy.context, "clean_white")
+    world = scene.world
+    names = sorted(node.name for node in world.node_tree.nodes)
+    importlib.import_module(f"{MODULE}.ui.defaults").apply_studio_defaults(scene)
+    assert scene.world == world and rig.background_mode(world) == "COLOUR"
+    assert sorted(node.name for node in world.node_tree.nodes) == names
+
+
 def save_fixture() -> None:
     scene = reset()
     rig, _tab, builder, core = modules()
@@ -420,5 +432,6 @@ check_background_modes()
 check_flatten_ground()
 check_ground()
 check_worlds_and_preview()
+check_studio_defaults_keep_preset_world()
 save_fixture()
 print("ENVIRONMENT_PROBE_OK")

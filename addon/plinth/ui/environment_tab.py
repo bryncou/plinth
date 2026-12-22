@@ -35,7 +35,7 @@ from . import lighting_builder as builder
 BACKDROP_NODE = rig.BACKGROUND_NODE
 MAPPING_NODE = rig.MAPPING_NODE
 HDRI_FILTER = "*.hdr;*.exr;*.png;*.jpg;*.jpeg;*.tif;*.tiff"
-PREVIEW_SCALE = 6.0
+PREVIEW_SCALE = 8.0
 
 _SYNCING = False
 

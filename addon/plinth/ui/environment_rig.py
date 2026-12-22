@@ -204,7 +204,7 @@ def thumbnail(image: Any) -> np.ndarray | None:
 
 
 def _luminance(colours: np.ndarray) -> np.ndarray:
-    return colours @ np.array((0.2126, 0.7152, 0.0722), dtype=np.float32)
+    return colours @ np.array(lighting_core.LUMINANCE_WEIGHTS, dtype=np.float32)
 
 
 def _gain_for(image: Any, contrast: float) -> float:
