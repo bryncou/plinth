@@ -12,6 +12,7 @@ icon-only category buttons are gone from the one-row Library header; the Library
 from __future__ import annotations
 
 import re
+
 from helpers import EXTENSION_DIR, REPO_ROOT
 
 ASSET_BROWSER = EXTENSION_DIR / "ui" / "asset_browser.py"

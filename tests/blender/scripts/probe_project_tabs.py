@@ -852,7 +852,7 @@ def main() -> None:
     # in a grid_flow of two or three equal buttons per row, taller (scale_y 1.3).
     category_items = list(wm.plinth_ui.bl_rna.properties["library_category"].enum_items)
     category_labels = [(item.identifier, item.name, item.icon) for item in category_items]
-    assert [item[0] for item in category_items] == [
+    assert [item.identifier for item in category_items] == [
         "ALL",
         "MATERIALS",
         "ENVIRONMENTS",
@@ -861,7 +861,7 @@ def main() -> None:
         "MODELS",
         "FAVOURITES",
     ], category_items
-    assert [item[1] for item in category_items] == [
+    assert [item.name for item in category_items] == [
         "All",
         "Materials",
         "Environments",
