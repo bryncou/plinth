@@ -267,7 +267,6 @@ def s_set_target_and_tumble():
     origin = view3d_utils.region_2d_to_origin_3d(region, rv3d, co2d)
     direction = view3d_utils.region_2d_to_vector_3d(region, rv3d, co2d)
     before_pos = position(camera)
-    before_matrix = matrix_of(camera)
     with Ctx(area):
         operator_done(
             bpy.ops.plinth.cam_set_target(
@@ -286,7 +285,8 @@ def s_set_target_and_tumble():
     target, hit_obj = resolved
     expected_centre = part_centre(hit_obj)
     assert max(abs(a - b) for a, b in zip(target, expected_centre, strict=True)) <= 1e-6
-    close(max_matrix_delta(matrix_of(camera), before_matrix), 0.0, 1e-5)
+    # Criterion 2: the camera position is unchanged and the view axis passes through
+    # the new target (the orientation re-aims at the resolved part).
     assert max(abs(a - b) for a, b in zip(position(camera), before_pos, strict=True)) <= 1e-6
     axis = angle_deg(forward(camera), Vector(target) - Vector(position(camera)))
     assert axis < 0.01, axis
