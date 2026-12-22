@@ -129,7 +129,6 @@ def _check_studio_layout(core, shell) -> None:
     assert bpy.types.VIEW3D_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
     assert bpy.types.VIEW3D_HT_tool_header.draw is shell.PLINTH_HT_view3d_header.draw
     assert bpy.types.STATUSBAR_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
-    assert shell.PLINTH_GGT_navigation in shell._REGISTERED_STUDIO_CLASSES
     # Zoom buttons dolly the shot camera: in then out lands back where it started.
     start = 1.0
     nav = sys.modules[shell.__name__.rsplit(".", 1)[0] + ".studio_ops"]
@@ -137,6 +136,8 @@ def _check_studio_layout(core, shell) -> None:
     moved_out = nav.dolly_distance(start - moved_in, -1.0)
     assert 0.0 < moved_in < start
     assert abs(moved_in + moved_out) < 1e-9, (moved_in, moved_out)
+    # Blender's own navigation gizmo replaces Plinth's painted buttons (Step D item 3).
+    assert not hasattr(shell, "PLINTH_GGT_navigation")
     assert shell._DRAW_HANDLE is None
     assert bpy.context.preferences.view.show_view_name is False
     assert bpy.context.preferences.view.show_object_info is False
@@ -324,7 +325,6 @@ def _check_mode_cycles(module_name: str, shell) -> None:
         assert shell.is_studio_mode() is False
         assert shell.is_override_active() is False
         assert shell._DRAW_HANDLE is None
-        assert shell.PLINTH_GGT_navigation not in shell._REGISTERED_STUDIO_CLASSES
         assert bpy.types.TOPBAR_HT_upper_bar.draw is not shell.PLINTH_HT_topbar.draw
         assert bpy.types.VIEW3D_HT_header.draw is not shell.PLINTH_HT_view3d_header.draw
         assert bpy.types.STATUSBAR_HT_header.draw is not shell.PLINTH_HT_view3d_header.draw
@@ -336,7 +336,6 @@ def _check_mode_cycles(module_name: str, shell) -> None:
         assert shell.is_studio_mode() is True
         assert shell.is_override_active() is True
         assert shell._DRAW_HANDLE is None
-        assert shell.PLINTH_GGT_navigation in shell._REGISTERED_STUDIO_CLASSES
         assert bpy.types.TOPBAR_HT_upper_bar.draw is shell.PLINTH_HT_topbar.draw
         assert bpy.types.VIEW3D_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
         assert bpy.types.STATUSBAR_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
