@@ -36,3 +36,11 @@ def test_dome_height_round_trip_and_limits() -> None:
     assert env.dome_height(10.0, eye) == pytest.approx(1.0)
     # The projection point stays between the floor and the top of the dome.
     assert 0.0 < env.dome_eye_height(10.0, -100.0) < env.dome_eye_height(10.0, 100.0) < 10.0
+
+
+def test_pin_angles_and_names() -> None:
+    for angles in ((0.0, 0.0), (0.9, 0.5), (-2.0, -1.2), (3.0, 1.5)):
+        assert env.pin_angles(env.pin_direction(*angles)) == pytest.approx(angles)
+    assert env.pin_angles((0.0, 2.0, 0.0)) == pytest.approx((1.5707963, 0.0))
+    assert env.next_pin_name([]) == "Pin 1"
+    assert env.next_pin_name(["Pin 1", "Rim", "Pin 3"]) == "Pin 2"

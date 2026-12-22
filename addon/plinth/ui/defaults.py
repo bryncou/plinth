@@ -129,7 +129,7 @@ def ensure_studio_backdrop(scene):
         try:
             # Only the plain Studio Backdrop ("studio") is rebuilt. Stage 05 preset worlds use
             # the same key with True and carry the designed backdrop: never flatten them.
-            if world.get("plinth_backdrop") != "studio":
+            if world.get("plinth_backdrop") != "studio" or world.get("plinth_locked"):
                 return world
         except Exception:  # noqa: BLE001
             return world

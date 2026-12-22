@@ -39,6 +39,9 @@ PREVIEW_SCALE = 8.0
 
 _SYNCING = False
 
+PAGE_SETTINGS = "SETTINGS"
+PAGE_EDITOR = "EDITOR"
+
 
 def _studio_poll() -> bool:
     try:
@@ -119,25 +122,46 @@ def environment_image(world: Any) -> Any:
 # Studio (the spinner stayed), so the tab makes its own from the image's pixels.
 _PREVIEWS: Any = None
 _PENDING: set[str] = set()
+# What each preview currently shows (the pins change without the image changing).
+_SHOWN: dict[str, tuple] = {}
 
 
 def _preview_name(image: Any) -> str:
-    return repr(rig.image_key(image))
+    return repr(rig.image_key(image)) if image is not None else "no HDRI"
 
 
-def build_preview(image: Any) -> int:
-    """Make the thumbnail of ``image`` now; returns its icon id (0 if it has no pixels)."""
-    if image is None or _PREVIEWS is None:
+def _pins_shown(world: Any) -> tuple:
+    """Everything about the pins that the preview draws."""
+    active = active_pin(world)
+    pins = tuple(
+        (
+            node == active,
+            node.mute,
+            *(node.inputs[name].default_value for name in rig.PIN_FLOATS),
+            *node.inputs[rig.PIN_LIGHT_COLOUR].default_value,
+        )
+        for node in rig.light_pins(world)
+    )
+    base = tuple(rig._pins_base_colour(world)) if environment_image(world) is None else ()
+    return (pins, base)
+
+
+def build_preview(world: Any) -> int:
+    """Draw the HDRI of ``world`` with its pins; returns the icon id (0 if unreadable)."""
+    if world is None or _PREVIEWS is None:
         return 0
-    pixels = rig.thumbnail(image)
-    if pixels is None:
-        return 0
-    name = _preview_name(image)
+    name = _preview_name(environment_image(world))
+    shown = _pins_shown(world)
     preview = _PREVIEWS.get(name)
-    if preview is None:
-        preview = _PREVIEWS.new(name)
-        preview.image_size = rig.THUMB_SIZE
+    if preview is None or _SHOWN.get(name) != shown:
+        pixels = rig.thumbnail_with_pins(world, active_pin(world))
+        if pixels is None:
+            return 0
+        if preview is None:
+            preview = _PREVIEWS.new(name)
+            preview.image_size = rig.THUMB_SIZE
         preview.image_pixels_float.foreach_set(pixels.ravel())
+        _SHOWN[name] = shown
     return int(preview.icon_id)
 
 
@@ -149,9 +173,9 @@ def _forget_preview(image: Any) -> None:
 
 def _build_pending() -> None:
     for name in list(_PENDING):
-        image = bpy.data.images.get(name)
-        if image is not None:
-            build_preview(image)
+        world = bpy.data.worlds.get(name)
+        if world is not None:
+            build_preview(world)
     _PENDING.clear()
     for window in bpy.context.window_manager.windows:
         for area in window.screen.areas:
@@ -159,15 +183,16 @@ def _build_pending() -> None:
                 area.tag_redraw()
 
 
-def preview_icon_id(image: Any) -> int:
+def preview_icon_id(world: Any) -> int:
     """Icon id of the HDRI thumbnail, or 0 while it is being made (reading a large HDRI
     takes a moment, so drawing the panel never waits for it)."""
-    if image is None or _PREVIEWS is None:
+    if world is None or _PREVIEWS is None:
         return 0
-    if rig.thumbnail_ready(image):
-        return build_preview(image)
-    if image.name not in _PENDING:
-        _PENDING.add(image.name)
+    image = environment_image(world)
+    if image is None or rig.thumbnail_ready(image):
+        return build_preview(world)
+    if world.name not in _PENDING:
+        _PENDING.add(world.name)
         if not bpy.app.timers.is_registered(_build_pending):
             bpy.app.timers.register(_build_pending, first_interval=0.05)
     return 0
@@ -458,8 +483,45 @@ def _colour_property(name: str, description: str, getter: Any, setter: Any) -> A
     )
 
 
+def _pin_index_get(self: Any) -> int:
+    """Row of the active pin: its place among all the world's nodes, which the list filters."""
+    world = _world()
+    node = active_pin(world)
+    return list(world.node_tree.nodes).index(node) if node is not None else -1
+
+
+def _pin_index_set(self: Any, value: int) -> None:
+    world = _world()
+    if world is None or world.node_tree is None:
+        return
+    nodes = world.node_tree.nodes
+    if 0 <= value < len(nodes) and rig.is_pin(nodes[value]):
+        self["pin"] = nodes[value].name
+
+
+def active_pin(world: Any) -> Any:
+    """The pin selected in the list (the first one when none was picked yet)."""
+    pins = rig.light_pins(world)
+    chosen = bpy.context.window_manager.plinth_env.get("pin", "")
+    return next((node for node in pins if node.name == chosen), pins[0] if pins else None)
+
+
 class PLINTH_PG_environment(bpy.types.PropertyGroup):
     """UI-only Environment proxies (``wm.plinth_env``); every value reads/writes real data."""
+
+    page: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Page",
+        items=(
+            (PAGE_SETTINGS, "Settings", "Adjust the HDRI, the background and the ground"),
+            (PAGE_EDITOR, "HDRI Editor", "Paint light pins into the HDRI"),
+        ),
+    )
+    pin_index: bpy.props.IntProperty(  # type: ignore[valid-type]
+        name="Light Pin",
+        options={"SKIP_SAVE"},
+        get=_pin_index_get,
+        set=_pin_index_set,
+    )
 
     rotation: bpy.props.FloatProperty(  # type: ignore[valid-type]
         name="Rotation",
@@ -680,7 +742,17 @@ class PLINTH_UL_environments(bpy.types.UIList):
         layout.use_property_decorate = False
         row = layout.row(align=True)
         row.use_property_decorate = False
-        row.label(text=item.name, icon=icons.WORLD)
+        # Double-click renames, as in Blender's own lists.
+        row.prop(item, "name", text="", emboss=False, icon=icons.WORLD)
+        locked = rig.is_locked(item)
+        sub = row.row(align=True)
+        sub.active = locked
+        sub.operator(
+            "plinth.env_lock",
+            text="",
+            icon=icons.LOCK if locked else icons.UNLOCKED,
+            emboss=False,
+        ).world_name = item.name
 
 
 class PLINTH_OT_env_add(bpy.types.Operator):
@@ -717,10 +789,7 @@ class PLINTH_OT_env_duplicate(bpy.types.Operator):
     def poll(cls, context: Any) -> bool:
         scene = getattr(context, "scene", None)
         return (
-            _studio_poll()
-            and _writable(context)
-            and scene is not None
-            and scene.world is not None
+            _studio_poll() and _writable(context) and scene is not None and scene.world is not None
         )
 
     def execute(self, context: Any):
@@ -730,11 +799,34 @@ class PLINTH_OT_env_duplicate(bpy.types.Operator):
             self.report({"ERROR"}, "No active environment to duplicate")
             return {"CANCELLED"}
         world = source.copy()
+        rig.set_locked(world, False)  # A copy is made to be changed.
         world.name = f"{source.name} Copy"
         rig.activate(scene, world)
         worlds = list(bpy.data.worlds)
         if world in worlds:
             context.window_manager.plinth_ui.environment_index = worlds.index(world)
+        return {"FINISHED"}
+
+
+class PLINTH_OT_env_lock(bpy.types.Operator):
+    """Lock or unlock one environment of the list."""
+
+    bl_idname = "plinth.env_lock"
+    bl_label = "Lock Environment"
+    bl_description = "Keep this environment's settings as they are, and stop it being removed"
+    bl_options = {"REGISTER", "UNDO"}
+
+    world_name: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})  # type: ignore[valid-type]
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _studio_poll() and _writable(context)
+
+    def execute(self, _context: Any):
+        world = bpy.data.worlds.get((self.world_name, None))
+        if world is None:
+            return {"CANCELLED"}
+        rig.set_locked(world, not rig.is_locked(world))
         return {"FINISHED"}
 
 
@@ -754,6 +846,7 @@ class PLINTH_OT_env_remove(bpy.types.Operator):
             and len(bpy.data.worlds) > 1
             and getattr(context, "scene", None) is not None
             and context.scene.world is not None
+            and not rig.is_locked(context.scene.world)
         )
 
     def execute(self, context: Any):
@@ -854,6 +947,10 @@ class PLINTH_OT_env_open_backplate(_OpenImage, bpy.types.Operator):
     filepath: bpy.props.StringProperty(subtype="FILE_PATH", options={"SKIP_SAVE"})  # type: ignore[valid-type]
     filter_glob: bpy.props.StringProperty(default=HDRI_FILTER, options={"HIDDEN"})  # type: ignore[valid-type]
 
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return super().poll(context) and not rig.is_locked(context.scene.world)
+
     def execute(self, context: Any):
         image = self.load()
         if image is None:
@@ -884,6 +981,109 @@ class PLINTH_OT_env_add_ground(bpy.types.Operator):
         if rig.background_node(scene.world) is not None:
             builder.ensure_floor_reflection_mask(scene.world)
         return {"FINISHED"}
+
+
+class _PinOperator:
+    """Shared poll of the light pin operators."""
+
+    bl_options = {"REGISTER", "UNDO"}
+    needs_pin = True
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        world = context.scene.world if context.scene is not None else None
+        return (
+            _studio_poll()
+            and _writable(context)
+            and rig.background_node(world) is not None
+            and not rig.is_locked(world)
+            and (not cls.needs_pin or active_pin(world) is not None)
+        )
+
+
+class PLINTH_OT_env_pin_add(_PinOperator, bpy.types.Operator):
+    """Add a light pin."""
+
+    bl_idname = "plinth.env_pin_add"
+    bl_label = "Add Light Pin"
+    bl_description = "Add a light to the HDRI, up and to the left of the camera"
+    needs_pin = False
+
+    def execute(self, context: Any):
+        node = rig.add_pin(context.scene, context.scene.world)
+        context.window_manager.plinth_env["pin"] = node.name
+        return {"FINISHED"}
+
+
+class PLINTH_OT_env_pin_duplicate(_PinOperator, bpy.types.Operator):
+    """Duplicate the selected light pin."""
+
+    bl_idname = "plinth.env_pin_duplicate"
+    bl_label = "Duplicate Light Pin"
+    bl_description = "Copy the selected light pin"
+
+    def execute(self, context: Any):
+        world = context.scene.world
+        node = rig.add_pin(context.scene, world, copy_of=active_pin(world))
+        context.window_manager.plinth_env["pin"] = node.name
+        return {"FINISHED"}
+
+
+class PLINTH_OT_env_pin_remove(_PinOperator, bpy.types.Operator):
+    """Remove the selected light pin."""
+
+    bl_idname = "plinth.env_pin_remove"
+    bl_label = "Remove Light Pin"
+    bl_description = "Remove the selected light pin"
+
+    def execute(self, context: Any):
+        world = context.scene.world
+        node = active_pin(world)
+        pins = rig.light_pins(world)
+        row = pins.index(node)
+        rig.remove_pin(world, node)
+        pins = rig.light_pins(world)
+        # Like Blender's lists: the row above becomes the active one.
+        name = pins[max(0, row - 1)].name if pins else ""
+        context.window_manager.plinth_env["pin"] = name
+        return {"FINISHED"}
+
+
+class PLINTH_UL_light_pins(bpy.types.UIList):
+    """The light pins: the pin nodes among the world's nodes, by label."""
+
+    bl_idname = "PLINTH_UL_light_pins"
+
+    def draw_item(
+        self,
+        context: Any,
+        layout: Any,
+        data: Any,
+        item: Any,
+        icon: int,
+        active_data: Any,
+        active_propname: str,
+        index: int,
+    ) -> None:
+        row = layout.row(align=True)
+        row.use_property_decorate = False
+        name = row.row(align=True)
+        name.active = not item.mute
+        name.prop(item, "label", text="", emboss=False, icon=icons.LIGHT_PIN)
+        row.prop(
+            item,
+            "mute",
+            text="",
+            icon=icons.PIN_OFF if item.mute else icons.PIN_ON,
+            emboss=False,
+        )
+
+    def draw_filter(self, _context: Any, _layout: Any) -> None:
+        """No filter options: the list is short."""
+
+    def filter_items(self, _context: Any, data: Any, propname: str) -> tuple[list, list]:
+        shown = self.bitflag_filter_item
+        return [shown if rig.is_pin(node) else 0 for node in getattr(data, propname)], []
 
 
 class PLINTH_FH_hdri(bpy.types.FileHandler):
@@ -934,7 +1134,7 @@ def _draw_custom_world(layout: Any) -> None:
 
 
 class PLINTH_PT_environments(bpy.types.Panel):
-    """Environments: the worlds in this file, with New / Duplicate / Remove."""
+    """Environments: the worlds in this file, with New / Remove / Duplicate and a lock."""
 
     bl_idname = "PLINTH_PT_environments"
     bl_label = "Environments"
@@ -946,13 +1146,6 @@ class PLINTH_PT_environments(bpy.types.Panel):
     @classmethod
     def poll(cls, context: Any) -> bool:
         return _studio_poll()
-
-    def draw_header_preset(self, _context: Any) -> None:
-        row = self.layout.row(align=True)
-        row.use_property_decorate = False
-        row.operator("plinth.env_add", text="", icon=icons.ADD)
-        row.operator("plinth.env_duplicate", text="", icon=icons.DUPLICATE)
-        row.operator("plinth.env_remove", text="", icon=icons.REMOVE)
 
     def draw(self, context: Any) -> None:
         layout = self.layout
@@ -969,24 +1162,35 @@ class PLINTH_PT_environments(bpy.types.Panel):
             "worlds",
             ui,
             "environment_index",
-            rows=2,
-            maxrows=3,
+            rows=3,
+            maxrows=5,
         )
+        buttons = row.column(align=True)
+        buttons.operator("plinth.env_add", text="", icon=icons.ADD)
+        buttons.operator("plinth.env_remove", text="", icon=icons.REMOVE)
+        buttons.separator()
+        buttons.operator("plinth.env_duplicate", text="", icon=icons.DUPLICATE)
         world = context.scene.world
         image = environment_image(world)
+        env = context.window_manager.plinth_env
         col = layout.column(align=True)
         col.use_property_decorate = False
-        if image is not None:
-            icon_id = preview_icon_id(image)
+        if image is not None or rig.light_pins(world):
+            icon_id = preview_icon_id(world)
             if icon_id:
                 col.template_icon(icon_value=icon_id, scale=PREVIEW_SCALE)
             elif rig.thumbnail_ready(image):
                 col.label(text="The HDRI file is missing", icon=icons.WARNING)
             else:
                 col.label(text="Loading preview…", icon=icons.INFO)
-        row = col.row(align=True)
+        layout.row(align=True).prop(env, "page", expand=True)
+        if env.page != PAGE_SETTINGS:
+            return
+        row = layout.row(align=True)
         if image is not None:
-            row.prop(image, "name", text="")
+            name = row.row(align=True)
+            name.enabled = not rig.is_locked(world)
+            name.prop(image, "name", text="")
         else:
             row.label(text="No HDRI")
         row.operator("plinth.env_open_hdri", text="", icon=icons.OPEN_FILE)
@@ -1001,9 +1205,11 @@ class _EnvironmentPanel:
     bl_region_type = "WINDOW"
     bl_context = "world"
 
+    page = PAGE_SETTINGS
+
     @classmethod
     def poll(cls, context: Any) -> bool:
-        return _studio_poll()
+        return _studio_poll() and context.window_manager.plinth_env.page == cls.page
 
     def column(self) -> Any:
         col = self.layout.column()
@@ -1026,6 +1232,7 @@ class PLINTH_PT_environment_adjustments(_EnvironmentPanel, bpy.types.Panel):
             return
         env = context.window_manager.plinth_env
         col = self.column()
+        col.enabled = not rig.is_locked(world)
         sub = col.column()
         sub.active = env.background_on
         # Signed EV (Stage 05 presets sit below 0 EV): a plain number field, not a slider.
@@ -1047,7 +1254,8 @@ class PLINTH_PT_environment_transform(_EnvironmentPanel, bpy.types.Panel):
         world = context.scene.world
         env = context.window_manager.plinth_env
         col = self.column()
-        col.enabled = environment_image(world) is not None
+        has_picture = environment_image(world) is not None or bool(rig.light_pins(world))
+        col.enabled = has_picture and not rig.is_locked(world)
         # A Cycles world is infinitely large: these need the flat floor to mean anything.
         sub = col.column()
         sub.enabled = env.flatten_ground and rig.background_mode(world) == env_core.MODE_LIGHTING
@@ -1069,6 +1277,7 @@ class PLINTH_PT_environment_background(_EnvironmentPanel, bpy.types.Panel):
             _draw_custom_world(self.layout)
             return
         env = context.window_manager.plinth_env
+        self.layout.enabled = not rig.is_locked(world)
         self.layout.column(align=True).prop(env, "background_mode", expand=True)
         mode = env.background_mode
         col = self.column()
@@ -1127,6 +1336,7 @@ class PLINTH_PT_environment_ground(_EnvironmentPanel, bpy.types.Panel):
         sub.enabled = (
             environment_image(world) is not None
             and rig.background_mode(world) == env_core.MODE_LIGHTING
+            and not rig.is_locked(world)
         )
         sub.prop(env, "flatten_ground")
         if has_ground:
@@ -1134,6 +1344,47 @@ class PLINTH_PT_environment_ground(_EnvironmentPanel, bpy.types.Panel):
             sub.active = env.ground_enabled
             sub.prop(env, "ground_size")
             sub.prop(env, "ground_transparent")
+
+
+class PLINTH_PT_environment_pins(_EnvironmentPanel, bpy.types.Panel):
+    """HDRI Editor: the light pins and the settings of the selected one."""
+
+    bl_idname = "PLINTH_PT_environment_pins"
+    bl_label = "Light Pins"
+    bl_order = 50
+    page = PAGE_EDITOR
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        world = context.scene.world
+        if not is_backdrop_world(world):
+            _draw_custom_world(layout)
+            return
+        layout.enabled = not rig.is_locked(world)
+        row = layout.row()
+        row.template_list(
+            "PLINTH_UL_light_pins",
+            "",
+            world.node_tree,
+            "nodes",
+            context.window_manager.plinth_env,
+            "pin_index",
+            rows=3,
+            maxrows=6,
+        )
+        buttons = row.column(align=True)
+        buttons.operator("plinth.env_pin_add", text="", icon=icons.ADD)
+        buttons.operator("plinth.env_pin_remove", text="", icon=icons.REMOVE)
+        buttons.separator()
+        buttons.operator("plinth.env_pin_duplicate", text="", icon=icons.DUPLICATE)
+        node = active_pin(world)
+        if node is None:
+            return
+        # The node's own inputs, so the values can be undone and keyframed like any other.
+        col = self.column()
+        col.active = not node.mute
+        for name in (*rig.PIN_FLOATS, rig.PIN_LIGHT_COLOUR):
+            col.prop(node.inputs[name], "default_value", text=name.removeprefix("Light "))
 
 
 def ensure_panel_order() -> None:
@@ -1145,11 +1396,16 @@ _CLASSES: tuple[type[Any], ...] = (
     PLINTH_UL_environments,
     PLINTH_OT_env_add,
     PLINTH_OT_env_duplicate,
+    PLINTH_OT_env_lock,
     PLINTH_OT_env_remove,
     PLINTH_OT_env_open_hdri,
     PLINTH_OT_env_reload_hdri,
     PLINTH_OT_env_open_backplate,
     PLINTH_OT_env_add_ground,
+    PLINTH_OT_env_pin_add,
+    PLINTH_OT_env_pin_duplicate,
+    PLINTH_OT_env_pin_remove,
+    PLINTH_UL_light_pins,
     PLINTH_FH_hdri,
     PLINTH_PG_environment,
     PLINTH_PT_environments,
@@ -1157,6 +1413,7 @@ _CLASSES: tuple[type[Any], ...] = (
     PLINTH_PT_environment_transform,
     PLINTH_PT_environment_background,
     PLINTH_PT_environment_ground,
+    PLINTH_PT_environment_pins,
 )
 
 
@@ -1188,6 +1445,7 @@ def unregister() -> None:
     if bpy.app.timers.is_registered(_build_pending):
         bpy.app.timers.unregister(_build_pending)
     _PENDING.clear()
+    _SHOWN.clear()
     if _PREVIEWS is not None:
         bpy.utils.previews.remove(_PREVIEWS)
         _PREVIEWS = None

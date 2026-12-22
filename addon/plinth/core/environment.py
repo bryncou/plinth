@@ -8,6 +8,11 @@ ordinary world nodes, so a file renders the same in Blender without Plinth.
 
 from __future__ import annotations
 
+import math
+
+# A locked environment (custom property on the world) keeps its settings and can't be removed.
+KEY_LOCKED = "plinth_locked"
+
 # ---------------------------------------------------------------------------
 # Background modes (what the camera sees; the HDRI lights the scene in every mode)
 
@@ -99,3 +104,36 @@ def dome_eye_height(size: float, height: float) -> float:
 def dome_height(size: float, eye_height: float) -> float:
     """The Height value for a stored projection height (inverse of :func:`dome_eye_height`)."""
     return float(eye_height) - DOME_EYE_FRACTION * float(size)
+
+
+# ---------------------------------------------------------------------------
+# Light pins: round lights painted into the HDRI. Angles are radians, measured in the HDRI,
+# so pins turn with it. Azimuth 0 / elevation 0 is the middle of the HDRI picture.
+
+PIN_MIN_SIZE = math.radians(2.0)
+PIN_MAX_SIZE = math.radians(180.0)
+PIN_SIZE = math.radians(30.0)
+PIN_SOFTNESS = 0.3
+PIN_BRIGHTNESS = 10.0
+# A hard edge still needs a little width: the smooth step divides by it.
+PIN_MIN_SOFTNESS = 0.01
+
+
+def pin_direction(azimuth: float, elevation: float) -> tuple[float, float, float]:
+    """Unit direction of a pin in the HDRI's own space."""
+    flat = math.cos(elevation)
+    return (flat * math.cos(azimuth), flat * math.sin(azimuth), math.sin(elevation))
+
+
+def pin_angles(direction: tuple[float, float, float]) -> tuple[float, float]:
+    """Azimuth and elevation of a direction (the opposite of ``pin_direction``)."""
+    x, y, z = direction
+    return math.atan2(y, x), math.atan2(z, math.hypot(x, y))
+
+
+def next_pin_name(names: list[str]) -> str:
+    """``Pin 1``, ``Pin 2``... the first number not in use."""
+    number = 1
+    while f"Pin {number}" in names:
+        number += 1
+    return f"Pin {number}"
