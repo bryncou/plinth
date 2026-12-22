@@ -18,6 +18,14 @@ VERSION 1
 5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e05:Materials/Glass:Glass
 5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e06:Materials/Emissive:Emissive
 5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e07:Materials/Textured:Textured
+e4d7baf5-801c-4d6e-8b9f-5ca04d1e7f00:Colours:Colours
+e4d7baf5-801c-4d6e-8b9f-5ca04d1e7f01:Colours/Neutrals:Neutrals
+e4d7baf5-801c-4d6e-8b9f-5ca04d1e7f02:Colours/Warm neutrals:Warm neutrals
+e4d7baf5-801c-4d6e-8b9f-5ca04d1e7f03:Colours/Reds & pinks:Reds & pinks
+e4d7baf5-801c-4d6e-8b9f-5ca04d1e7f04:Colours/Oranges & yellows:Oranges & yellows
+e4d7baf5-801c-4d6e-8b9f-5ca04d1e7f05:Colours/Greens:Greens
+e4d7baf5-801c-4d6e-8b9f-5ca04d1e7f06:Colours/Blues:Blues
+e4d7baf5-801c-4d6e-8b9f-5ca04d1e7f07:Colours/Purples:Purples
 b1a4e7c2-5d8f-4a3b-9e6c-2f7d1a8b4c01:Environments:Environments
 b1a4e7c2-5d8f-4a3b-9e6c-2f7d1a8b4c02:Environments/Studio:Studio
 b1a4e7c2-5d8f-4a3b-9e6c-2f7d1a8b4c03:Environments/Interior:Interior
@@ -28,6 +36,10 @@ b1a4e7c2-5d8f-4a3b-9e6c-2f7d1a8b4c05:Environments/Sun & sky:Sun & sky
 7f3a1c20-5b6d-4e8a-9c01-2d4e6f8a0002:Lighting/Studio:Studio
 7f3a1c20-5b6d-4e8a-9c01-2d4e6f8a0003:Lighting/Moody:Moody
 c2b5f8d3-6e9a-4b4c-8f7d-3a8e2b9c5d01:Backplates:Backplates
+c2b5f8d3-6e9a-4b4c-8f7d-3a8e2b9c5d02:Backplates/Studio:Studio
+c2b5f8d3-6e9a-4b4c-8f7d-3a8e2b9c5d03:Backplates/Coloured:Coloured
+c2b5f8d3-6e9a-4b4c-8f7d-3a8e2b9c5d04:Backplates/Rooms & surfaces:Rooms & surfaces
 d3c6a9e4-7f0b-4c5d-9a8e-4b9f3c0d6e01:Models:Models
+d3c6a9e4-7f0b-4c5d-9a8e-4b9f3c0d6e04:Models/Shapes:Shapes
+d3c6a9e4-7f0b-4c5d-9a8e-4b9f3c0d6e03:Models/Stands:Stands
 d3c6a9e4-7f0b-4c5d-9a8e-4b9f3c0d6e02:Models/Props:Props
-d3c6a9e4-7f0b-4c5d-9a8e-4b9f3c0d6e03:Models/Fixtures:Fixtures

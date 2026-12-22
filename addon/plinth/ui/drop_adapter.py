@@ -17,6 +17,8 @@ finishes it:
 * a dropped **Lighting** preset collection is replaced by ``apply_studio_preset`` so the rig
   is auto-scaled, replaces the previous rig and sets the backdrop, light groups and tone;
 * every part a drop touched gets ``plinth_finish_locked`` so Finish Rules leave it alone.
+* dropped **Colours**, **Environments**, **Backplates** and **Models** carry their own
+  ``plinth_asset_kind``; :mod:`plinth.ui.library_drops` says what the Studio does with them.
 
 Two entry points share that code:
 
@@ -59,6 +61,10 @@ KIND_LIGHTING_PRESET = "lighting_preset"
 # Material-slot snapshot for the depsgraph handler: object name -> (pointer ids, identities).
 _SNAPSHOT: dict[str, tuple[tuple[int, ...], tuple[str, ...]]] = {}
 _PRESET_COLLECTIONS: set[str] = set()
+# The material on every slot and the scene's world before a drop, by ``session_uid``: a dropped
+# colour or environment changes these instead of replacing them.
+_SLOT_MATERIALS: dict[str, tuple[int, ...]] = {}
+_WORLDS: dict[str, int] = {}
 _BUSY = False
 _IN_UNDO = False
 
@@ -337,9 +343,23 @@ def _studio_active() -> bool:
         return False
 
 
+def _uid(block: Any) -> int:
+    return int(block.session_uid) if block is not None else 0
+
+
+def _by_uid(blocks: Any, uid: int) -> Any:
+    return next((block for block in blocks if uid and block.session_uid == uid), None)
+
+
 def _sync_snapshot(scene) -> None:
     _SNAPSHOT.clear()
     _SNAPSHOT.update(slot_snapshot(scene))
+    _SLOT_MATERIALS.clear()
+    for obj in scene.objects:
+        if obj.type == "MESH":
+            _SLOT_MATERIALS[obj.name] = tuple(_uid(item) for item in part_slots.slot_materials(obj))
+    _WORLDS.clear()
+    _WORLDS[scene.name] = _uid(scene.world)
     _PRESET_COLLECTIONS.clear()
     _PRESET_COLLECTIONS.update(str(item.name) for item in bpy.data.collections)
 
@@ -376,11 +396,18 @@ def end_internal_drop(context=None, previous: bool = False) -> None:
 def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
     """Finish the native drops made since the last snapshot (the depsgraph handler's work).
 
-    Returns ``{"materials": [summary, ...], "presets": [{"preset_id": ..., "applied": bool}]}``.
+    Returns ``{"materials": [summary, ...], "presets": [{"preset_id": ..., "applied": bool}],
+    "colours": [summary, ...], "worlds": [kind, ...], "models": [name, ...]}``.
     ``force=True`` skips the background / Studio checks so a headless probe can drive it.
     """
     global _BUSY
-    summary: dict[str, Any] = {"materials": [], "presets": []}
+    summary: dict[str, Any] = {
+        "materials": [],
+        "presets": [],
+        "colours": [],
+        "worlds": [],
+        "models": [],
+    }
     ctx = context if context is not None else bpy.context
     scene = getattr(ctx, "scene", None)
     if _BUSY or scene is None:
@@ -391,10 +418,14 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
         _sync_snapshot(scene)
         return summary
     current = slot_snapshot(scene)
-    if not _SNAPSHOT:
+    if scene.name not in _WORLDS:
         _sync_snapshot(scene)
         return summary
+    from . import library_drops
+
     before = dict(_SNAPSHOT)
+    materials_before = dict(_SLOT_MATERIALS)
+    world_before = _WORLDS.get(scene.name)
     preset_known = set(_PRESET_COLLECTIONS)
     _sync_snapshot(scene)
     _BUSY = True
@@ -404,6 +435,13 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
             if obj is None or obj.data is None or slot >= len(obj.material_slots):
                 continue
             material = obj.material_slots[slot].material
+            if part in before and library_drops.is_swatch(material):
+                uids = materials_before.get(part, ())
+                previous = _by_uid(bpy.data.materials, uids[slot] if slot < len(uids) else 0)
+                summary["colours"].append(
+                    library_drops.recolour(ctx, obj, slot, material, previous, drop_mode(ctx))
+                )
+                break
             if not is_plinth_material(material):
                 continue
             try:
@@ -423,6 +461,17 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
         for collection, preset_id in dropped_preset_collections(scene, preset_known):
             applied = adopt_lighting_preset(ctx, collection, preset_id)
             summary["presets"].append({"preset_id": preset_id, "applied": applied is not None})
+        world = scene.world
+        if world_before is not None and _uid(world) != world_before:
+            if library_drops.asset_kind(world):
+                previous_world = _by_uid(bpy.data.worlds, world_before)
+                summary["worlds"].append(library_drops.adopt_world(scene, world, previous_world))
+        for obj in [item for item in scene.objects if item.name not in before]:
+            if library_drops.asset_kind(obj) == library_drops.catalog_core.KIND_MODEL:
+                library_drops.adopt_model(ctx, obj)
+                summary["models"].append(obj.name)
+        if summary["colours"] or summary["worlds"] or summary["models"]:
+            drops_ui.push_undo(ctx, "Drop from Library")
         _sync_snapshot(scene)
     finally:
         _BUSY = False
@@ -476,10 +525,22 @@ def _on_redo_post(*_args) -> None:
     _IN_UNDO = False
 
 
+def _forget_snapshot() -> None:
+    for store in (_SNAPSHOT, _PRESET_COLLECTIONS, _SLOT_MATERIALS, _WORLDS):
+        store.clear()
+
+
+@bpy.app.handlers.persistent
+def _on_load_post(*_args) -> None:
+    """Another file's parts are not drops."""
+    _forget_snapshot()
+
+
 # Every handler is ``@bpy.app.handlers.persistent``: loading the Studio template (or any other
 # file) clears non-persistent Python handlers, and the adapter must keep working after that.
 _HANDLERS: tuple[tuple[str, Any], ...] = (
     ("depsgraph_update_post", _on_depsgraph_update),
+    ("load_post", _on_load_post),
     ("undo_pre", _on_undo_pre),
     ("undo_post", _on_undo_post),
     ("redo_pre", _on_redo_pre),
@@ -495,8 +556,7 @@ def register() -> None:
         if function not in handlers:
             handlers.append(function)
     _IN_UNDO = False
-    _SNAPSHOT.clear()
-    _PRESET_COLLECTIONS.clear()
+    _forget_snapshot()
 
 
 def unregister() -> None:
@@ -510,8 +570,7 @@ def unregister() -> None:
             except Exception:  # noqa: BLE001
                 pass
     _IN_UNDO = False
-    _SNAPSHOT.clear()
-    _PRESET_COLLECTIONS.clear()
+    _forget_snapshot()
 
 
 drop_adapter_functions: tuple[Any, ...] = (
