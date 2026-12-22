@@ -1,11 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The six Project tabs in the Properties header (layout-spec §2.4, Step C item 3).
+"""The six Project tabs at the top of the Properties area (layout-spec §2.4).
 
 ``wm.plinth_ui.project_tab`` is a WindowManager property (so it is not a render input). The
-Properties header draws it with ``row.prop(..., expand=True)`` and icons from
-:mod:`plinth.ui.icons`. Each tab sets every Studio Properties editor's ``space.context`` and
-``space.pin_id`` exactly as the spec table says:
+Studio Project column keeps the Scene Outliner at the top on every tab (a fixed 30% of the
+column height, set in ``tools/make_startup.py``). Directly under it, the first thing in the
+Properties area, a Studio-only headerless panel draws the six tabs with an icon AND a text
+label each, using Blender's own expanded-enum / grid-flow widgets and icons from
+:mod:`plinth.ui.icons`. At the 1440x900 Project column width the six labels do not fit in one
+row, so they are laid out as two rows of three (never truncated). Studio hides Blender's
+Properties navigation/search row (header + vertical tab bar) for this; the stock Properties
+header and navigation bar are untouched outside Studio and in plain Blender. Each tab sets
+every Studio Properties editor's ``space.context`` and ``space.pin_id`` exactly as the spec
+table says:
 
 ============  ============================================  =========================
 Tab           ``space.context``                             Pin
@@ -23,6 +30,7 @@ from __future__ import annotations
 
 import bpy
 
+from ..core import studio as studio_core
 from . import (
     asset_browser,
     camera_tab,
@@ -131,9 +139,14 @@ _TAB_FLAGS: dict[str, bool] = {
     "show_properties_strip_modifier": False,
 }
 
-# Width (in points) below which the six tab buttons drop to icons only, with the tab name in
-# the tooltip, so the row never clips in the narrow Project column.
-_LABEL_MIN_WIDTH = 470.0
+# Tab text label and icon (every tab always shows both, KeyShot gap G1b).
+_TAB_LABELS: dict[str, str] = {
+    identifier: name for identifier, name, _desc, _icon, _n in _TAB_ITEMS
+}
+_TAB_ICONS: dict[str, str] = {identifier: icon for identifier, _name, _desc, icon, _n in _TAB_ITEMS}
+
+# Height scale for the tab buttons: taller than a normal row so they are impossible to miss.
+TAB_ROW_SCALE_Y = 1.4
 
 _UPDATING = False
 _RETRY_PENDING = False
@@ -248,6 +261,25 @@ def is_project_area(screen, area) -> bool:
     if not is_studio_screen(screen) or area is None:
         return False
     return getattr(area, "type", "") == "PROPERTIES" or getattr(area, "ui_type", "") == "PROPERTIES"
+
+
+def is_scene_outliner(screen, area) -> bool:
+    """Whether ``area`` is the Studio Project column's Outliner (the Scene tree, top right).
+
+    The Library is an Asset Browser in the GUI (and an OUTLINER placeholder in the headless
+    startup file), so the area is classified with the screen contract's roles rather than by
+    editor type alone.
+    """
+    if not is_studio_screen(screen) or area is None:
+        return False
+    if getattr(area, "type", "") != "OUTLINER" and getattr(area, "ui_type", "") != "OUTLINER":
+        return False
+    try:
+        from . import screen_contract
+
+        return screen_contract.area_role(screen, area) == screen_contract.ROLE_SCENE
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _apply_tab_flags(space) -> bool:
@@ -626,38 +658,107 @@ def _pt_width(context) -> float:
     return width / _backing_scale(context)
 
 
+def _studio_poll() -> bool:
+    try:
+        from . import studio_shell
+
+        return bool(studio_shell.is_studio_mode())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def draw_tab_row(layout, context) -> None:
-    """Draw the six Project tabs (expanded enum with icons) in the Properties header."""
+    """Draw the six Project tabs with icon AND text label, filling the column width.
+
+    At the 1440x900 Project column width the six labels do not fit in one row: they are laid
+    out as two rows of three equal-width buttons (``grid_flow`` with an expanded enum, so
+    Blender itself sizes and highlights them). A wide column gets one row of six.
+    """
     try:
         ui = context.window_manager.plinth_ui
     except Exception:  # noqa: BLE001
         return
-    row = layout.row(align=True)
-    icon_only = _pt_width(context) < _LABEL_MIN_WIDTH
-    row.prop(ui, "project_tab", expand=True, icon_only=icon_only)
+    rows = studio_core.project_tab_rows(_pt_width(context))
+    if len(rows) == 1:
+        row = layout.row(align=True)
+        row.scale_y = TAB_ROW_SCALE_Y
+        row.prop(ui, "project_tab", expand=True)
+        return
+    columns = max(len(tabs) for tabs in rows)
+    flow = layout.grid_flow(row_major=True, columns=columns, even_columns=True, even_rows=True)
+    flow.scale_y = TAB_ROW_SCALE_Y
+    flow.prop(ui, "project_tab", expand=True)
 
 
-def draw_properties_header(self, context, fallback_draw) -> None:
-    """Replacement for ``PROPERTIES_HT_header`` while Studio is active.
-
-    Only the Studio Project column gets the Plinth tab row; every other Properties editor
-    (the stock Layout workspace, Open in Blender) keeps Blender's own header.
-    """
-    try:
-        from . import studio_shell
-
-        if studio_shell.is_studio_mode() and is_project_area(
-            getattr(context, "screen", None), getattr(context, "area", None)
-        ):
-            draw_tab_row(self.layout, context)
-            return
-    except Exception:  # noqa: BLE001
-        pass
-    if fallback_draw is not None:
-        fallback_draw(self, context)
+def draw_project_tabs(self, context) -> None:
+    """Draw the tab grid in the Studio Project area's first panel."""
+    draw_tab_row(self.layout, context)
 
 
-_CLASSES: tuple[type, ...] = (PLINTH_PG_window,)
+class _ProjectTabsPanel(bpy.types.Panel):
+    """Headerless first panel of a Properties context: the six Project tabs."""
+
+    bl_label = "Project"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_options = {"HIDE_HEADER"}
+    # Above every Plinth and stock panel (they start at 0 / 10).
+    bl_order = -100
+
+    @classmethod
+    def poll(cls, context) -> bool:
+        return _studio_poll()
+
+    def draw(self, context) -> None:
+        draw_project_tabs(self, context)
+
+
+class PLINTH_PT_project_tabs_object(_ProjectTabsPanel):
+    bl_idname = "PLINTH_PT_project_tabs_object"
+    bl_context = "object"
+
+
+class PLINTH_PT_project_tabs_scene(_ProjectTabsPanel):
+    bl_idname = "PLINTH_PT_project_tabs_scene"
+    bl_context = "scene"
+
+
+class PLINTH_PT_project_tabs_material(_ProjectTabsPanel):
+    bl_idname = "PLINTH_PT_project_tabs_material"
+    bl_context = "material"
+
+
+class PLINTH_PT_project_tabs_data(_ProjectTabsPanel):
+    bl_idname = "PLINTH_PT_project_tabs_data"
+    bl_context = "data"
+
+
+class PLINTH_PT_project_tabs_world(_ProjectTabsPanel):
+    bl_idname = "PLINTH_PT_project_tabs_world"
+    bl_context = "world"
+
+
+class PLINTH_PT_project_tabs_render(_ProjectTabsPanel):
+    bl_idname = "PLINTH_PT_project_tabs_render"
+    bl_context = "render"
+
+
+class PLINTH_PT_project_tabs_output(_ProjectTabsPanel):
+    bl_idname = "PLINTH_PT_project_tabs_output"
+    bl_context = "output"
+
+
+PROJECT_TAB_PANELS: tuple[type[bpy.types.Panel], ...] = (
+    PLINTH_PT_project_tabs_object,
+    PLINTH_PT_project_tabs_scene,
+    PLINTH_PT_project_tabs_material,
+    PLINTH_PT_project_tabs_data,
+    PLINTH_PT_project_tabs_world,
+    PLINTH_PT_project_tabs_render,
+    PLINTH_PT_project_tabs_output,
+)
+
+_CLASSES: tuple[type, ...] = (PLINTH_PG_window, *PROJECT_TAB_PANELS)
 _WM_PROP = "plinth_ui"
 _MSGBUS_OWNER = object()
 

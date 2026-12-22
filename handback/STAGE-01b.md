@@ -520,3 +520,79 @@ restored.
    Stage 04's `probe_library.py` assertions and the catalog unit tests (see [Step B](#step-b--library-in-the-asset-browser)).
    `Plinth Lighting` is no longer registered as a second asset library for the same folder.
 2. Window height: 1440×900 points is clamped to 1440×829 on this display (PNGs are 2880×1658). Is that acceptable as "1440×900 or larger", or should screenshots be taken on a larger display?
+
+
+## ui-v3 KeyShot pass — fixed Outliner, tabs under it, Library tree + two thumbnail columns (22 Dec)
+
+Bryn's decision after the WIP screenshot: keep the Scene Outliner at the top of the Project
+column on every tab, but make the six Project tabs impossible to miss.
+
+**1. Outliner fixed at 30% on every tab.** `tools/make_startup.py` sets
+`OUTLINER_FRACTION = 0.30` (was 0.40) and `make startup` regenerated both `startup.blend`
+copies; `core/studio.py` now has the fixed `PROJECT_OUTLINER_FRACTION = 0.30` and the
+collapse / `screen.area_move` machinery (`outliner_column_height`, `outliner_move_delta`,
+`outliner_header_fallback`, `apply_outliner_size`, `outliner_target_height`,
+`_request_outliner_resize`, `draw_outliner_header`) is removed. 5.2.2 GUI log
+(`/tmp/stage01b_ks_shots.log`): `outliner_h 476 properties_h 1117 share 0.2988` on Scene,
+Lighting, Environment and Library — identical geometry on every tab. `test_04_startup.py`
+now asserts the 30% share; `tests/unit/test_ui3_project_column.py` was replaced with tests
+of the fixed layout (30% constant and generator, two rows of three at 340 pt, one row of six
+at >= 560 pt, no collapse/area_move code).
+
+**2. Six tabs directly under the Outliner, in the Properties area.** Studio hides Blender's
+Properties header/search row and vertical navigation bar (`ROLE_PROJECT` in
+`screen_contract.py`: `HEADER False`, `NAVIGATION_BAR False`, `show_region_header False`)
+and draws the tabs as the first panel of every Properties context
+(`PLINTH_PT_project_tabs_object/scene/material/data/world/render/output`, `bl_order -100`,
+`HIDE_HEADER`). No stock Properties or Outliner header is patched any more; `Open in Blender`
+and disabling the add-on restore the stock Properties header/nav bar
+(`screen_contract.restore_stock_region_flags`), so plain Blender and the stock UI are
+untouched. Every tab is an expanded-enum button with icon AND text label (`Scene, Material,
+Camera, Environment, Lighting, Image`); at the 1440x900 Project column they are laid out by
+`grid_flow(columns=3)` as two rows of three equal-width buttons with `scale_y = 1.4` (never
+truncated, never icon-only). Measured in 5.2.2 on all four shots: buttons span x 2220–2859
+of the 2204–2876 column (8 pt panel margin each side), each row 56 px (28 pt) tall vs ~20 pt
+normal; OCR reads all six labels on Scene, Lighting, Environment and Library. Blender 5.2's
+built-in active-context ID row (e.g. `Speaker Body`, `Backdrop – Clean white`) still sits
+directly above the tabs: it is drawn in the Properties region by Blender itself and is not a
+filterable Python panel (`PROPERTIES_PT_context` is C-side; unregistering
+`OBJECT_PT_context_object` does not remove it), so it is left as Blender's own context
+selector and the tabs are the first Plinth row under it.
+
+**3. Library: catalog tree plus two thumbnail columns at 1440x900.** The WIP catalog tree
+stays (ROLE_LIBRARY `TOOLS True`, `show_region_toolbar True`); the Library column is widened
+from 440 to 540 px (`LEFT_FRACTION = 540/1440`, Project 340 px, centre 560 px — centre is
+still wider than Library so the existing startup assertion holds). 5.2.2 geometry: Library
+1073 px wide with `TOOLS` 481 px (240 pt) and `WINDOW` 592 px (296 pt). `KS-library.png`
+shows the tree (`Plinth Finishes / All / Backplates / Environments / Lighting / Materials /
+Models / Unassigned`) and two thumbnail columns (OCR: Display Glow + LED White, Red
+Indicator + Warm White LED, Clear Glass + Frosted Glass, Lens Glass + Smoked Glass, Tinted
+Glass + Anodised Black).
+
+**Gate shots** (Blender 5.2.2 GUI, splash off, `--factory-startup --window-geometry 0 0 1440
+900`, throw-away `BLENDER_USER_RESOURCES=/tmp/plinth-ui3-final/user`, 2880x1658 px =
+1440x829 pt because this display clamps 900 pt; tool `tools/take_stage01b_ks_shots.py`, log
+`/tmp/stage01b_ks_shots.log` ends `STAGE01B_KS_SHOTS_OK`):
+
+- `handback/img/STAGE-01b/KS-scene.png` — Scene tab, part selected, Outliner 30%.
+- `handback/img/STAGE-01b/KS-lighting.png` — Lighting tab (Clean white preset), Outliner 30%.
+- `handback/img/STAGE-01b/KS-environment.png` — Environment tab (Clean white preset), Outliner 30%.
+- `handback/img/STAGE-01b/KS-library.png` — Materials, catalog tree + two thumbnail columns.
+
+**Tests (this pass)**
+
+- `make test-unit` (venv `PYTHON=.venv/bin/python`): `144 passed, 1 skipped` (OCP absent from
+  that interpreter); `ruff check addon importer_service tools tests` all checks passed,
+  `mypy addon importer_service` success, `reuse lint` compliant, notices check up to date.
+- `PLINTH_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender make test-blender`
+  (Bryn's 5.2.2, no worker python): `[plinth-suite] 39 passed, 18 failed` — the expected
+  5.2.6 version pin plus the CAD-worker tests (and the three lighting probes that import a
+  STEP fixture) failing with "Plinth's CAD worker is not installed"; all Studio UI tests
+  pass, including `test_12_screen_contract` and `test_13_project_tabs`.
+- `PLINTH_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender PLINTH_WORKER_PYTHON=/tmp/plinth-worker-venv/bin/python make test-blender`
+  (5.2.2 with worker): `[plinth-suite] 56 passed, 1 failed` — only `test_01_environment::test_blender_version_matches_tools_pin` (5.2.2 vs pinned 5.2.6, expected); every Studio UI test passes, including `test_12_screen_contract` and `test_13_project_tabs`.
+- Pinned Blender 5.2.6, `PLINTH_WORKER_PYTHON=/tmp/plinth-worker-venv/bin/python make test-blender`:
+  `[plinth-suite] 57 passed, 0 failed`.
+- 5.2.2 vs 5.2.6: the startup file committed here was generated with 5.2.2; the layout
+  values (30% Outliner, 540 px Library) and the Properties panel/header behaviour are the
+  same in both versions.

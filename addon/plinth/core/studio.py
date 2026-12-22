@@ -119,3 +119,29 @@ def assign_viewport_roles(rects: Sequence[tuple[float, float, float, float]]) ->
     roles[right_index] = ROLE_RIGHT
     roles[bottom_index] = ROLE_BOTTOM
     return roles
+
+
+# KeyShot layout (ui-v3): the Project column's Outliner (Scene tree) sits on top on every
+# Project tab at a fixed share of the column height; it never collapses. The six Project
+# tabs are the first row of the Properties area directly below it.
+PROJECT_OUTLINER_FRACTION = 0.30
+
+# The six tabs always show an icon and a text label. At the Studio 1440x900 Project column
+# width they do not fit in one row, so they are drawn as two rows of three (never truncated);
+# a wider user-resized column falls back to one row of six.
+PROJECT_TAB_ROWS: tuple[tuple[str, ...], ...] = (
+    ("SCENE", "MATERIAL", "CAMERA"),
+    ("ENVIRONMENT", "LIGHTING", "IMAGE"),
+)
+PROJECT_TAB_ONE_ROW_MIN_WIDTH_PT = 560.0
+
+
+def project_tab_rows(width_pt: float) -> tuple[tuple[str, ...], ...]:
+    """Return the Project tab rows that fit ``width_pt`` UI points without truncating labels.
+
+    Returns one tuple of all six tabs when the column is wide enough for one row
+    (:data:`PROJECT_TAB_ONE_ROW_MIN_WIDTH_PT`), otherwise two rows of three.
+    """
+    if float(width_pt) >= PROJECT_TAB_ONE_ROW_MIN_WIDTH_PT:
+        return (tuple(tab for row in PROJECT_TAB_ROWS for tab in row),)
+    return PROJECT_TAB_ROWS

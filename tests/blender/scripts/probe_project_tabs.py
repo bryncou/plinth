@@ -15,6 +15,7 @@ import importlib
 import json
 import math
 import sys
+from pathlib import Path
 
 import bpy
 
@@ -491,6 +492,176 @@ def main() -> None:
     assert environment_tab.PLINTH_PT_environments.poll(bpy.context) is True
     assert lighting_tab.PLINTH_PT_studio.poll(bpy.context) is True
     assert image_tab.PLINTH_PT_image_tone.poll(bpy.context) is True
+
+    # --- ui-v3 fixed Project layout: Outliner 30% on every tab, tabs under it ----------- #
+    from types import SimpleNamespace
+
+    shell = importlib.import_module(f"{module_name}.ui.studio_shell")
+    contract = importlib.import_module(f"{module_name}.ui.screen_contract")
+    outliner = next(
+        area for area in screen.areas if project_tabs.is_scene_outliner(screen, area)
+    )
+    properties = next(
+        area for area in screen.areas if project_tabs.is_project_area(screen, area)
+    )
+    assert outliner is not None and properties is not None, (outliner, properties)
+    assert outliner.type == "OUTLINER" and properties.type == "PROPERTIES"
+    assert project_tabs.is_scene_outliner(screen, properties) is False
+    assert project_tabs.is_project_area(screen, outliner) is False
+    # The Library placeholder on the same Studio screen (an OUTLINER in the headless startup
+    # file) is never mistaken for the Project column's Outliner.
+    library = contract.library_area(screen)
+    assert library is not None
+    assert project_tabs.is_scene_outliner(screen, library) is False
+    # Outliners outside Studio (the stock Layout workspace) are not the Project Outliner.
+    layout_screen = bpy.data.screens.get("Layout")
+    if layout_screen is not None:
+        for area in layout_screen.areas:
+            assert project_tabs.is_scene_outliner(layout_screen, area) is False
+
+    # Fixed layout: the Outliner keeps ~30% of the right column on every Project tab; it is
+    # never collapsed or resized (no screen.area_move anywhere in the module).
+    total = int(outliner.height) + int(properties.height)
+    assert total > 0
+    share = float(outliner.height) / float(total)
+    assert abs(share - 0.30) < 0.03, share
+    baseline = (int(outliner.height), int(properties.height), int(outliner.y))
+    for tab in ("SCENE", "MATERIAL", "CAMERA", "ENVIRONMENT", "LIGHTING", "IMAGE"):
+        _set_tab(wm, tab)
+        project_tabs.apply(bpy.context, tab)
+        assert (int(outliner.height), int(properties.height), int(outliner.y)) == baseline, tab
+    source = Path(project_tabs.__file__).read_text(encoding="utf-8")
+    for removed in (
+        "area_move",
+        "apply_outliner_size",
+        "outliner_target_height",
+        "_request_outliner_resize",
+        "draw_outliner_header",
+    ):
+        assert removed not in source, removed
+
+    # Studio hides Blender's Properties navigation/search row (header + vertical tab bar);
+    # the stock headers are not patched at all (plain Blender and Open in Blender keep them).
+    patched = [cls for cls, _original in shell._PATCHED_HEADERS]
+    assert not [
+        cls for cls in patched if getattr(cls, "bl_space_type", "") in {"PROPERTIES", "OUTLINER"}
+    ], "stock Properties/Outliner headers must not be patched"
+    table = contract.AREA_TABLE[contract.ROLE_PROJECT]
+    assert table["regions"]["HEADER"] is False
+    assert table["regions"]["NAVIGATION_BAR"] is False
+    assert table["space_flags"]["show_region_header"] is False
+    assert properties.spaces.active.show_region_header is False
+    visibility = contract.region_visibility(properties)
+    assert visibility.get("HEADER") is False, visibility
+    assert visibility.get("NAVIGATION_BAR") is False, visibility
+
+    # Seven Studio-only headerless first panels draw the tabs for every Properties context.
+    expected_contexts = {
+        "object",
+        "scene",
+        "material",
+        "data",
+        "world",
+        "render",
+        "output",
+    }
+    panel_contexts = set()
+    for panel in project_tabs.PROJECT_TAB_PANELS:
+        assert getattr(bpy.types, panel.__name__, None) is panel, panel
+        assert panel.is_registered, panel
+        assert issubclass(panel, bpy.types.Panel)
+        assert panel.bl_space_type == "PROPERTIES"
+        assert panel.bl_region_type == "WINDOW"
+        assert "HIDE_HEADER" in panel.bl_options
+        assert panel.bl_order < 0, panel.bl_order
+        panel_contexts.add(panel.bl_context)
+        assert panel.poll(bpy.context) is True, panel
+    assert panel_contexts == expected_contexts, panel_contexts
+
+    class _FakeRow:
+        def __init__(self) -> None:
+            self.calls: list[tuple[tuple, dict]] = []
+            self.scale_y = 1.0
+
+        def prop(self, *args, **kwargs) -> None:
+            self.calls.append((args, kwargs))
+
+    class _FakeFlow(_FakeRow):
+        pass
+
+    class _FakeLayout:
+        def __init__(self) -> None:
+            self.row_obj = _FakeRow()
+            self.flow_obj = _FakeFlow()
+            self.grid_kwargs: dict | None = None
+            self.scale_y = 1.0
+
+        def row(self, align: bool = False) -> _FakeRow:
+            return self.row_obj
+
+        def grid_flow(self, **kwargs) -> _FakeFlow:
+            self.grid_kwargs = kwargs
+            return self.flow_obj
+
+    scale = project_tabs._backing_scale(bpy.context)
+    context = SimpleNamespace(
+        screen=screen,
+        area=properties,
+        region=SimpleNamespace(width=int(340 * scale), height=800),
+        window_manager=wm,
+    )
+    layout = _FakeLayout()
+    project_tabs.draw_tab_row(layout, context)
+    assert layout.grid_kwargs is not None, "narrow column must use the two-row grid"
+    assert layout.grid_kwargs.get("columns") == 3, layout.grid_kwargs
+    assert layout.grid_kwargs.get("even_columns") is True, layout.grid_kwargs
+    assert layout.flow_obj.scale_y == project_tabs.TAB_ROW_SCALE_Y > 1.2
+    assert layout.flow_obj.calls, "tab grid did not draw the Project tab enum"
+    (prop_args, prop_kwargs) = layout.flow_obj.calls[0]
+    assert prop_args[1] == "project_tab", prop_args
+    assert prop_kwargs.get("expand") is True, prop_kwargs
+    assert "icon_only" not in prop_kwargs, prop_kwargs
+    assert not layout.row_obj.calls
+    # Every enum item carries both a text label and an icon; none is truncated or icon-only.
+    expected_labels = {
+        "SCENE": "Scene",
+        "MATERIAL": "Material",
+        "CAMERA": "Camera",
+        "ENVIRONMENT": "Environment",
+        "LIGHTING": "Lighting",
+        "IMAGE": "Image",
+    }
+    assert project_tabs._TAB_LABELS == expected_labels
+    for tab, label in expected_labels.items():
+        assert label in [item[1] for item in project_tabs._TAB_ITEMS]
+        assert project_tabs._TAB_ICONS[tab] in valid_icons, tab
+    # A wide column gets one full-width row of all six tabs.
+    wide_context = SimpleNamespace(
+        screen=screen,
+        area=properties,
+        region=SimpleNamespace(width=int(700 * scale), height=800),
+        window_manager=wm,
+    )
+    wide = _FakeLayout()
+    project_tabs.draw_tab_row(wide, wide_context)
+    assert wide.grid_kwargs is None
+    assert wide.row_obj.scale_y == project_tabs.TAB_ROW_SCALE_Y > 1.2
+    assert wide.row_obj.calls
+    (wide_args, wide_kwargs) = wide.row_obj.calls[0]
+    assert wide_args[1] == "project_tab" and wide_kwargs.get("expand") is True
+    assert "icon_only" not in wide_kwargs
+    # Studio-only: Open in Blender restores the stock Properties header/nav row and hides
+    # the Plinth tab panels; Back to Studio hides them again and brings the tabs back.
+    assert bpy.ops.plinth.open_in_blender() == {"FINISHED"}
+    assert properties.spaces.active.show_region_header is True
+    assert contract.region_visibility(properties).get("HEADER") is True
+    for panel in project_tabs.PROJECT_TAB_PANELS:
+        assert panel.poll(bpy.context) is False, panel
+    assert bpy.ops.plinth.back_to_studio() == {"FINISHED"}
+    assert properties.spaces.active.show_region_header is False
+    assert contract.region_visibility(properties).get("HEADER") is False
+    for panel in project_tabs.PROJECT_TAB_PANELS:
+        assert panel.poll(bpy.context) is True, panel
 
     print("PROJECT_TABS_OK", flush=True)
 

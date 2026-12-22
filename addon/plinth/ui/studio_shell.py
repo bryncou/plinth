@@ -19,7 +19,6 @@ from . import (
     finish_inspector,
     lighting_gizmo,
     panel_whitelist,
-    project_tabs,
     screen_contract,
     studio_draw,
     surround,
@@ -378,13 +377,6 @@ _UISTUDIO_CLASSES: tuple[type[Any], ...] = (
 _PATCHED_HEADERS: list[tuple[type, Any]] = []
 
 
-def _make_properties_header_draw(original_draw):
-    def draw(self, context):
-        project_tabs.draw_properties_header(self, context, original_draw)
-
-    return draw
-
-
 # Blender's own whitelisted Properties panels, relabelled / ordered while Studio is active.
 # Blender copies ``bl_label`` and ``bl_order`` into the C panel type when a class is
 # registered, so an already-registered stock panel is unregistered and registered again with
@@ -565,14 +557,6 @@ def _patch_stock_headers() -> None:
     if display_panel is not None:
         _PATCHED_HEADERS.append((display_panel, display_panel.draw))
         display_panel.draw = asset_browser.make_filebrowser_display_draw(display_panel.draw)
-    # Properties header: the six Plinth Project tabs replace Blender's breadcrumb in the
-    # Studio Project column only; every other Properties editor keeps its own header.
-    for cls in bl_app_override.class_filter(bpy.types.Header, bl_space_type="PROPERTIES"):
-        if cls.__name__.startswith("PLINTH_"):
-            continue
-        original_draw = cls.draw
-        _PATCHED_HEADERS.append((cls, original_draw))
-        cls.draw = _make_properties_header_draw(original_draw)
 
 
 def _restore_stock_headers() -> None:
@@ -1214,6 +1198,10 @@ def unregister_template_ui() -> None:
         pass
     _restore_viewport_info()
     try:
+        screen_contract.restore_stock_region_flags()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         _teardown_studio_ui()
     finally:
         try:
@@ -1241,6 +1229,10 @@ def set_studio_mode(active: bool, context=None) -> None:
         if not _TEMPLATE_ACTIVE or not _STUDIO_MODE:
             return
         _STUDIO_MODE = False
+        try:
+            screen_contract.restore_stock_region_flags()
+        except Exception:  # noqa: BLE001
+            pass
         _teardown_studio_ui()
         apply_blender_viewports(context)
         try:

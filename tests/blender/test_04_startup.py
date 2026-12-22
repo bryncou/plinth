@@ -215,14 +215,14 @@ def test_committed_startup_has_studio_shell_sample_scene_and_defaults() -> None:
     assert project["context"] == "SCENE"
     assert project["use_pin_id"] is False
     assert project["x"] > center["x"]
-    # Scene Outliner: right column top, View Layer mode, 35% of the right column height.
+    # Scene Outliner: right column top, View Layer mode, 30% of the right column height.
     assert scene["show_region_header"] is True
     assert scene["display_mode"] == "VIEW_LAYER"
     assert scene["x"] == project["x"]
     assert scene["y"] > project["y"]
     assert scene["height"] < project["height"]
     top_share = scene["height"] / float(scene["height"] + project["height"])
-    assert abs(top_share - 0.35) < 0.03, top_share
+    assert abs(top_share - 0.30) < 0.03, top_share
 
 
 def test_regenerating_startup_is_deterministic_and_matches_committed() -> None:

@@ -8,8 +8,9 @@ Run inside headless Blender::
     blender -b --factory-startup --python tools/make_startup.py
 
 The generated file is the Stage 01b Studio shell: a top bar plus a left Library area, one
-centre 3D Viewport (the only ``VIEW_3D``), a right column with the Scene Outliner on top (35%
-height) and the Project Properties editor below it; one workspace and screen named "Studio"; a
+centre 3D Viewport (the only ``VIEW_3D``), a right column with the Scene Outliner on top (30%
+height, fixed on every tab) and the Project Properties editor below it; one workspace and
+screen named "Studio"; a
 generated sample product (rounded-box speaker with a cylinder driver) and camera; Cycles
 rendered shading, OIDN denoising, adaptive sampling, 1024 viewport samples, Khronos PBR
 Neutral, EV 0, metric millimetres; and Blender's bundled CC0 ``studiolights/world/studio.exr``
@@ -47,11 +48,14 @@ SEED_FILE = Path(__file__).resolve().parent / "startup_seed.blend"
 LAYOUT_ASSET = ADDON_DIR / "plinth" / "assets" / "factory_layout.blend"
 TEMPLATE_NAME = "Studio"
 
-# Spec §1 default widths at 1440 px: Library 300 px, Project 340 px, centre takes the rest.
-LEFT_FRACTION = 300.0 / 1440.0
+# Default widths at 1440 px: Library 540 px, Project 340 px, centre takes the rest. KeyShot
+# gap G4: the Library shows the Asset Browser catalog tree (~240 pt) plus at least two
+# thumbnail columns at 1440x900, so it is wider than the original 300 px.
+LEFT_FRACTION = 540.0 / 1440.0
 RIGHT_FRACTION = 340.0 / 1440.0
-# The Outliner is the top 35% of the right column; Properties gets the lower 65%.
-OUTLINER_FRACTION = 0.35
+# KeyShot layout (ui-v3): the Project column's Outliner (Scene tree) keeps a fixed 30% of the
+# right column on every Project tab; Properties gets the lower 70%.
+OUTLINER_FRACTION = 0.30
 
 SAMPLE_BODY_SIZE = (0.12, 0.08, 0.18)
 SAMPLE_BODY_CENTRE_Z = SAMPLE_BODY_SIZE[2] / 2.0

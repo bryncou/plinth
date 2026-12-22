@@ -146,19 +146,19 @@ AREA_TABLE: dict[str, dict] = {
     ROLE_LIBRARY: {
         "ui_type": "ASSETS",
         "space_type": "FILE_BROWSER",
-        # The left catalog tree (TOOLS) is hidden by default so the 300 px Library column
-        # shows the thumbnail grid with full names (PM review 01b v3 Step A, item 1);
-        # Blender's own Catalog toggle in the header can still open it.
+        # KeyShot gap G4: the catalog tree (TOOLS) is shown so asset families are browsable
+        # (Materials > Architectural, Glass, Metal, Plastic ...); the 540 px Library column
+        # leaves room for the tree plus at least two thumbnail columns at 1440x900.
         "regions": {
             "HEADER": True,
-            "TOOLS": False,
+            "TOOLS": True,
             "WINDOW": True,
             "UI": False,
             "TOOL_PROPS": False,
         },
         "space_flags": {
             "show_region_header": True,
-            "show_region_toolbar": False,
+            "show_region_toolbar": True,
             "show_region_ui": False,
             "show_region_tool_props": False,
         },
@@ -215,8 +215,11 @@ AREA_TABLE: dict[str, dict] = {
     },
     ROLE_PROJECT: {
         "ui_type": "PROPERTIES",
-        "regions": {"HEADER": True, "WINDOW": True, "NAVIGATION_BAR": False},
-        "space_flags": {"show_region_header": True},
+        # Studio only: the stock Properties navigation/search row (header) and vertical tab
+        # bar are hidden so the six Project tabs can be drawn as the first thing in the
+        # region, directly under the fixed-height Outliner. Stock Blender keeps both.
+        "regions": {"HEADER": False, "WINDOW": True, "NAVIGATION_BAR": False},
+        "space_flags": {"show_region_header": False},
         "settings": {},
     },
 }
@@ -696,6 +699,48 @@ def _hide_navigation_bar(screen, area) -> None:
             _NAV_BAR_HIDDEN.add(name)
     except Exception:  # noqa: BLE001
         pass
+
+
+def restore_stock_region_flags(screens=None) -> None:
+    """Put Blender's stock Properties header/nav bar back when leaving Studio.
+
+    Studio hides the Properties header and NAVIGATION_BAR so the six Project tabs can draw as
+    the first thing in the region; leaving Studio (Open in Blender, disabling the add-on)
+    restores both, so stock Blender is untouched outside Plinth/Studio.
+    """
+    targets = list(screens) if screens is not None else _studio_screens()
+    for target in targets:
+        for area in _non_bar_areas(target):
+            if area_role(target, area) != ROLE_PROJECT:
+                continue
+            space = getattr(area.spaces, "active", None)
+            if space is None or getattr(space, "type", "") != "PROPERTIES":
+                continue
+            try:
+                _apply_region_flag(target, area, space, "show_region_header", True)
+            except Exception:  # noqa: BLE001
+                pass
+            name = getattr(target, "name", "")
+            if name in _NAV_BAR_HIDDEN:
+                try:
+                    region = next(
+                        (item for item in area.regions if item.type == "NAVIGATION_BAR"), None
+                    )
+                    if region is not None:
+                        window = _window_for_screen(target)
+                        override = {"screen": target, "area": area, "region": region}
+                        if window is not None:
+                            override["window"] = window
+                        with bpy.context.temp_override(**override):
+                            result = bpy.ops.screen.region_toggle(region_type="NAVIGATION_BAR")
+                        if result == {"FINISHED"}:
+                            _NAV_BAR_HIDDEN.discard(name)
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                area.tag_redraw()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def _params_need_update(space, params) -> bool:
