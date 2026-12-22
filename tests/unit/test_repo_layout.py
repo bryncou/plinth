@@ -80,6 +80,8 @@ REQUIRED_FILES = [
     "README.md",
     "requirements-dev.txt",
     ".github/workflows/ci.yml",
+    ".github/workflows/mac.yml",
+    ".github/workflows/tests.yml",
     ".gitignore",
 ]
 

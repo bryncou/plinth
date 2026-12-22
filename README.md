@@ -121,4 +121,5 @@ and `tools/render_lighting.py`.
 
 Read `docs/CONVENTIONS.md` and `docs/REUSE.md` first. Every stage ends with a handback from
 `docs/HANDBACK_TEMPLATE.md`, `make lint` and `make test` green, and CI green on Ubuntu, Windows
-and macOS (arm64) with CPU rendering only.
+and macOS (arm64) with CPU rendering only. Pull requests run Ubuntu and Windows; the separate
+`Mac` workflow runs on `main`, nightly, and on demand for any branch from the Actions tab.
