@@ -187,6 +187,7 @@ def test_rounded_edges_highlight_band_shared_material_and_removal() -> None:
     assert rounded["quality_samples"] == {"draft": 4, "standard": 8, "high": 16}, rounded
     assert rounded["removed_restores_links"] is True, rounded
     assert rounded["finish_group_node_removed"] is True, rounded
+    assert set(rounded["minimum_angle_change_255"]) == {"0", "30", "80"}, rounded
     assert rounded["nodes_after"] == [
         "Bump",
         "Material Output",
@@ -273,7 +274,10 @@ def test_stage05b_is_native_and_renders_the_same_in_stock_blender() -> None:
         )
         for link in (
             ["Compat Bump", "Normal", "Plinth Rounded Edges", "Normal"],
-            ["Plinth Rounded Edges", "Normal", "Principled BSDF", "Normal"],
+            ["Plinth Rounded Edges", "Normal", "Plinth Rounded Edges Mix", "B"],
+            ["Compat Bump", "Normal", "Plinth Rounded Edges Mix", "A"],
+            ["Plinth Rounded Edges Mix", "Result", "Principled BSDF", "Normal"],
+            ["Plinth Rounded Edges Angle", "Keep", "Plinth Rounded Edges Mix", "Factor"],
             ["Plinth Rounded Edges Radius", "Factor", "Plinth Rounded Edges", "Radius"],
             ["Compat Bump Noise", "Factor", "Compat Bump", "Height"],
         ):

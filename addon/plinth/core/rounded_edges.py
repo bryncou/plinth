@@ -8,7 +8,10 @@ internal value the material's Attribute node reads). Each material that has a BS
 one idempotent node named ``Plinth Rounded Edges``:
 
     Attribute (type Object, name plinth_round_m) -> Factor -> Bevel Radius
-    existing bump/normal source -> Bevel Normal -> BSDF Normal
+    existing bump/normal source -> Bevel Normal -> Mix -> BSDF Normal
+
+The Mix keeps the unrounded normal at edges shallower than the part's minimum edge angle
+(``plinth_round_min_angle``), as decided by the ``Plinth Edge Angle`` node group.
 
 The Attribute node reads the rendered object's own property, so two parts sharing one
 material render with different radii. The Bevel node's ``samples`` come from the Quality
@@ -20,6 +23,7 @@ Pure Python only (no ``bpy``): quality and unit rules are unit-tested without Bl
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 
 from . import units
@@ -27,15 +31,26 @@ from . import units
 NODE_NAME = "Plinth Rounded Edges"
 ATTRIBUTE_NODE_NAME = "Plinth Rounded Edges Radius"
 ATTRIBUTE_NAME = "plinth_round_m"
+ANGLE_ATTRIBUTE_NODE_NAME = "Plinth Rounded Edges Minimum Angle"
+ANGLE_ATTRIBUTE_NAME = "plinth_round_min_angle"
+# Node group that decides, per shading point, whether the nearest edge is sharp enough.
+ANGLE_GROUP_NAME = "Plinth Edge Angle"
+ANGLE_NODE_NAME = "Plinth Rounded Edges Angle"
+SURFACE_NODE_NAME = "Plinth Rounded Edges Surface"
+MIX_NODE_NAME = "Plinth Rounded Edges Mix"
 
 KEY_ROUND_MM = "plinth_round_mm"
 KEY_ROUND_M = "plinth_round_m"
 KEY_ROUND_QUALITY = "plinth_round_quality"
 KEY_ROUND_LAST_MM = "plinth_round_last_mm"
+# Radians, as the material's Attribute node reads it. A part without it rounds every edge.
+KEY_ROUND_MIN_ANGLE = ANGLE_ATTRIBUTE_NAME
 
 DEFAULT_RADIUS_MM = 1.0
 RADIUS_MM_MIN = 0.0
 RADIUS_MM_MAX = 1000.0
+DEFAULT_MIN_ANGLE = math.radians(30.0)
+MIN_ANGLE_MAX = math.radians(90.0)
 
 QUALITY_DRAFT = "draft"
 QUALITY_STANDARD = "standard"
@@ -53,6 +68,11 @@ QUALITY_SAMPLES: dict[str, int] = {
     QUALITY_STANDARD: 8,
     QUALITY_HIGH: 16,
 }
+
+
+def mix_node_name(index: int) -> str:
+    """Name of the Mix node behind the Nth Bevel node."""
+    return MIX_NODE_NAME if index <= 0 else f"{MIX_NODE_NAME} {index + 1}"
 
 
 def bevel_node_name(index: int) -> str:
@@ -104,6 +124,11 @@ def combined_samples(qualities: Iterable[str]) -> int:
 def clamp_radius_mm(radius_mm: float) -> float:
     """Clamp a rounded-edge radius in millimetres to the supported range."""
     return max(RADIUS_MM_MIN, min(RADIUS_MM_MAX, float(radius_mm)))
+
+
+def clamp_min_angle(angle: float) -> float:
+    """Clamp a minimum edge angle in radians to 0-90 degrees."""
+    return max(0.0, min(MIN_ANGLE_MAX, float(angle)))
 
 
 def radius_m(radius_mm: float) -> float:

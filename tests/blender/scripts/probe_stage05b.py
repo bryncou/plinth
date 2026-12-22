@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -1123,7 +1124,7 @@ def check_rounded_edges(temp: Path, mods) -> None:
     bsdf_links = [
         (link.from_node.name, link.from_socket.name) for link in bsdf.inputs["Normal"].links
     ]
-    assert bsdf_links == [(core.NODE_NAME, "Normal")], bsdf_links
+    assert bsdf_links == [(core.MIX_NODE_NAME, "Result")], bsdf_links
 
     links_after_first = _tree_links(tree)
     rounded.sync_all_rounded_edges(scene)
@@ -1256,12 +1257,15 @@ def check_rounded_edges(temp: Path, mods) -> None:
     assert core.NODE_NAME in finish_group.nodes, _node_names(finish_group)
     assert finish_group.nodes[core.NODE_NAME].samples == 16
     assert [link.from_node.name for link in finish_bsdf.inputs["Normal"].links] == [
-        core.NODE_NAME
+        core.MIX_NODE_NAME
     ]
     rounded.set_part_rounding(cube_c, radius_mm=0.0)
     assert core.NODE_NAME not in finish_group.nodes, _node_names(finish_group)
     assert core.ATTRIBUTE_NODE_NAME not in finish_group.nodes
-    assert all(link.from_node.name != core.NODE_NAME for link in finish_bsdf.inputs["Normal"].links)
+    assert not any(
+        link.from_node.name.startswith(core.NODE_NAME)
+        for link in finish_bsdf.inputs["Normal"].links
+    )
 
     # --- Clearcoat over flakes: the coat is rounded by its own smooth Bevel --
     paint_group = finish.ensure_finish_type_group("metallic_paint")
@@ -1272,8 +1276,14 @@ def check_rounded_edges(temp: Path, mods) -> None:
     )
     rounded.set_part_rounding(cube_c, radius_mm=1.0)
     rounded.sync_all_rounded_edges(scene)
-    base_bevel = paint_bsdf.inputs["Normal"].links[0].from_node
-    coat_bevel = paint_bsdf.inputs["Coat Normal"].links[0].from_node
+    base_bevel, coat_bevel = (
+        next(
+            socket.links[0].from_node
+            for socket in paint_bsdf.inputs[name].links[0].from_node.inputs
+            if socket.identifier == "B_Vector"
+        )
+        for name in ("Normal", "Coat Normal")
+    )
     assert base_bevel.name == core.NODE_NAME, base_bevel.name
     assert coat_bevel.name == core.bevel_node_name(1), coat_bevel.name
     assert base_bevel.inputs["Normal"].is_linked and not coat_bevel.inputs["Normal"].is_linked
@@ -1298,10 +1308,13 @@ def check_rounded_edges(temp: Path, mods) -> None:
     props.on = True
     props.radius_mm = 2.5
     props.quality = "high"
+    assert abs(props.min_angle - core.DEFAULT_MIN_ANGLE) < 1e-6, "new parts start at 30 degrees"
+    props.min_angle = 0.75
     for cube in (cube_a, cube_b):
         info = rounded.part_info(cube)
         assert info["on"] and abs(info["radius_mm"] - 2.5) < 1e-6, info
         assert info["quality"] == "high", info
+        assert abs(cube[core.KEY_ROUND_MIN_ANGLE] - 0.75) < 1e-6
     assert tree.nodes[core.NODE_NAME].samples == 16
     props.on = False
     assert core.NODE_NAME not in tree.nodes
@@ -1322,6 +1335,67 @@ def check_rounded_edges(temp: Path, mods) -> None:
 
 
 # ---------------------------------------------------------------------------
+
+
+def check_minimum_edge_angle(temp: Path, mods) -> None:
+    """Folds of 20 and 60 degrees, up and down: only those past the minimum angle change."""
+    rounded = mods["round"]
+    scene = _reset()
+    folds = (20, -20, 60, -60)
+    segment = 0.006
+    profile = [(0.0, 0.0), (segment, 0.0)]
+    heading = 0.0
+    for fold in folds:
+        heading += math.radians(fold)
+        x, z = profile[-1]
+        profile.append((x + segment * math.cos(heading), z - segment * math.sin(heading)))
+    vertices = [(x, y, z) for x, z in profile for y in (-0.01, 0.01)]
+    faces = [(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1) for i in range(len(profile) - 1)]
+    mesh = bpy.data.meshes.new("Folds")
+    mesh.from_pydata(vertices, [], faces)
+    if mesh.polygons[0].normal.z < 0.0:
+        mesh.flip_normals()
+    part = bpy.data.objects.new("Folds", mesh)
+    scene.collection.objects.link(part)
+    material = bpy.data.materials.new("Folds")
+    material.use_nodes = True
+    mesh.materials.append(material)
+    length = profile[-1][0]
+    camera = _ortho_camera(scene, location=(length / 2.0, 0.0, 0.1), ortho_scale=length)
+    camera.data.clip_start = 0.001
+    _world(scene, (0.05, 0.05, 0.05))
+    _area_light(scene, (-0.05, -0.02, 0.08), (length / 2.0, 0.0, 0.0), energy=0.03, size=0.02)
+    width = 192
+
+    def changes(off, on) -> list[float]:
+        """Mean change around each fold, in 1/255."""
+        values = []
+        for x, _z in profile[1:-1]:
+            centre = int(x / length * width)
+            total = [
+                abs(_lum(_rgb_at(off, y * width + px)) - _lum(_rgb_at(on, y * width + px)))
+                for y in range(80, 112)
+                for px in range(centre - 6, centre + 6)
+            ]
+            values.append(round(_mean(total) * 255.0, 3))
+        return values
+
+    def shot(name: str) -> list[float]:
+        return _render(scene, temp / f"{name}.png", size=width, samples=16)
+
+    off = shot("angle_off")
+    result = {}
+    for degrees in (0, 30, 80):
+        rounded.set_part_rounding(part, radius_mm=1.0, min_angle=math.radians(degrees))
+        result[str(degrees)] = changes(off, shot(f"angle_{degrees}"))
+    assert all(value > 0.3 for value in result["0"]), result
+    assert max(result["30"][:2]) < 0.02, result
+    assert all(
+        abs(kept - full) < 0.05 * full
+        for kept, full in zip(result["30"][2:], result["0"][2:], strict=True)
+    ), result
+    assert max(result["80"]) < 0.02, result
+    METRICS["rounded_edges"]["minimum_angle_change_255"] = result
 
 
 def check_rounded_edges_in_studio(mods) -> None:
@@ -1361,6 +1435,7 @@ def main() -> int:
         check_plinth_image_wiring(mods)
         check_plinth_image_renders(temp, mods)
         check_rounded_edges(temp, mods)
+        check_minimum_edge_angle(temp, mods)
         check_rounded_edges_in_studio(mods)
         assert _count_drivers() == 0, _count_drivers()
     print("STAGE05B_METRICS " + json.dumps(METRICS, sort_keys=True), flush=True)
