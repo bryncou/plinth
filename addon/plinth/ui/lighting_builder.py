@@ -61,6 +61,9 @@ LEGACY_GROUND_OBJECT_NAME = "Ground"
 # Legacy Stage 05 keys the migration reads once to carry ground settings over.
 LEGACY_GROUND_CYCLORAMA_KEY = "plinth_ground_cyclorama"
 LEGACY_GROUND_COLOUR_KEY = "plinth_ground_colour"
+# The sample startup scene ships with a 5 m studio floor mesh. It is scenery, not a
+# product part: framing and rig scaling must never measure it as part of the model.
+BACKDROP_FLOOR_NAME = "Backdrop Floor"
 LIGHTMIX_OUTPUT_DIR = "//lightmix/"
 
 
@@ -119,6 +122,18 @@ def _is_rig_object(obj) -> bool:
         return False
 
 
+def is_model_mesh(obj) -> bool:
+    """True for a visible product mesh: never rig, ground planes, backdrop floor or lights."""
+    if getattr(obj, "type", "") != "MESH":
+        return False
+    try:
+        if _is_rig_object(obj):
+            return False
+    except Exception:  # noqa: BLE001
+        pass
+    return getattr(obj, "name", "") not in {GROUND_OBJECT_NAME, BACKDROP_FLOOR_NAME}
+
+
 def model_mesh_objects(scene) -> list:
     """Return the product mesh objects of a scene (everything except the rig)."""
     objects = []
@@ -127,11 +142,8 @@ def model_mesh_objects(scene) -> list:
     except Exception:  # noqa: BLE001
         candidates = []
     for obj in candidates:
-        if getattr(obj, "type", "") != "MESH":
-            continue
-        if _is_rig_object(obj) or obj.name == GROUND_OBJECT_NAME:
-            continue
-        objects.append(obj)
+        if is_model_mesh(obj):
+            objects.append(obj)
     return objects
 
 
@@ -1502,6 +1514,12 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
     )
     try:
         plinth_props.ensure_scene_metadata(scene)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import camera_builder
+
+        camera_builder.ensure_free_camera(scene, context=context)
     except Exception:  # noqa: BLE001
         pass
     frame = frame_model_in_viewports(context)

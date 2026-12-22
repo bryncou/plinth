@@ -13,6 +13,8 @@ from typing import Any
 import bpy
 
 from . import (
+    camera_inspector,
+    camera_ops,
     drops,
     file_compat,
     file_ops,
@@ -63,6 +65,7 @@ classes: tuple[type[Any], ...] = (
     *lighting_ops.lighting_operator_classes,
     *image_rig.image_operator_classes,
     *rounded_edges.rounded_edges_operator_classes,
+    *camera_ops.camera_operator_classes,
     *finish_inspector.inspector_operator_classes,
     *finish_rules.finish_rules_operator_classes,
     *drops.drops_operator_classes,
@@ -88,6 +91,8 @@ def register() -> None:
     drops.register_keymaps()
     lighting_ops.register()
     lighting_inspector.register()
+    camera_ops.register()
+    camera_inspector.register()
 
 
 def unregister() -> None:
@@ -100,6 +105,8 @@ def unregister() -> None:
     import_ops.unregister_menu()
     file_ops.unregister_menu()
     file_compat.unregister_hooks()
+    camera_inspector.unregister()
+    camera_ops.unregister()
     lighting_inspector.unregister()
     lighting_ops.unregister()
     shell = sys.modules.get(f"{__name__}.studio_shell")

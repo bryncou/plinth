@@ -116,6 +116,8 @@ class InspectorModel:
     can_make_unique: bool = False
     note: str = ""
     open_graph: bool = False
+    action_buttons: tuple[tuple[str, str], ...] = ()
+    full_buttons: tuple[tuple[str, str], ...] = ()
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -290,6 +292,29 @@ def layout(
                 add(ITEM_CONTROL, control.key, ROW_HEIGHT * scale, control.text, control)
     y += SECTION_GAP * scale
     button_w = (w - ROW_GAP * scale) * 0.5
+    for key, label in model.full_buttons:
+        add(ITEM_BUTTON, key, BUTTON_HEIGHT * scale, label)
+    pending = list(model.action_buttons)
+    while len(pending) >= 2:
+        (left_key, left_label) = pending.pop(0)
+        (right_key, right_label) = pending.pop(0)
+        if y + BUTTON_HEIGHT * scale <= bottom:
+            items.append(
+                InspectorItem(
+                    ITEM_BUTTON, left_key, (x, y, button_w, BUTTON_HEIGHT * scale), left_label
+                )
+            )
+            items.append(
+                InspectorItem(
+                    ITEM_BUTTON,
+                    right_key,
+                    (x + button_w + ROW_GAP * scale, y, button_w, BUTTON_HEIGHT * scale),
+                    right_label,
+                )
+            )
+            y += BUTTON_HEIGHT * scale + ROW_GAP * scale
+    for key, label in pending:
+        add(ITEM_BUTTON, key, BUTTON_HEIGHT * scale, label)
     if model.open_graph and model.can_make_unique:
         if y + BUTTON_HEIGHT * scale <= bottom:
             items.append(

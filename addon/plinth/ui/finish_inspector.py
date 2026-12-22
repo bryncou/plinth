@@ -182,8 +182,10 @@ def build_model(context, material=None) -> inspector_core.InspectorModel:
     heading = studio_core.inspector_heading(object_name, object_type)
     section = section_for(object_type)
     if obj is None or object_type != "MESH":
-        from . import lighting_inspector
+        from . import camera_inspector, lighting_inspector
 
+        if obj is not None and object_type == "CAMERA":
+            return camera_inspector.build_model(context, obj)
         return lighting_inspector.build_model(context, obj)
     if material is None:
         material = active_material(context)
@@ -716,8 +718,13 @@ def popup_choice_menu(context, item) -> bool:
 
 def activate_item(context, item) -> bool:
     """Perform the click action for one Inspector item (toggles, menus, buttons)."""
-    from . import lighting_inspector
+    from . import camera_inspector, lighting_inspector
 
+    if camera_inspector.is_camera_item(item):
+        if camera_inspector.activate_item(context, item):
+            _redraw_areas(context)
+            return True
+        return False
     material = active_material(context)
     if item.kind == inspector_core.ITEM_CONTROL and lighting_inspector.is_lighting_control(item):
         if lighting_inspector.activate_item(context, item):
@@ -757,8 +764,10 @@ def drag_slider(context, item, pointer_x: float) -> float:
     control = item.control
     if control is None:
         return 0.0
-    from . import lighting_inspector
+    from . import camera_inspector, lighting_inspector
 
+    if camera_inspector.is_camera_key(str(control.key)):
+        return camera_inspector.drag_slider(context, item, pointer_x)
     if lighting_inspector.is_lighting_key(str(control.key)):
         return lighting_inspector.drag_slider(context, item, pointer_x)
     fraction = inspector_core.slider_fraction_at(item, pointer_x)
