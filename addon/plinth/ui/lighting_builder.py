@@ -1415,7 +1415,8 @@ def set_lightmix_gains(scene, gains: dict[str, float]):
 # Replacing and applying a rig
 
 
-def _remove_old_light_groups(scene) -> None:
+def remove_light_groups(scene) -> None:
+    """Remove the light groups of the active rig from the scene's view layers."""
     names = light_group_names(scene)
     if not names:
         return
@@ -1434,7 +1435,7 @@ def _remove_old_light_groups(scene) -> None:
 
 def remove_existing_rig(scene) -> None:
     """Remove the previous Plinth rig (Softboxes, Ground, rig collection, LightMix)."""
-    _remove_old_light_groups(scene)
+    remove_light_groups(scene)
     tree = bpy.data.node_groups.get(LIGHTMIX_TREE_NAME)
     try:
         if scene.compositing_node_group is tree:

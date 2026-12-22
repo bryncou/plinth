@@ -45,6 +45,7 @@ from . import (
     rounded_edges,
     scene_tab,
     screen_contract,
+    setups,
     surround,
 )
 from .studio_ops import studio_operator_classes
@@ -115,6 +116,7 @@ def register() -> None:
     lighting_tab.register()
     image_styles.register()
     image_tab.register()
+    setups.register()
     project_tabs.register()
     screen_contract.register()
     from . import studio_shell
@@ -130,6 +132,7 @@ def unregister() -> None:
     finish_menus.detach()
     drop_adapter.unregister()
     project_tabs.unregister()
+    setups.unregister()
     rounded_edges.unregister()
     scene_tab.unregister()
     model_sets.unregister()

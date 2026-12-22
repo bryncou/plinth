@@ -204,12 +204,20 @@ def select_style(scene: Any, index: int) -> None:
     write_look(scene, core.load_look(settings.styles[index].look))
 
 
-def add_style(scene: Any, *, copy_active: bool) -> Any:
-    """Add a style and make it active: standard settings, or a copy of the active style."""
+def ensure_style(scene: Any) -> Any:
+    """The active style; the scene's own settings become the first one when there is none."""
     settings = scene.plinth_image_styles
     if not settings.styles:
         settings.styles.add().name = core.DEFAULT_STYLE_NAME
         settings.active = 0
+        _store_active(scene)
+    return active_style(scene)
+
+
+def add_style(scene: Any, *, copy_active: bool) -> Any:
+    """Add a style and make it active: standard settings, or a copy of the active style."""
+    settings = scene.plinth_image_styles
+    ensure_style(scene)
     _store_active(scene)
     source = active_style(scene)
     wanted = source.name if copy_active and source is not None else f"{core.NEW_STYLE_NAME} 1"
@@ -285,6 +293,8 @@ class PLINTH_PG_image_style(bpy.types.PropertyGroup):
         update=_lock_changed,
     )
     look: bpy.props.StringProperty()  # type: ignore[valid-type]
+    # Set when a saved setup uses this style, so renaming it doesn't break the setup.
+    uid: bpy.props.StringProperty()  # type: ignore[valid-type]
 
 
 class PLINTH_PG_image_styles(bpy.types.PropertyGroup):
