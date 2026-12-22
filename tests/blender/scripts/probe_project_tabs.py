@@ -369,12 +369,10 @@ def main() -> None:
         core_lighting.GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.8, 0.8, 0.8),
             roughness=0.35,
             reflections=0.35,
             shadows=True,
             shadow_strength=1.0,
-            cyclorama=False,
         ),
     )
     assert environment_tab.ground_object(scene) == ground

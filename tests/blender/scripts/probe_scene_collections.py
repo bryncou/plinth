@@ -96,7 +96,9 @@ def _check_preset_creates_studio(lighting_builder) -> None:
     assert bpy.ops.plinth.apply_studio_preset(preset_id="clean_white") == {"FINISHED"}
     roots = _scene_roots(scene)
     assert "Studio" in roots, roots
-    assert "Model" not in roots and "Cameras" not in roots, roots
+    # Stage 05c: applying a preset also creates the Studio's Free Camera, which lives in
+    # the Cameras collection; the Model collection still only appears on import.
+    assert "Model" not in roots, roots
     studio = bpy.data.collections["Studio"]
     assert studio.name in scene.collection.children
     rigs = [
@@ -110,14 +112,16 @@ def _check_preset_creates_studio(lighting_builder) -> None:
     assert len(boxes) == 3, [obj.name for obj in boxes]
     for obj in boxes:
         assert rig.name in [collection.name for collection in obj.users_collection], obj.name
+    # Stage 05c: three flat ground planes (shadow, reflection, occlusion).
     grounds = [obj for obj in rig.objects if obj.get("plinth_ground")]
-    assert len(grounds) == 1, [obj.name for obj in rig.objects]
+    assert len(grounds) == 3, [obj.name for obj in rig.objects]
     print("SCENE_COLLECTIONS_PRESET_OK", rig.name)
 
 
 def _check_camera_creates_cameras() -> None:
     scene = bpy.context.scene
-    assert "Cameras" not in _scene_roots(scene)
+    # The preset check before this already created the Free Camera (and Cameras); adding a
+    # camera must still land the new one in Cameras.
     assert bpy.ops.plinth.cam_add() == {"FINISHED"}
     roots = _scene_roots(scene)
     assert "Cameras" in roots, roots
