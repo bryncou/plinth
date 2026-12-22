@@ -18,8 +18,14 @@ def test_first_job_keeps_every_step_the_user_made() -> None:
         "FIRST_JOB_LIGHTMIX_OK",
         "FIRST_JOB_IMAGE_TAB_OK",
         "FIRST_JOB_CAMERA_OK",
+        "FIRST_JOB_GROUND_LOCK_OK",
+        "FIRST_JOB_PRESET_DROP_OK",
+        "FIRST_JOB_PLACE_HIGHLIGHT_OK",
+        "FIRST_JOB_HIDDEN_PARTS_OK",
+        "FIRST_JOB_SHORTCUTS_OK",
         "FIRST_JOB_LEAVE_STUDIO_OK",
         "FIRST_JOB_SAVE_OK",
+        "FIRST_JOB_PRESET_UNDO_OK",
         "FIRST_JOB_SUBSCRIPTIONS_OK",
     ):
         assert marker in output, output
