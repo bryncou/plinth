@@ -310,8 +310,7 @@ def main() -> None:
     for name in ("CYCLES_WORLD_PT_surface", "CYCLES_WORLD_PT_settings"):
         world_panel = getattr(bpy.types, name, None)
         assert world_panel is None or not world_panel.is_registered, name
-    # No placeholder controls: only the real Stage 05 data panels exist (no Contrast, no
-    # Size/Height, no colour/backplate background modes, no occlusion/flatten/ground size).
+    # What each control does is checked in rendered pixels by probe_environment.py.
     assert not hasattr(environment_tab, "PLINTH_PT_environment_settings")
 
     # Real Stage 05 backdrop data: Brightness (EV) reads/writes the world Background.

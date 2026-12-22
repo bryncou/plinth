@@ -609,7 +609,8 @@ def ensure_ground_objects(
         if collection is not None:
             if obj.name not in collection.objects:
                 collection.objects.link(obj)
-        elif scene is not None and obj.name not in scene.collection.objects:
+        elif scene is not None and scene.objects.get(obj.name) is None:
+            # Editing a ground that is already in the scene leaves it in its collection.
             scene.collection.objects.link(obj)
         obj.location = (float(centre[0]), float(centre[1]), min_z + offsets[role])
         obj.scale = (factor, factor, factor)
@@ -698,7 +699,7 @@ def apply_ground_settings(
     shadow.hide_render = not bool(ground.enabled)
     shadow.hide_viewport = not bool(ground.enabled)
     reflection.hide_render = (not bool(ground.enabled)) or bool(ground.transparent)
-    reflection.hide_viewport = False
+    reflection.hide_viewport = reflection.hide_render
     # The floor reflection mask needs one transparent bounce above the reflection
     # overlay: the occlusion overlay supplies it. With Ground occlusion off but
     # reflections on, keep the occlusion overlay in the render as a pure
@@ -710,7 +711,7 @@ def apply_ground_settings(
         or bool(ground.transparent)
         or ((not bool(ground.occlusion)) and not needs_transparent_pass)
     )
-    occlusion.hide_viewport = False
+    occlusion.hide_viewport = occlusion.hide_render
     scene.render.film_transparent = bool(ground.transparent)
     try:
         scene[core.KEY_SHADOW_STRENGTH_APPLIED] = (
