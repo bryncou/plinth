@@ -711,6 +711,9 @@ def draw_tab_row(layout, context) -> None:
 def draw_project_tabs(self, context) -> None:
     """Draw the tab grid in the Studio Project area's first panel."""
     draw_tab_row(self.layout, context)
+    if current_tab(context) == TAB_MATERIAL and not _has_active_object(context):
+        # Blender has no Material context without an active object and shows another one.
+        self.layout.label(text="Click a part to see its material", icon="INFO")
 
 
 class _ProjectTabsPanel(bpy.types.Panel):
@@ -814,6 +817,12 @@ def _unsubscribe_msgbus() -> None:
         bpy.msgbus.clear_by_owner(_MSGBUS_OWNER)
     except Exception:  # noqa: BLE001
         pass
+
+
+def resubscribe_msgbus() -> None:
+    """Subscribe again after a file load; without this the Scene tab ignores selection."""
+    _unsubscribe_msgbus()
+    _subscribe_msgbus()
 
 
 def register() -> None:

@@ -28,7 +28,7 @@ from typing import Any
 import bpy
 
 from ..core import drops as drops_core
-from . import finish_rules, library
+from . import finish_rules, library, part_slots
 
 CLIPBOARD_KEY = "plinth_finish_clipboard"
 
@@ -172,7 +172,7 @@ def scene_part_states(scene) -> list[drops_core.PartState]:
     for obj in objects:
         if getattr(obj, "type", "") != "MESH" or getattr(obj, "data", None) is None:
             continue
-        materials = list(obj.data.materials)
+        materials = part_slots.slot_materials(obj)
         keys = [
             library.material_identity(material) if material is not None else ""
             for material in materials
@@ -283,9 +283,8 @@ def perform_drop(
     slot = int(slot) if int(slot) >= 0 else int(resolved_slot)
     if getattr(obj, "type", "") != "MESH" or obj.data is None:
         raise drops_core.DropError(f"{obj.name!r} is not a mesh part")
-    if len(obj.data.materials) == 0:
-        # A part with no material slots yet: create slot 0 so the drop has somewhere to go.
-        obj.data.materials.append(None)
+    if part_slots.ensure_slot(obj):
+        # A part with no material slots yet: slot 0 was created so the drop can land.
         slot = 0
     parts = scene_part_states(scene)
     if replaced_key is not None:
@@ -319,10 +318,10 @@ def perform_drop(
             part = bpy.data.objects.get(change.part)
             if part is None or getattr(part, "type", "") != "MESH" or part.data is None:
                 continue
-            if change.slot < 0 or change.slot >= len(part.data.materials):
+            if change.slot < 0 or change.slot >= len(part.material_slots):
                 continue
             assigned = _unique_copy(material) if change.unique else material
-            part.data.materials[change.slot] = assigned
+            part_slots.assign(part, change.slot, assigned)
             finish_rules.set_part_locked(part, True)
             # Tag the mesh, the object and the material so the evaluated depsgraph (and with
             # it the Cycles rendered viewport) picks up the new finish immediately.

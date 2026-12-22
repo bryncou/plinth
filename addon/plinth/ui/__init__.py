@@ -105,6 +105,9 @@ def register() -> None:
     image_tab.register()
     project_tabs.register()
     screen_contract.register()
+    from . import studio_shell
+
+    studio_shell.resume_studio_later()
 
 
 def unregister() -> None:

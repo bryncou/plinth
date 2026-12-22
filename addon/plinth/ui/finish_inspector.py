@@ -22,7 +22,7 @@ from ..core import compat as compat_core
 from ..core import finishes as core
 from ..core import inspector as inspector_core
 from ..core import studio as studio_core
-from . import finish_builder
+from . import finish_builder, part_slots
 
 # Plain Blender Principled controls: (key, label, Principled socket, kind).
 # ``gloss`` is derived from Roughness so designers see the same 0-100 gloss scale as a Finish.
@@ -346,7 +346,7 @@ def make_unique(context) -> Any:
     try:
         slots = obj.material_slots
         if index < len(slots):
-            slots[index].material = copy
+            part_slots.assign(obj, index, copy)
         else:
             obj.data.materials.append(copy)
     except Exception:  # noqa: BLE001

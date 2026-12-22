@@ -31,7 +31,6 @@ _STUDIO_MODE = False
 _DRAW_HANDLE = None
 _KEYMAP = None
 _KEYMAP_ITEMS: list[Any] = []
-_LOAD_HANDLER = None
 _MENU_FUNC = None
 _TIMER_PENDING = False
 _PREF_SNAPSHOT: list[tuple[Any, str, Any]] = []
@@ -332,6 +331,8 @@ _PATCHED_HEADERS: list[tuple[type, Any]] = []
 _STOCK_PANEL_TUNING: tuple[tuple[str, str | None, int], ...] = (
     ("OBJECT_PT_transform", "Position", 10),
     ("OBJECT_PT_visibility", None, 20),
+    # Material tab: Blender's headerless slot list stays under the Project tab buttons (-100).
+    ("CYCLES_PT_context_material", None, -50),
     ("DATA_PT_lens", None, 10),
     ("DATA_PT_camera_dof", None, 20),
     ("DATA_PT_camera_dof_aperture", None, 21),
@@ -345,13 +346,18 @@ _STOCK_PANEL_TUNING: tuple[tuple[str, str | None, int], ...] = (
     ("CYCLES_WORLD_PT_surface", None, 20),
     ("CYCLES_WORLD_PT_settings", None, 30),
     # Lighting tab: Plinth Studio (0), Lights (10) and LightMix (20), then Blender's Light
-    # Paths (30) and sub-panels (31-34), then Sampling (40).
+    # Paths (30) and sub-panels (31-34), then Sampling (40) and its sub-panels (41-44).
     ("CYCLES_RENDER_PT_light_paths", None, 30),
     ("CYCLES_RENDER_PT_light_paths_max_bounces", None, 31),
     ("CYCLES_RENDER_PT_light_paths_clamping", None, 32),
     ("CYCLES_RENDER_PT_light_paths_caustics", None, 33),
     ("CYCLES_RENDER_PT_light_paths_fast_gi", None, 34),
     ("CYCLES_RENDER_PT_sampling", None, 40),
+    # A re-registered parent loses its sub-panels, so they are registered again after it.
+    ("CYCLES_RENDER_PT_sampling_viewport", None, 41),
+    ("CYCLES_RENDER_PT_sampling_viewport_denoise", None, 42),
+    ("CYCLES_RENDER_PT_sampling_render", None, 43),
+    ("CYCLES_RENDER_PT_sampling_render_denoise", None, 44),
     # Image tab: Blender's Format (10), Plinth Tone mapping (20) and Region render (30),
     # then Blender's Output (40).
     ("RENDER_PT_format", None, 10),
@@ -556,6 +562,49 @@ def pivot_studio_views(context=None) -> None:
                 pivot_on_parts(region_3d, scene)
 
 
+# Viewport overlays Studio switches off, with Blender's own default for each. Leaving Studio
+# puts these defaults back, so selection outlines, lights, cameras and the grid show again.
+_STUDIO_OVERLAYS_OFF: dict[str, bool] = {
+    "show_ortho_grid": True,
+    "show_floor": True,
+    "show_axis_x": True,
+    "show_axis_y": True,
+    "show_axis_z": False,
+    "show_outline_selected": True,
+    "show_object_origins": True,
+    "show_object_origins_all": False,
+    "show_relationship_lines": True,
+    "show_cursor": True,
+    "show_camera_guides": True,
+    "show_extras": True,
+    "show_light_colors": False,
+    "show_bones": True,
+    "show_face_orientation": False,
+    "show_fade_inactive": False,
+    "show_xray_bone": False,
+    "show_motion_paths": True,
+    "show_onion_skins": False,
+    "show_look_dev": False,
+    "show_wireframes": False,
+    "show_statvis": False,
+    "show_stats": False,
+    "show_performance": False,
+}
+
+# Viewport gizmos Studio switches off; every one is on in Blender by default.
+_STUDIO_GIZMOS_OFF: tuple[str, ...] = (
+    "show_gizmo_context",
+    "show_gizmo_tool",
+    "show_gizmo_modifier",
+    "show_gizmo_empty_image",
+    "show_gizmo_empty_force_field",
+    "show_gizmo_light_size",
+    "show_gizmo_light_look_at",
+    "show_gizmo_camera_lens",
+    "show_gizmo_camera_dof_distance",
+)
+
+
 def _apply_space_studio(space, *, rendered: bool) -> None:
     space.shading.type = "RENDERED" if rendered else "SOLID"
     # Stage 05c: the Studio always looks through a camera; Blender's own navigation
@@ -583,32 +632,7 @@ def _apply_space_studio(space, *, rendered: bool) -> None:
             # Keep only the native Cycles engine-info line ("Sample current/max"); all grid,
             # axis, cursor, outline and selection overlays are off.
             overlay.show_text = True
-            for flag in (
-                "show_ortho_grid",
-                "show_floor",
-                "show_axis_x",
-                "show_axis_y",
-                "show_axis_z",
-                "show_outline_selected",
-                "show_object_origins",
-                "show_object_origins_all",
-                "show_relationship_lines",
-                "show_cursor",
-                "show_camera_guides",
-                "show_extras",
-                "show_light_colors",
-                "show_bones",
-                "show_face_orientation",
-                "show_fade_inactive",
-                "show_xray_bone",
-                "show_motion_paths",
-                "show_onion_skins",
-                "show_look_dev",
-                "show_wireframes",
-                "show_statvis",
-                "show_stats",
-                "show_performance",
-            ):
+            for flag in _STUDIO_OVERLAYS_OFF:
                 if hasattr(overlay, flag):
                     try:
                         setattr(overlay, flag, False)
@@ -616,17 +640,7 @@ def _apply_space_studio(space, *, rendered: bool) -> None:
                         pass
     space.show_gizmo = bool(rendered)
     if rendered:
-        for flag in (
-            "show_gizmo_context",
-            "show_gizmo_tool",
-            "show_gizmo_modifier",
-            "show_gizmo_empty_image",
-            "show_gizmo_empty_force_field",
-            "show_gizmo_light_size",
-            "show_gizmo_light_look_at",
-            "show_gizmo_camera_lens",
-            "show_gizmo_camera_dof_distance",
-        ):
+        for flag in _STUDIO_GIZMOS_OFF:
             if hasattr(space, flag):
                 try:
                     setattr(space, flag, False)
@@ -649,12 +663,15 @@ def _apply_space_blender(space) -> None:
     overlay = getattr(space, "overlay", None)
     if overlay is not None:
         overlay.show_overlays = True
+        for flag, default in _STUDIO_OVERLAYS_OFF.items():
+            if hasattr(overlay, flag):
+                setattr(overlay, flag, default)
     try:
         space.lock_camera = False
     except (AttributeError, TypeError):
         pass
     space.show_gizmo = True
-    for flag in ("show_gizmo_navigate", "show_gizmo_context", "show_gizmo_tool"):
+    for flag in ("show_gizmo_navigate", *_STUDIO_GIZMOS_OFF):
         if hasattr(space, flag):
             try:
                 setattr(space, flag, True)
@@ -1022,16 +1039,17 @@ def _load_post_handler(_dummy) -> None:
         return
     try:
         if _STUDIO_MODE:
+            if _OVERRIDE is None:
+                _setup_studio_ui()
             # Viewport region flags and adoption workspace changes are deferred to the timer so
-            # Blender has finished initialising the newly loaded areas. Scene defaults are only
-            # applied to the generated Studio startup, never to ordinary or user project files.
+            # Blender has finished initialising the newly loaded areas.
             _schedule_activation()
     except Exception:  # noqa: BLE001
         pass
 
 
-def apply_active_scene_defaults() -> None:
-    """Apply render defaults to live window scenes (safe immediately after a file load)."""
+def apply_active_scene_device() -> None:
+    """Pick the render device for live window scenes (safe immediately after a file load)."""
     if not _STUDIO_MODE:
         return
     try:
@@ -1044,13 +1062,13 @@ def apply_active_scene_defaults() -> None:
             try:
                 scene = window.scene
                 if scene is not None:
-                    defaults.apply_studio_defaults(scene, context=bpy.context, detect_gpu=True)
+                    defaults.apply_device_defaults(scene, context=bpy.context)
             except Exception:  # noqa: BLE001
                 pass
     else:
         try:
             scene = bpy.context.scene
-            defaults.apply_studio_defaults(scene, context=bpy.context, detect_gpu=True)
+            defaults.apply_device_defaults(scene, context=bpy.context)
         except Exception:  # noqa: BLE001
             pass
 
@@ -1087,15 +1105,70 @@ def _teardown_studio_ui() -> None:
     _teardown_override()
 
 
-def _ensure_load_handler() -> None:
-    global _LOAD_HANDLER
-    if _LOAD_HANDLER is not None:
+def release_stock_ui() -> None:
+    """Hand Blender its own panels back before a new (home) file loads.
+
+    Loading a home file turns every add-on off and on again. Cycles cannot do that while the
+    Studio has Blender's Render panels unregistered: it stays half registered.
+    """
+    if not _STUDIO_MODE or _OVERRIDE is None:
         return
     try:
-        bpy.app.handlers.load_post.append(_load_post_handler)
-        _LOAD_HANDLER = _load_post_handler
+        _teardown_studio_ui()
     except Exception:  # noqa: BLE001
-        _LOAD_HANDLER = None
+        pass
+
+
+@bpy.app.handlers.persistent
+def _load_pre_handler(filepath) -> None:
+    if not filepath:  # File > New; opening a project leaves the add-ons alone
+        release_stock_ui()
+
+
+def _ensure_load_handler() -> None:
+    for handlers, handler in (
+        (bpy.app.handlers.load_pre, _load_pre_handler),
+        (bpy.app.handlers.load_post, _load_post_handler),
+    ):
+        if handler not in handlers:
+            handlers.append(handler)
+
+
+def _remove_load_handler() -> None:
+    for handlers, handler in (
+        (bpy.app.handlers.load_pre, _load_pre_handler),
+        (bpy.app.handlers.load_post, _load_post_handler),
+    ):
+        if handler in handlers:
+            handlers.remove(handler)
+
+
+def _template_is_loaded() -> bool:
+    """Whether Blender currently runs the Plinth Studio application template."""
+    try:
+        import bl_app_template_utils
+
+        return bl_app_template_utils._app_template["id"] == studio_core.TEMPLATE_ID
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _resume_studio():
+    """Timer: bring the Studio back when the add-on was re-enabled under its template."""
+    if not _TEMPLATE_ACTIVE and _template_is_loaded():
+        register_template_ui()
+    return None
+
+
+def resume_studio_later() -> None:
+    """Called when the add-on registers.
+
+    A new file (File > New) disables and enables every add-on but does not run the template's
+    own ``register`` again, so without this the Studio falls apart into stock Blender.
+    """
+    if bpy.app.background:
+        return
+    bpy.app.timers.register(_resume_studio, first_interval=0.1, persistent=True)
 
 
 def apply_loaded_file_device() -> None:
@@ -1136,9 +1209,14 @@ def _activate_active_window() -> None:
     _register_keymaps()
     apply_workspace_owner_filter()
     if _is_template_startup_file():
-        # Only the generated Studio startup gets the Stage 01 live-render defaults applied at
-        # load time. Opened stock and Plinth projects keep their own render/world settings.
-        apply_active_scene_defaults()
+        # The startup file already holds the Studio's live-render defaults and Clean white
+        # preset. Only the device and the folder for unsaved LightMix passes depend on the
+        # computer. Unsaved work also lands here each time the Studio is entered again, so
+        # nothing the user can set may be written.
+        apply_active_scene_device()
+        from . import lighting_builder
+
+        lighting_builder.use_unsaved_lightmix_dir()
     else:
         _ensure_studio_workspace()
         apply_loaded_file_device()
@@ -1168,6 +1246,8 @@ def _deferred_activate():
             _activate_active_window()
         except Exception:  # noqa: BLE001
             pass
+        # Again now that every window of the new file has been drawn once.
+        screen_contract._schedule_apply()
     return None
 
 
@@ -1204,11 +1284,7 @@ def unregister_template_ui() -> None:
     _TIMER_PENDING = False
     surround.restore()
     _remove_stock_menu()
-    try:
-        if _LOAD_HANDLER is not None and _LOAD_HANDLER in bpy.app.handlers.load_post:
-            bpy.app.handlers.load_post.remove(_LOAD_HANDLER)
-    except Exception:  # noqa: BLE001
-        pass
+    _remove_load_handler()
     _restore_viewport_info()
     try:
         screen_contract.restore_stock_region_flags()

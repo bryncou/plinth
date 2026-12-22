@@ -49,7 +49,7 @@ import bpy
 from ..core import drops as drops_core
 from ..core import finishes as finishes_core
 from . import drops as drops_ui
-from . import library
+from . import library, part_slots
 
 # Collection metadata the Lighting preset assets carry (tools/build_lighting.py).
 KEY_ASSET_KIND = "plinth_asset_kind"
@@ -220,17 +220,16 @@ def native_drop_material(
     if getattr(obj, "type", "") != "MESH" or obj.data is None:
         raise drops_core.DropError(f"{obj.name!r} is not a mesh part")
     material = material_from_library(str(library_path), str(material_name))
-    if len(obj.data.materials) == 0:
-        obj.data.materials.append(None)
+    if part_slots.ensure_slot(obj):
         slot = 0
     slot = int(slot)
-    if slot < 0 or slot >= len(obj.data.materials):
+    if slot < 0 or slot >= len(obj.material_slots):
         raise drops_core.DropError(f"part {obj.name!r} has no material slot {slot}")
-    before_key = library.material_identity(obj.data.materials[slot])
+    before_key = library.material_identity(obj.material_slots[slot].material)
     previous = begin_internal_drop()
     try:
         # The native drop's end state: the dropped material sits on the slot.
-        obj.data.materials[slot] = material
+        part_slots.assign(obj, slot, material)
         try:
             obj.data.update_tag()
             obj.update_tag()
@@ -266,7 +265,7 @@ def slot_snapshot(scene) -> dict[str, tuple[tuple[int, ...], tuple[str, ...]]]:
     for obj in objects:
         if getattr(obj, "type", "") != "MESH" or getattr(obj, "data", None) is None:
             continue
-        materials = list(obj.data.materials)
+        materials = part_slots.slot_materials(obj)
         result[str(obj.name)] = (
             tuple(id(material) if material is not None else 0 for material in materials),
             tuple(library.material_identity(material) for material in materials),
@@ -402,9 +401,9 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
     try:
         for part, slot, before_key in changed_slots(before, current):
             obj = bpy.data.objects.get(part)
-            if obj is None or obj.data is None or slot >= len(obj.data.materials):
+            if obj is None or obj.data is None or slot >= len(obj.material_slots):
                 continue
-            material = obj.data.materials[slot]
+            material = obj.material_slots[slot].material
             if not is_plinth_material(material):
                 continue
             try:

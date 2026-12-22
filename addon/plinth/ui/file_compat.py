@@ -502,6 +502,9 @@ def on_save_pre(*args) -> None:
         relativize_external_paths(target_dir)
     except Exception:  # noqa: BLE001
         pass
+    from . import lighting_builder
+
+    lighting_builder.use_project_lightmix_dir()
 
 
 @bpy.app.handlers.persistent
