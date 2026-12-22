@@ -396,6 +396,39 @@ def show(scene: Any, item: Any) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Keeping the panel up to date
+
+_REDRAW_DELAY = 0.2
+_LAST_CHANGES: list[str] = []
+
+
+def _redraw_when_changed() -> None:
+    """Redraw the panel when what it says about changes is out of date.
+
+    The Properties editor doesn't redraw for a camera or light that is moved in the view.
+    """
+    scene = bpy.context.scene
+    item = active(scene)
+    found = changes(scene, item) if item is not None else []
+    if found == _LAST_CHANGES:
+        return
+    _LAST_CHANGES[:] = found
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "PROPERTIES":
+                area.tag_redraw()
+
+
+@bpy.app.handlers.persistent
+def _on_depsgraph_update(scene: Any, *_args: Any) -> None:
+    if bpy.app.background or not scene.plinth_setups.active:
+        return
+    # Comparing on every step of a drag would slow the view down.
+    if not bpy.app.timers.is_registered(_redraw_when_changed):
+        bpy.app.timers.register(_redraw_when_changed, first_interval=_REDRAW_DELAY)
+
+
+# ---------------------------------------------------------------------------
 # Properties
 
 
@@ -428,6 +461,10 @@ class PLINTH_PG_setup_slot(bpy.types.PropertyGroup):
     material: bpy.props.PointerProperty(type=bpy.types.Material)  # type: ignore[valid-type]
 
 
+class PLINTH_PG_setup_alternative(bpy.types.PropertyGroup):
+    material: bpy.props.PointerProperty(type=bpy.types.Material)  # type: ignore[valid-type]
+
+
 class PLINTH_PG_setup(bpy.types.PropertyGroup):
     """One setup. The texts are JSON; the ``_copy`` data is hidden and belongs to the setup."""
 
@@ -446,7 +483,7 @@ class PLINTH_PG_setup(bpy.types.PropertyGroup):
     active_model_set: bpy.props.PointerProperty(type=bpy.types.Collection)  # type: ignore[valid-type]
     slots: bpy.props.CollectionProperty(type=PLINTH_PG_setup_slot)  # type: ignore[valid-type]
     alternatives: bpy.props.CollectionProperty(  # type: ignore[valid-type]
-        type=multi_material.PLINTH_PG_alternative
+        type=PLINTH_PG_setup_alternative
     )
 
 
@@ -588,8 +625,7 @@ class _SetupsPanel:
     bl_label = "Setups"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
-    # Between the tab buttons and everything else.
-    bl_order = -50
+    bl_order = 0
 
     @classmethod
     def poll(cls, _context: Any) -> bool:
@@ -642,6 +678,7 @@ class PLINTH_PT_setups_scene(_SetupsPanel, bpy.types.Panel):
 _CLASSES: tuple[type[Any], ...] = (
     PLINTH_PG_setup_model_set,
     PLINTH_PG_setup_slot,
+    PLINTH_PG_setup_alternative,
     PLINTH_PG_setup,
     PLINTH_PG_setups,
     PLINTH_OT_setup_add,
@@ -663,9 +700,17 @@ def register() -> None:
     bpy.types.Scene.plinth_setups = bpy.props.PointerProperty(  # type: ignore[attr-defined]
         type=PLINTH_PG_setups
     )
+    handlers = bpy.app.handlers.depsgraph_update_post
+    if _on_depsgraph_update not in handlers:
+        handlers.append(_on_depsgraph_update)
 
 
 def unregister() -> None:
+    handlers = bpy.app.handlers.depsgraph_update_post
+    if _on_depsgraph_update in handlers:
+        handlers.remove(_on_depsgraph_update)
+    if bpy.app.timers.is_registered(_redraw_when_changed):
+        bpy.app.timers.unregister(_redraw_when_changed)
     if hasattr(bpy.types.Scene, "plinth_setups"):
         del bpy.types.Scene.plinth_setups
     for cls in reversed(_CLASSES):

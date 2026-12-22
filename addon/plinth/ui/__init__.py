@@ -88,6 +88,8 @@ classes: tuple[type[Any], ...] = (
 def register() -> None:
     """Register UI classes and file-compat hooks. Idempotent."""
     plinth_props.register()
+    # Blender keeps panels of equal order as registered, and Setups comes first in its tab.
+    setups.register()
     finish_rules.register()
     for cls in classes:
         if not cls.is_registered:
@@ -116,7 +118,6 @@ def register() -> None:
     lighting_tab.register()
     image_styles.register()
     image_tab.register()
-    setups.register()
     project_tabs.register()
     screen_contract.register()
     from . import studio_shell
@@ -132,7 +133,6 @@ def unregister() -> None:
     finish_menus.detach()
     drop_adapter.unregister()
     project_tabs.unregister()
-    setups.unregister()
     rounded_edges.unregister()
     scene_tab.unregister()
     model_sets.unregister()
@@ -166,4 +166,5 @@ def unregister() -> None:
         if cls.is_registered:
             bpy.utils.unregister_class(cls)
     finish_rules.unregister()
+    setups.unregister()
     plinth_props.unregister()
