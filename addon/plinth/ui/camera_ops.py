@@ -85,8 +85,29 @@ def _context_space(context):
     return None
 
 
-def in_camera_view(context) -> bool:
+def _studio_view_space(context):
+    """The 3D View space these operators act on.
+
+    From the 3D View itself that is its own space. From the Studio top bar (Camera, Frame,
+    Walkthrough buttons) the context space is the top bar, so use the Studio's largest
+    3D Viewport (the camera view) instead.
+    """
     space = _context_space(context)
+    if getattr(space, "region_3d", None) is not None:
+        return space
+    screen = getattr(context, "screen", None)
+    if screen is None:
+        window = getattr(context, "window", None)
+        screen = getattr(window, "screen", None) if window is not None else None
+    areas = [a for a in getattr(screen, "areas", ()) if getattr(a, "type", "") == "VIEW_3D"]
+    if not areas:
+        return space
+    area = max(areas, key=lambda a: a.width * a.height)
+    return area.spaces.active
+
+
+def in_camera_view(context) -> bool:
+    space = _studio_view_space(context)
     region_3d = getattr(space, "region_3d", None) if space is not None else None
     return bool(
         region_3d is not None
@@ -568,6 +589,9 @@ class PLINTH_OT_cam_frame(bpy.types.Operator):
         if result is None:
             self.report({"ERROR"}, "Nothing to frame")
             return {"CANCELLED"}
+        from . import studio_shell
+
+        studio_shell.pivot_studio_views(context)
         redraw_areas(context)
         return {"FINISHED"}
 

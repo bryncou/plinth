@@ -382,7 +382,9 @@ def check_preset_ground_once(core, builder) -> None:
         assert bpy.ops.plinth.apply_studio_preset(preset_id="clean_white") == {"FINISHED"}
         grounds = [obj for obj in bpy.data.objects if obj.get(core.KEY_GROUND)]
         assert len(grounds) == roles, [obj.name for obj in grounds]
-        scene_collections = {c.name for c in [scene.collection, *scene.collection.children_recursive]}
+        scene_collections = {
+            c.name for c in [scene.collection, *scene.collection.children_recursive]
+        }
         for ground in grounds:
             assert ground.get(core.KEY_RIG_OBJECT), ground.name
             links = [collection.name for collection in ground.users_collection]

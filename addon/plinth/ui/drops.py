@@ -1087,42 +1087,10 @@ def _camera_view_bindings() -> list[tuple[str, dict[str, Any]]]:
 
 
 def camera_keymap_bindings() -> list[tuple[str, dict[str, Any]]]:
-    """All Studio camera bindings except the Navigate tool's LMB drag/click (Stage 05c)."""
+    """Studio camera shortcuts; viewport navigation itself is Blender's own keymap."""
     bindings: list[tuple[str, dict[str, Any]]] = [
-        # Pan: MMB drag, Ctrl/Cmd+Shift+LMB drag.
-        ("plinth.cam_pan", {"type": "MIDDLEMOUSE", "value": "PRESS"}),
-        ("plinth.cam_pan", {"type": "LEFTMOUSE", "value": "PRESS", "shift": True, "ctrl": True}),
-        ("plinth.cam_pan", {"type": "LEFTMOUSE", "value": "PRESS", "shift": True, "oskey": True}),
-        # Dolly: wheel, Alt+RMB drag, Alt+Shift+LMB drag, trackpad two-finger swipe.
-        ("plinth.cam_dolly", {"type": "WHEELUPMOUSE", "value": "PRESS"}),
-        ("plinth.cam_dolly", {"type": "WHEELDOWNMOUSE", "value": "PRESS"}),
-        ("plinth.cam_dolly", {"type": "RIGHTMOUSE", "value": "PRESS", "alt": True}),
-        (
-            "plinth.cam_dolly",
-            {"type": "LEFTMOUSE", "value": "PRESS", "alt": True, "shift": True},
-        ),
-        ("plinth.cam_dolly", {"type": "TRACKPADPAN", "value": "ANY", "any": True}),
-        # Field of view: Alt+wheel, trackpad pinch.
-        ("plinth.cam_fov", {"type": "WHEELUPMOUSE", "value": "PRESS", "alt": True}),
-        ("plinth.cam_fov", {"type": "WHEELDOWNMOUSE", "value": "PRESS", "alt": True}),
-        ("plinth.cam_fov", {"type": "TRACKPADZOOM", "value": "ANY", "any": True}),
-        # Twist: Ctrl/Cmd+Alt+wheel.
-        (
-            "plinth.cam_twist",
-            {"type": "WHEELUPMOUSE", "value": "PRESS", "ctrl": True, "alt": True},
-        ),
-        (
-            "plinth.cam_twist",
-            {"type": "WHEELDOWNMOUSE", "value": "PRESS", "ctrl": True, "alt": True},
-        ),
-        (
-            "plinth.cam_twist",
-            {"type": "WHEELUPMOUSE", "value": "PRESS", "oskey": True, "alt": True},
-        ),
-        (
-            "plinth.cam_twist",
-            {"type": "WHEELDOWNMOUSE", "value": "PRESS", "oskey": True, "alt": True},
-        ),
+        # Orbit, pan, zoom and trackpad gestures stay Blender's own: with lock_camera on they
+        # move the Studio camera, orbiting around the product centre (studio_shell pivot).
         # Set target (Point) and cameras.
         (
             "plinth.cam_set_target",

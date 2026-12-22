@@ -56,6 +56,9 @@ class PLINTH_OT_apply_studio_preset(bpy.types.Operator):
         except (KeyError, ValueError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
+        from . import studio_shell
+
+        studio_shell.pivot_studio_views(context)
         redraw_areas(context)
         self.report(
             {"INFO"},

@@ -568,7 +568,11 @@ def test_criterion_4_keymap_tool_poll_and_layout_untouched() -> None:
 
     # One add-on 3D View keymap: the camera items exist once after 3 cycles, no duplicates.
     expected_bindings = len(drops.camera_keymap_bindings())
-    assert expected_bindings == 49, expected_bindings
+    assert expected_bindings == 34, expected_bindings
+    # Viewport navigation is Blender's own: no Plinth binding on orbit, pan, zoom or trackpad.
+    blender_nav = {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "TRACKPADPAN", "TRACKPADZOOM"}
+    for idname, spec in drops.camera_keymap_bindings():
+        assert spec["type"] not in blender_nav, (idname, spec)
     for _cycle in range(3):
         drops.unregister_keymaps()
         drops.register_keymaps()
