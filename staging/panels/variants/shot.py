@@ -20,7 +20,7 @@ import bpy
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-import render_shot  # noqa: E402
+import render_shot_0608  # noqa: E402
 
 _PREVIEWS: list[Any] = []
 
@@ -79,14 +79,14 @@ def configure(scene: Any, module: Any) -> None:
     paths = {}
     for index, (finish_ref, base) in enumerate(_SWATCHES.items()):
         path = os.path.join(directory, f"swatch_{index}.png")
-        render_shot.write_example_png(path, 64, base)
+        render_shot_0608.write_example_png(path, 64, base)
         paths[finish_ref] = path
-    icons = render_shot.load_preview_icons(paths)
+    icons = render_shot_0608.load_preview_icons(paths)
     _PREVIEWS.append(icons)
     module.set_staging_swatch_icons(icons)
 
 
-render_shot.run(
+render_shot_0608.run(
     panel_module_path=str(HERE / "variants.py"),
     tab_context="MATERIAL",
     configure=configure,

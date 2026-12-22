@@ -20,7 +20,7 @@ import bpy
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-import render_shot  # noqa: E402
+import render_shot_0608  # noqa: E402
 
 _PREVIEWS: list[Any] = []
 
@@ -90,18 +90,18 @@ def configure(scene: Any, module: Any) -> None:
     paths = {}
     for name, base in _ARTWORK.items():
         path = os.path.join(directory, f"{name}.png")
-        render_shot.write_example_png(path, 64, base)
+        render_shot_0608.write_example_png(path, 64, base)
         image = bpy.data.images.get(name)
         if image is None:
             image = bpy.data.images.load(path)
             image.name = name
         paths[name] = path
-    icons = render_shot.load_preview_icons(paths)
+    icons = render_shot_0608.load_preview_icons(paths)
     _PREVIEWS.append(icons)
     module.set_staging_label_icons(icons)
 
 
-render_shot.run(
+render_shot_0608.run(
     panel_module_path=str(HERE / "labels.py"),
     tab_context="MATERIAL",
     configure=configure,

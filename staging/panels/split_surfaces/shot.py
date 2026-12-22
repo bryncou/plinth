@@ -21,7 +21,7 @@ import bpy
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-import render_shot  # noqa: E402
+import render_shot_0608  # noqa: E402
 
 
 def configure(scene: Any, _module: Any) -> None:
@@ -39,7 +39,7 @@ def configure(scene: Any, _module: Any) -> None:
     group.plinth_retessellate_quality = "STANDARD"
 
 
-render_shot.run(
+render_shot_0608.run(
     panel_module_path=str(HERE / "split_surfaces.py"),
     tab_context="OBJECT",
     configure=configure,

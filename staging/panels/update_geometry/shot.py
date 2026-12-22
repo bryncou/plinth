@@ -16,7 +16,7 @@ from typing import Any
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-import render_shot  # noqa: E402
+import render_shot_0608  # noqa: E402
 
 _EXAMPLES = (
     {
@@ -75,7 +75,7 @@ def configure(scene: Any, _module: Any) -> None:
     group.plinth_active_index = 0
 
 
-render_shot.run(
+render_shot_0608.run(
     panel_module_path=str(HERE / "update_geometry.py"),
     tab_context="SCENE",
     configure=configure,
