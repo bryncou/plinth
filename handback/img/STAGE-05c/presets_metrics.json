@@ -1,0 +1,332 @@
+{
+ "denoiser": "OPENIMAGEDENOISE",
+ "device": "CPU",
+ "metrics": [
+  {
+   "background_bottom_luma": 0.8367,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.83,
+   "bbox_dims_m": [
+    0.02,
+    0.02,
+    0.03
+   ],
+   "clipped_fraction": 2.7e-05,
+   "device": "CPU",
+   "preset": "clean_white",
+   "preset_name": "Clean white",
+   "product": "earbud",
+   "rig_scale": 0.15,
+   "seconds": 8.75,
+   "size_label": "30 mm earbud"
+  },
+  {
+   "background_bottom_luma": 0.6559,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.6022,
+   "bbox_dims_m": [
+    0.02,
+    0.02,
+    0.03
+   ],
+   "clipped_fraction": 6.8e-05,
+   "device": "CPU",
+   "preset": "soft_grey",
+   "preset_name": "Soft grey",
+   "product": "earbud",
+   "rig_scale": 0.15,
+   "seconds": 8.95,
+   "size_label": "30 mm earbud"
+  },
+  {
+   "background_bottom_luma": 0.2707,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.0686,
+   "bbox_dims_m": [
+    0.02,
+    0.02,
+    0.03
+   ],
+   "clipped_fraction": 0.009671,
+   "device": "CPU",
+   "preset": "dark_dramatic",
+   "preset_name": "Dark dramatic",
+   "product": "earbud",
+   "rig_scale": 0.15,
+   "seconds": 7.6,
+   "size_label": "30 mm earbud"
+  },
+  {
+   "background_bottom_luma": 0.6883,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.3024,
+   "bbox_dims_m": [
+    0.02,
+    0.02,
+    0.03
+   ],
+   "clipped_fraction": 0.0,
+   "device": "CPU",
+   "preset": "gradient_sweep",
+   "preset_name": "Gradient sweep",
+   "product": "earbud",
+   "rig_scale": 0.15,
+   "seconds": 8.73,
+   "size_label": "30 mm earbud"
+  },
+  {
+   "background_bottom_luma": 0.8959,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.8906,
+   "bbox_dims_m": [
+    0.02,
+    0.02,
+    0.03
+   ],
+   "clipped_fraction": 2.7e-05,
+   "device": "CPU",
+   "preset": "high_key_ecommerce",
+   "preset_name": "High-key e-commerce",
+   "product": "earbud",
+   "rig_scale": 0.15,
+   "seconds": 9.06,
+   "size_label": "30 mm earbud"
+  },
+  {
+   "background_bottom_luma": 0.0094,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.0016,
+   "bbox_dims_m": [
+    0.02,
+    0.02,
+    0.03
+   ],
+   "clipped_fraction": 0.006185,
+   "device": "CPU",
+   "preset": "glossy_product",
+   "preset_name": "Glossy product (strip lights)",
+   "product": "earbud",
+   "rig_scale": 0.15,
+   "seconds": 7.12,
+   "size_label": "30 mm earbud"
+  },
+  {
+   "background_bottom_luma": 0.7896,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.8165,
+   "bbox_dims_m": [
+    0.18072,
+    0.2,
+    0.14458
+   ],
+   "clipped_fraction": 0.004957,
+   "device": "CPU",
+   "preset": "clean_white",
+   "preset_name": "Clean white",
+   "product": "speaker",
+   "rig_scale": 1.0,
+   "seconds": 8.61,
+   "size_label": "200 mm speaker"
+  },
+  {
+   "background_bottom_luma": 0.6045,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.6065,
+   "bbox_dims_m": [
+    0.18072,
+    0.2,
+    0.14458
+   ],
+   "clipped_fraction": 0.00529,
+   "device": "CPU",
+   "preset": "soft_grey",
+   "preset_name": "Soft grey",
+   "product": "speaker",
+   "rig_scale": 1.0,
+   "seconds": 9.27,
+   "size_label": "200 mm speaker"
+  },
+  {
+   "background_bottom_luma": 0.4002,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.0971,
+   "bbox_dims_m": [
+    0.18072,
+    0.2,
+    0.14458
+   ],
+   "clipped_fraction": 0.00312,
+   "device": "CPU",
+   "preset": "dark_dramatic",
+   "preset_name": "Dark dramatic",
+   "product": "speaker",
+   "rig_scale": 1.0,
+   "seconds": 8.19,
+   "size_label": "200 mm speaker"
+  },
+  {
+   "background_bottom_luma": 0.661,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.2955,
+   "bbox_dims_m": [
+    0.18072,
+    0.2,
+    0.14458
+   ],
+   "clipped_fraction": 0.0,
+   "device": "CPU",
+   "preset": "gradient_sweep",
+   "preset_name": "Gradient sweep",
+   "product": "speaker",
+   "rig_scale": 1.0,
+   "seconds": 8.37,
+   "size_label": "200 mm speaker"
+  },
+  {
+   "background_bottom_luma": 0.8442,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.8839,
+   "bbox_dims_m": [
+    0.18072,
+    0.2,
+    0.14458
+   ],
+   "clipped_fraction": 0.002116,
+   "device": "CPU",
+   "preset": "high_key_ecommerce",
+   "preset_name": "High-key e-commerce",
+   "product": "speaker",
+   "rig_scale": 1.0,
+   "seconds": 8.42,
+   "size_label": "200 mm speaker"
+  },
+  {
+   "background_bottom_luma": 0.2166,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.0302,
+   "bbox_dims_m": [
+    0.18072,
+    0.2,
+    0.14458
+   ],
+   "clipped_fraction": 0.001838,
+   "device": "CPU",
+   "preset": "glossy_product",
+   "preset_name": "Glossy product (strip lights)",
+   "product": "speaker",
+   "rig_scale": 1.0,
+   "seconds": 6.84,
+   "size_label": "200 mm speaker"
+  },
+  {
+   "background_bottom_luma": 0.8392,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.8269,
+   "bbox_dims_m": [
+    0.91667,
+    0.94792,
+    2.0
+   ],
+   "clipped_fraction": 0.0,
+   "device": "CPU",
+   "preset": "clean_white",
+   "preset_name": "Clean white",
+   "product": "chair",
+   "rig_scale": 10.0,
+   "seconds": 8.54,
+   "size_label": "2 m chair"
+  },
+  {
+   "background_bottom_luma": 0.6597,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.6032,
+   "bbox_dims_m": [
+    0.91667,
+    0.94792,
+    2.0
+   ],
+   "clipped_fraction": 1.4e-05,
+   "device": "CPU",
+   "preset": "soft_grey",
+   "preset_name": "Soft grey",
+   "product": "chair",
+   "rig_scale": 10.0,
+   "seconds": 8.92,
+   "size_label": "2 m chair"
+  },
+  {
+   "background_bottom_luma": 0.2708,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.0768,
+   "bbox_dims_m": [
+    0.91667,
+    0.94792,
+    2.0
+   ],
+   "clipped_fraction": 0.001424,
+   "device": "CPU",
+   "preset": "dark_dramatic",
+   "preset_name": "Dark dramatic",
+   "product": "chair",
+   "rig_scale": 10.0,
+   "seconds": 7.57,
+   "size_label": "2 m chair"
+  },
+  {
+   "background_bottom_luma": 0.6895,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.3016,
+   "bbox_dims_m": [
+    0.91667,
+    0.94792,
+    2.0
+   ],
+   "clipped_fraction": 0.0,
+   "device": "CPU",
+   "preset": "gradient_sweep",
+   "preset_name": "Gradient sweep",
+   "product": "chair",
+   "rig_scale": 10.0,
+   "seconds": 8.72,
+   "size_label": "2 m chair"
+  },
+  {
+   "background_bottom_luma": 0.8962,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.8885,
+   "bbox_dims_m": [
+    0.91667,
+    0.94792,
+    2.0
+   ],
+   "clipped_fraction": 0.0,
+   "device": "CPU",
+   "preset": "high_key_ecommerce",
+   "preset_name": "High-key e-commerce",
+   "product": "chair",
+   "rig_scale": 10.0,
+   "seconds": 8.93,
+   "size_label": "2 m chair"
+  },
+  {
+   "background_bottom_luma": 0.0095,
+   "background_clipped_fraction": 0.0,
+   "background_luma": 0.009,
+   "bbox_dims_m": [
+    0.91667,
+    0.94792,
+    2.0
+   ],
+   "clipped_fraction": 4.1e-05,
+   "device": "CPU",
+   "preset": "glossy_product",
+   "preset_name": "Glossy product (strip lights)",
+   "product": "chair",
+   "rig_scale": 10.0,
+   "seconds": 7.02,
+   "size_label": "2 m chair"
+  }
+ ],
+ "samples": 128,
+ "tile_size": 384
+}

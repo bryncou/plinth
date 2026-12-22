@@ -116,14 +116,37 @@ KEY_GROUP = "plinth_light_group"
 KEY_RIG_SCALE = "plinth_rig_scale"
 KEY_LIGHT_ON = "plinth_light_on"
 KEY_GROUND = "plinth_ground"
+KEY_GROUND_ROLE = "plinth_ground_role"
 KEY_GROUND_TRANSPARENT = "plinth_ground_transparent"
-KEY_GROUND_COLOUR = "plinth_ground_colour"
 KEY_GROUND_ROUGHNESS = "plinth_ground_roughness"
 KEY_GROUND_REFLECTIONS = "plinth_ground_reflections"
 KEY_GROUND_SHADOWS = "plinth_ground_shadows"
 KEY_GROUND_SHADOW_STRENGTH = "plinth_ground_shadow_strength"
-KEY_GROUND_CYCLORAMA = "plinth_ground_cyclorama"
-KEY_GROUND_GRADIENT = "plinth_ground_gradient"
+KEY_GROUND_OCCLUSION = "plinth_ground_occlusion"
+KEY_GROUND_OCCLUSION_STRENGTH = "plinth_ground_occlusion_strength"
+KEY_GROUND_SIZE = "plinth_ground_size"
+
+# The three flat ground planes: roles stored in KEY_GROUND_ROLE on each object.
+GROUND_ROLE_SHADOW = "shadow"
+GROUND_ROLE_REFLECTION = "reflection"
+GROUND_ROLE_OCCLUSION = "occlusion"
+GROUND_ROLES: tuple[str, ...] = (GROUND_ROLE_SHADOW, GROUND_ROLE_REFLECTION, GROUND_ROLE_OCCLUSION)
+
+# Ground overlay placement relative to the model's min Z, as a fraction of the
+# Ground size (Stage 05c findings: reflection 0.0005, occlusion 0.001).
+GROUND_REFLECTION_OFFSET = 0.0005
+GROUND_OCCLUSION_OFFSET = 0.001
+# Ambient Occlusion node setup for the contact-shadow overlay.
+GROUND_OCCLUSION_DISTANCE_FACTOR = 0.3
+GROUND_OCCLUSION_SAMPLES = 16
+# Shadow strength -> shadow-catcher Emission lift. 100 % = 0 (full shadow);
+# 0 % = where the shadow disappears under Khronos PBR Neutral (spike: ~2.0).
+SHADOW_LIFT_MAX = 2.0
+# Ground size defaults to 12x the model's largest bounding-box dimension.
+GROUND_SIZE_FACTOR = 12.0
+GROUND_SIZE_MM_MIN = 50.0
+GROUND_SIZE_MM_MAX = 200000.0
+GROUND_SIZE_STEP = 10.0
 KEY_BACKDROP = "plinth_backdrop"
 KEY_BACKDROP_PRESET = "plinth_backdrop_preset"
 KEY_BACKDROP_FILE = "plinth_backdrop_file"
@@ -167,23 +190,18 @@ class SoftboxSpec:
 
 @dataclass(frozen=True)
 class GroundSpec:
-    """The Ground plane settings: shadows, reflections and colour or transparent."""
+    """The three-plane Ground settings: shadows, occlusion, reflections and size."""
 
     enabled: bool = True
     transparent: bool = False
-    colour: tuple[float, float, float] = (0.8, 0.8, 0.8)
-    roughness: float = 0.35
-    reflections: float = 0.35
     shadows: bool = True
     shadow_strength: float = 1.0
-    cyclorama: bool = False
-    gradient_colours: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
-
-    @property
-    def colour_srgb_hex(self) -> str:
-        from . import colour
-
-        return colour.linear_rgba_to_hex((*self.colour, 1.0))
+    occlusion: bool = True
+    occlusion_strength: float = 0.5
+    reflections: float = 0.35
+    roughness: float = 0.35
+    # Ground edge length in metres; None = auto (12x the model bounding box).
+    size_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -363,15 +381,15 @@ PRESETS: tuple[StudioPreset, ...] = (
         ground=GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.82, 0.82, 0.83),
-            roughness=0.72,
-            reflections=0.06,
             shadows=True,
-            shadow_strength=0.55,
-            cyclorama=True,
+            shadow_strength=0.70,
+            occlusion=True,
+            occlusion_strength=0.35,
+            roughness=0.55,
+            reflections=0.12,
         ),
         exposure_ev=-0.25,
-        camera_backdrop_colour=(0.88, 0.88, 0.89),
+        camera_backdrop_colour=(0.82, 0.82, 0.83),
     ),
     StudioPreset(
         id="soft_grey",
@@ -432,15 +450,15 @@ PRESETS: tuple[StudioPreset, ...] = (
         ground=GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.33, 0.335, 0.35),
-            roughness=0.80,
-            reflections=0.05,
             shadows=True,
-            shadow_strength=0.60,
-            cyclorama=True,
+            shadow_strength=0.70,
+            occlusion=True,
+            occlusion_strength=0.35,
+            roughness=0.60,
+            reflections=0.10,
         ),
         exposure_ev=0.10,
-        camera_backdrop_colour=(0.35, 0.36, 0.38),
+        camera_backdrop_colour=(0.32, 0.33, 0.35),
     ),
     StudioPreset(
         id="dark_dramatic",
@@ -478,14 +496,15 @@ PRESETS: tuple[StudioPreset, ...] = (
         ground=GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.014, 0.015, 0.019),
-            roughness=0.30,
-            reflections=0.38,
             shadows=True,
-            shadow_strength=1.0,
+            shadow_strength=0.90,
+            occlusion=True,
+            occlusion_strength=0.50,
+            roughness=0.30,
+            reflections=0.35,
         ),
         exposure_ev=-0.15,
-        camera_backdrop_colour=(0.0009, 0.0010, 0.0016),
+        camera_backdrop_colour=(0.024, 0.026, 0.032),
     ),
     StudioPreset(
         id="gradient_sweep",
@@ -524,17 +543,16 @@ PRESETS: tuple[StudioPreset, ...] = (
         ground=GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.55, 0.56, 0.58),
-            roughness=0.78,
-            reflections=0.06,
             shadows=True,
-            shadow_strength=0.65,
-            cyclorama=True,
-            gradient_colours=((0.66, 0.67, 0.70), (0.018, 0.022, 0.034)),
+            shadow_strength=0.75,
+            occlusion=True,
+            occlusion_strength=0.35,
+            roughness=0.60,
+            reflections=0.12,
         ),
         exposure_ev=-0.20,
-        camera_backdrop_colour=(0.66, 0.67, 0.70),
-        camera_backdrop_top=(0.018, 0.022, 0.034),
+        camera_backdrop_colour=(0.62, 0.63, 0.66),
+        camera_backdrop_top=(0.045, 0.050, 0.065),
     ),
     StudioPreset(
         id="high_key_ecommerce",
@@ -593,15 +611,15 @@ PRESETS: tuple[StudioPreset, ...] = (
         ground=GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.90, 0.90, 0.91),
-            roughness=0.82,
-            reflections=0.03,
             shadows=True,
-            shadow_strength=0.45,
-            cyclorama=True,
+            shadow_strength=0.55,
+            occlusion=True,
+            occlusion_strength=0.25,
+            roughness=0.70,
+            reflections=0.06,
         ),
         exposure_ev=-0.30,
-        camera_backdrop_colour=(0.97, 0.97, 0.97),
+        camera_backdrop_colour=(1.0, 1.0, 1.0),
     ),
     StudioPreset(
         id="glossy_product",
@@ -651,14 +669,15 @@ PRESETS: tuple[StudioPreset, ...] = (
         ground=GroundSpec(
             enabled=True,
             transparent=False,
-            colour=(0.011, 0.012, 0.016),
-            roughness=0.10,
-            reflections=0.65,
             shadows=True,
             shadow_strength=1.0,
+            occlusion=True,
+            occlusion_strength=0.50,
+            roughness=0.10,
+            reflections=0.65,
         ),
         exposure_ev=-0.45,
-        camera_backdrop_colour=(0.0030, 0.0033, 0.0045),
+        camera_backdrop_colour=(0.0010, 0.0012, 0.0016),
     ),
 )
 
@@ -711,17 +730,13 @@ def preset_summary() -> dict[str, Any]:
                 "ground": {
                     "enabled": item.ground.enabled,
                     "transparent": item.ground.transparent,
-                    "colour": list(item.ground.colour),
-                    "roughness": item.ground.roughness,
-                    "reflections": item.ground.reflections,
                     "shadows": item.ground.shadows,
                     "shadow_strength": item.ground.shadow_strength,
-                    "cyclorama": item.ground.cyclorama,
-                    "gradient_colours": (
-                        [list(c) for c in item.ground.gradient_colours]
-                        if item.ground.gradient_colours is not None
-                        else None
-                    ),
+                    "occlusion": item.ground.occlusion,
+                    "occlusion_strength": item.ground.occlusion_strength,
+                    "roughness": item.ground.roughness,
+                    "reflections": item.ground.reflections,
+                    "size_m": item.ground.size_m,
                 },
                 "groups": list(item.groups),
             }
@@ -836,13 +851,94 @@ def ev_from_energy(energy: float, scale: float) -> float:
 def ground_plane_size_m(bbox_dims: tuple[float, float, float]) -> float:
     """Return the auto-placed Ground plane edge length in metres.
 
-    Scales strictly with the model's longest dimension (12x) so the Ground and
-    cyclorama stay self-similar for a 30 mm earbud and a 2 m chair alike.
+    Scales strictly with the model's longest dimension (12x) so the three Ground
+    planes stay self-similar for a 30 mm earbud and a 2 m chair alike.
     """
     largest = max((float(value) for value in bbox_dims), default=DESIGN_SIZE)
     if largest <= 0.0:
-        return DESIGN_SIZE * 12.0
-    return largest * 12.0
+        return DESIGN_SIZE * GROUND_SIZE_FACTOR
+    return largest * GROUND_SIZE_FACTOR
+
+
+def shadow_lift(shadow_strength: float) -> float:
+    """Return the shadow-catcher Emission lift for a 0..1 shadow strength.
+
+    100 % shadow strength gives 0 (full shadow); 0 % gives :data:`SHADOW_LIFT_MAX`,
+    the point where the shadow disappears against the background.
+    """
+    strength = max(0.0, min(1.0, float(shadow_strength)))
+    return (1.0 - strength) * SHADOW_LIFT_MAX
+
+
+def ground_occlusion_distance(model_height: float) -> float:
+    """Return the Ambient Occlusion node Distance (0.3 x the model height)."""
+    return max(float(model_height), 1.0e-4) * GROUND_OCCLUSION_DISTANCE_FACTOR
+
+
+def clamp_ground_size_mm(value: float) -> float:
+    return max(GROUND_SIZE_MM_MIN, min(GROUND_SIZE_MM_MAX, float(value)))
+
+
+def pbr_neutral_rgb(
+    colour: tuple[float, float, float],
+) -> tuple[float, float, float]:
+    """Return a linear RGB colour after the Khronos PBR Neutral tone map.
+
+    The Khronos PBR Neutral reference implementation (the ``pbrNeutral.cube``
+    curve Blender uses); used to retune and test the preset camera backdrop
+    colours under Khronos PBR Neutral. Blender's LUT interpolation differs by
+    less than 2/255 from the analytic curve.
+    """
+    start_compression = 0.8 - 0.04
+    desaturation = 0.15
+    red, green, blue = (float(component) for component in colour[:3])
+    low = min(red, green, blue)
+    offset = low - 6.25 * low * low if low < 0.08 else 0.04
+    red, green, blue = red - offset, green - offset, blue - offset
+    peak = max(red, green, blue)
+    if peak < start_compression:
+        return (red, green, blue)
+    delta = 1.0 - start_compression
+    new_peak = 1.0 - delta * delta / (peak + delta - start_compression)
+    scale = new_peak / peak
+    red, green, blue = red * scale, green * scale, blue * scale
+    grey = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0)
+    return (
+        red * (1.0 - grey) + new_peak * grey,
+        green * (1.0 - grey) + new_peak * grey,
+        blue * (1.0 - grey) + new_peak * grey,
+    )
+
+
+def pbr_neutral_channel(value: float) -> float:
+    """Return one grey linear channel after the Khronos PBR Neutral tone map."""
+    return pbr_neutral_rgb((float(value), float(value), float(value)))[0]
+
+
+def linear_to_srgb(value: float) -> float:
+    """Return the sRGB-encoded value for one linear channel (clamped 0..1)."""
+    clamped = max(0.0, min(1.0, float(value)))
+    if clamped <= 0.0031308:
+        return clamped * 12.92
+    return 1.055 * (clamped ** (1.0 / 2.4)) - 0.055
+
+
+def tone_mapped_srgb(
+    colour: tuple[float, float, float], exposure_ev: float = 0.0
+) -> tuple[float, float, float]:
+    """Return the displayed sRGB (0..1) of a linear camera-backdrop colour.
+
+    Applies the view exposure (linear scale ``2**EV``) and the Khronos PBR
+    Neutral tone map, matching the presets' default view settings.
+    """
+    gain = 2.0 ** float(exposure_ev)
+    red, green, blue = (float(component) * gain for component in colour[:3])
+    mapped = pbr_neutral_rgb((red, green, blue))
+    return (
+        linear_to_srgb(mapped[0]),
+        linear_to_srgb(mapped[1]),
+        linear_to_srgb(mapped[2]),
+    )
 
 
 def ground_plane_design_size() -> float:

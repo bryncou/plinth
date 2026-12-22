@@ -73,6 +73,7 @@ def main() -> int:
     lights = []
     cameras = []
     ground = None
+    grounds: list[dict] = []
     for obj in sorted(bpy.data.objects, key=lambda item: item.name):
         if obj.type == "LIGHT":
             data = obj.data
@@ -97,16 +98,44 @@ def main() -> int:
             )
         elif obj.type == "CAMERA":
             cameras.append(obj.name)
-        elif obj.name == "Ground":
-            ground = {
-                "present": True,
+        elif obj.get("plinth_ground"):
+            role = str(obj.get("plinth_ground_role", ""))
+            entry = {
+                "name": obj.name,
+                "role": role,
+                "location": [round(float(value), 6) for value in obj.location],
+                "scale": [round(float(value), 6) for value in obj.scale],
                 "shadow_catcher": bool(obj.is_shadow_catcher),
-                "location_z": round(float(obj.location.z), 6),
+                "hide_render": bool(obj.hide_render),
+                "visible_camera": bool(obj.visible_camera),
+                "visible_diffuse": bool(obj.visible_diffuse),
+                "visible_glossy": bool(obj.visible_glossy),
+                "visible_transmission": bool(obj.visible_transmission),
+                "visible_volume_scatter": bool(obj.visible_volume_scatter),
+                "visible_shadow": bool(obj.visible_shadow),
+                "vertices": len(obj.data.vertices),
+                "polygons": len(obj.data.polygons),
                 "materials": [
                     slot.material.name for slot in obj.material_slots if slot.material
                 ],
-                "hide_render": bool(obj.hide_render),
+                "material_nodes": (
+                    sorted(node.name for node in obj.material_slots[0].material.node_tree.nodes)
+                    if obj.material_slots and obj.material_slots[0].material is not None
+                    else []
+                ),
             }
+            grounds.append(entry)
+            if role == "shadow":
+                ground = {
+                    "present": True,
+                    "shadow_catcher": bool(obj.is_shadow_catcher),
+                    "location_z": round(float(obj.location.z), 6),
+                    "materials": [
+                        slot.material.name for slot in obj.material_slots if slot.material
+                    ],
+                    "hide_render": bool(obj.hide_render),
+                }
+    grounds.sort(key=lambda item: item["role"])
     ground = ground or {"present": False}
 
     tree = scene.compositing_node_group
@@ -169,6 +198,12 @@ def main() -> int:
             "lights": lights,
             "cameras": cameras,
             "ground": ground,
+            "grounds": grounds,
+            "world_mask": bool(
+                world is not None
+                and world.node_tree is not None
+                and world.node_tree.nodes.get("Plinth Floor Reflection Mask") is not None
+            ),
             "view_layer_lightgroups": sorted(group.name for group in layer.lightgroups),
             "compositor": compositor,
             "world": {

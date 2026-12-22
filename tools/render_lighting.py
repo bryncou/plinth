@@ -10,7 +10,7 @@ For every studio preset the tool applies the preset (through the same runtime co
 operator uses) to generated earbud-size (30 mm), speaker-size (200 mm) and chair-size (2 m)
 products, renders each combination with Cycles, stores the design-size renders as the asset
 previews in ``addon/plinth/assets/lighting.blend`` and composes the 6x3 contact sheet for
-``handback/img/STAGE-05/presets_sheet.png``. A JSON report of clipped-pixel percentages and
+``handback/img/STAGE-05c/presets_sheet.png``. A JSON report of clipped-pixel percentages and
 render times is written next to the sheet.
 """
 
@@ -339,7 +339,7 @@ def main() -> int:
         )
     )
     sheets_dir = Path(
-        _option(args, "--sheets-dir", str(ROOT / "handback" / "img" / "STAGE-05"))
+        _option(args, "--sheets-dir", str(ROOT / "handback" / "img" / "STAGE-05c"))
     )
     thumbnails_dir.mkdir(parents=True, exist_ok=True)
     sheets_dir.mkdir(parents=True, exist_ok=True)

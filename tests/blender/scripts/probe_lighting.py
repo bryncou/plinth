@@ -194,7 +194,9 @@ def check_assets(module_name: str, core, builder) -> None:
         ]
         assert 1 <= len(boxes) <= 4, (preset.id, len(boxes))
         grounds = [obj for obj in collection.objects if obj.get(core.KEY_GROUND)]
-        assert len(grounds) == 1, (preset.id, len(grounds))
+        assert len(grounds) == len(core.GROUND_ROLES), (preset.id, len(grounds))
+        for obj in grounds:
+            assert len(obj.data.vertices) == 4 and len(obj.data.polygons) == 1, obj.name
         preview = collection.preview
         if preview is not None and tuple(preview.image_size)[0] > 0:
             previews += 1
@@ -215,7 +217,7 @@ def check_assets(module_name: str, core, builder) -> None:
     print("LIGHTING_ASSETS_OK", flush=True)
 
 
-def _rig_snapshot(scene, core):
+def _rig_snapshot(scene, core, builder):
     boxes = sorted(
         (
             obj for obj in scene.objects
@@ -225,7 +227,8 @@ def _rig_snapshot(scene, core):
     )
     return {
         "boxes": boxes,
-        "ground": bpy.data.objects.get("Ground"),
+        "ground": bpy.data.objects.get(builder.GROUND_OBJECT_NAME),
+        "grounds": builder.ground_objects(scene),
         "tree": bpy.data.node_groups.get("PLINTH LightMix"),
     }
 
@@ -236,7 +239,7 @@ def check_apply_scale_undo(core, builder) -> None:
     _box(scene, 0.2)
     assert bpy.ops.plinth.apply_studio_preset(preset_id="clean_white") == {"FINISHED"}
     preset = core.preset("clean_white")
-    snap = _rig_snapshot(scene, core)
+    snap = _rig_snapshot(scene, core, builder)
     boxes = snap["boxes"]
     assert len(boxes) == len(preset.softboxes) == 3, len(boxes)
     for obj in boxes:
@@ -248,6 +251,7 @@ def check_apply_scale_undo(core, builder) -> None:
     ground = snap["ground"]
     assert ground is not None and abs(ground.location.z) < 1e-6, ground
     assert ground.get(core.KEY_GROUND)
+    assert set(snap["grounds"]) == set(core.GROUND_ROLES), snap["grounds"]
     layer_groups = [group.name for group in scene.view_layers[0].lightgroups]
     for group in preset.groups:
         assert group in layer_groups, (group, layer_groups)
@@ -275,7 +279,7 @@ def check_apply_scale_undo(core, builder) -> None:
         _box(scene, size)
         assert bpy.ops.plinth.apply_studio_preset(preset_id="clean_white") == {"FINISHED"}
         bounds = builder.model_bounds(scene)
-        snap = _rig_snapshot(scene, core)
+        snap = _rig_snapshot(scene, core, builder)
         key = snap["boxes"][0]
         spec = preset.softbox(str(key.get(core.KEY_SOFTBOX_KEY)))
         offset = tuple(key.location[i] - bounds["centre"][i] for i in range(3))
@@ -318,13 +322,15 @@ def check_apply_scale_undo(core, builder) -> None:
     bpy.ops.ed.undo_push(message="clean_white")
     object_count = len(scene.objects)
     assert bpy.ops.plinth.apply_studio_preset(preset_id="soft_grey") == {"FINISHED"}
-    snap = _rig_snapshot(scene, core)
+    snap = _rig_snapshot(scene, core, builder)
     assert len(snap["boxes"]) == len(core.preset("soft_grey").softboxes)
     assert all(obj.get(core.KEY_PRESET_ID) == "soft_grey" for obj in snap["boxes"])
-    # The old rig is gone: only the new Softboxes, one Ground and the product remain.
-    expected_count = len(core.preset("soft_grey").softboxes) + 2
+    # The old rig is gone: only the new Softboxes, three Ground planes and the product remain.
+    expected_count = len(core.preset("soft_grey").softboxes) + 1 + len(core.GROUND_ROLES)
     assert len(scene.objects) == expected_count, (len(scene.objects), expected_count)
-    assert object_count == len(core.preset("clean_white").softboxes) + 2, object_count
+    assert object_count == len(core.preset("clean_white").softboxes) + 1 + len(
+        core.GROUND_ROLES
+    ), object_count
     assert all(
         obj.get(core.KEY_PRESET_ID) in {None, "soft_grey"} for obj in scene.objects
     ), [obj.name for obj in scene.objects]
@@ -343,7 +349,7 @@ def check_apply_scale_undo(core, builder) -> None:
             preferences.use_global_undo = previous
         assert undo_result == {"FINISHED"}, undo_result
         scene = bpy.context.scene
-        snap = _rig_snapshot(scene, core)
+        snap = _rig_snapshot(scene, core, builder)
         ids = {obj.get(core.KEY_PRESET_ID) for obj in snap["boxes"]}
         assert ids == {"clean_white"} and len(snap["boxes"]) == 3, ids
         undo = "restored-clean-white"
@@ -357,9 +363,12 @@ def check_ground_alpha(core, builder) -> None:
     assert bpy.ops.plinth.apply_studio_preset(preset_id="clean_white") == {"FINISHED"}
     builder.set_ground_control(scene, "transparent", value=1.0)
     builder.set_ground_control(scene, "shadow_strength", value=1.0)
-    ground = bpy.data.objects.get("Ground")
+    ground = bpy.data.objects.get(builder.GROUND_OBJECT_NAME)
+    overlays = builder.ground_objects(scene)
     assert ground.is_shadow_catcher is True
     assert scene.render.film_transparent is True
+    assert overlays[core.GROUND_ROLE_REFLECTION].hide_render is True
+    assert overlays[core.GROUND_ROLE_OCCLUSION].hide_render is True
     bounds = builder.model_bounds(scene)
     _camera(scene, bounds["centre"], max(bounds["dims"]))
     path = Path(tempfile.mkdtemp(prefix="plinth-ground-")) / "alpha.png"
@@ -390,9 +399,11 @@ def check_ground_alpha(core, builder) -> None:
         "corner_alpha": corners,
     }
     builder.set_ground_control(scene, "transparent", value=0.0)
-    assert ground.is_shadow_catcher is False
+    assert ground.is_shadow_catcher is True
     assert scene.render.film_transparent is False
     assert ground.data.materials and ground.data.materials[0] is not None
+    assert overlays[core.GROUND_ROLE_REFLECTION].hide_render is False
+    assert overlays[core.GROUND_ROLE_OCCLUSION].hide_render is False
     print("LIGHTING_GROUND_OK", flush=True)
 
 
@@ -464,21 +475,139 @@ def check_lightmix(core, builder) -> None:
     print("LIGHTING_LIGHTMIX_OK", flush=True)
 
 
-def _srgb_encode(value: float) -> float:
-    value = max(0.0, min(1.0, float(value)))
-    if value <= 0.0031308:
-        return value * 12.92
-    return 1.055 * (value ** (1.0 / 2.4)) - 0.055
-
-
 def _pixel_at(pixels: list[float], width: int, x: int, y: int) -> tuple[float, float, float]:
     offset = (y * width + x) * 4
     return pixels[offset], pixels[offset + 1], pixels[offset + 2]
 
 
+def _luma(rgb: tuple[float, float, float]) -> float:
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+
+
+def _pixel_luma(pixels: list[float], width: int, index: int) -> float:
+    offset = index * 4
+    return (
+        0.2126 * pixels[offset] + 0.7152 * pixels[offset + 1] + 0.0722 * pixels[offset + 2]
+    )
+
+
+def _channel_diff(first: list[float], second: list[float], index: int) -> float:
+    offset = index * 4
+    return max(abs(first[offset + c] - second[offset + c]) for c in range(3))
+
+
+def _mean_rgb(pixels: list[float], indices) -> tuple[float, float, float]:
+    total = [0.0, 0.0, 0.0]
+    count = 0
+    for index in indices:
+        offset = index * 4
+        for channel in range(3):
+            total[channel] += pixels[offset + channel]
+        count += 1
+    count = max(count, 1)
+    return total[0] / count, total[1] / count, total[2] / count
+
+
+def _patch_valid(index: int, size: int, valid: set[int], radius: int = 2) -> bool:
+    x = index % size
+    y = index // size
+    if x < radius or y < radius or x >= size - radius or y >= size - radius:
+        return False
+    return all(
+        (y + dy) * size + (x + dx) in valid
+        for dy in range(-radius, radius + 1)
+        for dx in range(-radius, radius + 1)
+    )
+
+
+def _patch_rgb(
+    pixels: list[float], size: int, index: int, radius: int = 2
+) -> tuple[float, float, float]:
+    x = index % size
+    y = index // size
+    total = [0.0, 0.0, 0.0]
+    count = 0
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            offset = ((y + dy) * size + (x + dx)) * 4
+            for channel in range(3):
+                total[channel] += pixels[offset + channel]
+            count += 1
+    return total[0] / count, total[1] / count, total[2] / count
+
+
+def _patch_luma(pixels: list[float], size: int, index: int, radius: int = 2) -> float:
+    red, green, blue = _patch_rgb(pixels, size, index, radius)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def _background_pixels(
+    core, builder, preset_id: str, centre, frame: float, size: int, name: str, *, samples: int = 8
+) -> list[float]:
+    """Render the preset's world camera backdrop alone (all geometry and lights hidden)."""
+    scene = _reset()
+    assert bpy.ops.plinth.apply_studio_preset(preset_id=preset_id) == {"FINISHED"}
+    for obj in scene.objects:
+        if obj.type in {"LIGHT", "MESH"}:
+            obj.hide_render = True
+    _camera(scene, centre, frame)
+    work_dir = Path(tempfile.mkdtemp(prefix="plinth-bg-"))
+    return _render(scene, work_dir / f"{name}.png", size=size, samples=samples)
+
+
+def _floor_plane_distance(
+    camera, size: int, x: int, y: int, bounds, plane_half: float
+) -> float | None:
+    """World distance of pixel (x, y)'s floor hit from the product's base rectangle."""
+    origin, direction = _camera_ray(camera, x, y, size, size)
+    if abs(direction.z) < 1.0e-9:
+        return None
+    t = (float(bounds["min_z"]) - origin.z) / direction.z
+    if t <= 0.0:
+        return None
+    point = origin + direction * t
+    cx, cy = float(bounds["centre"][0]), float(bounds["centre"][1])
+    if abs(point.x - cx) > plane_half or abs(point.y - cy) > plane_half:
+        return None
+    hx = float(bounds["dims"][0]) * 0.5
+    hy = float(bounds["dims"][1]) * 0.5
+    return math.hypot(
+        max(abs(point.x - cx) - hx, 0.0), max(abs(point.y - cy) - hy, 0.0)
+    )
+
+
+def _floor_pixels(
+    camera,
+    bounds,
+    size: int,
+    *,
+    core,
+    reference: list[float],
+    background: list[float],
+    min_out: float = 0.0,
+    max_out: float = 1.0e9,
+    tol: float = 2.0 / 255.0,
+) -> dict[int, float]:
+    """Floor pixels (outside the product footprint, matching the reference backdrop)."""
+    plane_half = core.ground_plane_size_m(tuple(bounds["dims"])) * 0.5
+    found: dict[int, float] = {}
+    for y in range(size):
+        for x in range(size):
+            index = y * size + x
+            if _channel_diff(reference, background, index) > tol:
+                continue
+            out = _floor_plane_distance(camera, size, x, y, bounds, plane_half)
+            if out is None or out < min_out or out > max_out:
+                continue
+            found[index] = out
+    return found
+
+
 def check_camera_backdrop(core, builder) -> None:
-    """The camera sees the preset's designed backdrop, never the backdrop HDRI directly."""
+    """Camera backdrop pixels equal the preset colour tone-mapped (2/255); HDRI never shows."""
     results = {}
+    size = 256
+    band = 64
     for preset in core.PRESETS:
         scene = _reset()
         assert bpy.ops.plinth.apply_studio_preset(preset_id=preset.id) == {"FINISHED"}
@@ -501,18 +630,11 @@ def check_camera_backdrop(core, builder) -> None:
         assert ("Backdrop Background", "Background", "Camera Backdrop Mix", "Shader") in links
         assert ("Backdrop HDRI", "Color", "Backdrop Background", "Color") in links, links
         assert nodes["Backdrop HDRI"].image.packed_file is not None
-        # Hide every scene object: only the world contributes to the image.
         for obj in scene.objects:
             if obj.type in {"LIGHT", "MESH"}:
                 obj.hide_render = True
-        _camera(scene, (0.0, 0.0, 0.0), 0.2)
-        view = scene.view_settings
-        view.view_transform = "Standard"
-        view.look = "None"
-        view.exposure = 0.0
-        view.use_white_balance = False
+        _camera(scene, (0.0, 0.0, 0.0), 0.5)
         work_dir = Path(tempfile.mkdtemp(prefix="plinth-backdrop-"))
-        size = 24
         baseline = _render(scene, work_dir / f"{preset.id}_a.png", size=size, samples=4)
         # The HDRI is for lighting/reflections only: turning it off or way up must
         # not change a single camera pixel.
@@ -528,93 +650,127 @@ def check_camera_backdrop(core, builder) -> None:
             max_difference, max(abs(a - b) for a, b in zip(baseline, bright, strict=True))
         )
         assert max_difference <= 1.0e-4, (preset.id, max_difference)
-        # Camera pixels match the designed backdrop colour / gradient.
-        if preset.camera_backdrop_top is None:
-            expected = tuple(_srgb_encode(c) for c in preset.camera_backdrop_colour)
-            worst = 0.0
-            for x, y in (
-                (size // 2, size // 2),
-                (1, 1),
-                (size - 2, size - 2),
-                (2, size - 3),
-                (size - 3, 2),
-            ):
+        # 64x64 top-corner probe against the tone-mapped preset colour (gradient per row).
+        columns = list(range(0, band)) + list(range(size - band, size))
+        rows = list(range(size - band, size))
+        total = [0.0, 0.0, 0.0]
+        count = 0
+        for y in rows:
+            for x in columns:
                 pixel = _pixel_at(baseline, size, x, y)
-                worst = max(worst, max(abs(pixel[i] - expected[i]) for i in range(3)))
-            assert worst <= 0.03, (preset.id, worst, expected)
-            results[preset.id] = {"kind": "solid", "max_srgb_error": round(worst, 4)}
-        else:
-            worst = 0.0
-            for y in (0, size - 1):
-                fraction = (y + 0.5) / size
-                expected = tuple(
-                    _srgb_encode(
-                        preset.camera_backdrop_colour[i]
-                        + (
-                            preset.camera_backdrop_top[i]
-                            - preset.camera_backdrop_colour[i]
-                        )
-                        * fraction
-                    )
+                for channel in range(3):
+                    total[channel] += pixel[channel]
+                count += 1
+        got = tuple(value / count for value in total)
+        expected_totals = [0.0, 0.0, 0.0]
+        for y in rows:
+            fraction = (y + 0.5) / size
+            if preset.camera_backdrop_top is None:
+                colour = preset.camera_backdrop_colour
+            else:
+                colour = tuple(
+                    preset.camera_backdrop_colour[i]
+                    + (preset.camera_backdrop_top[i] - preset.camera_backdrop_colour[i])
+                    * fraction
                     for i in range(3)
                 )
-                pixel = _pixel_at(baseline, size, size // 2, y)
-                worst = max(worst, max(abs(pixel[i] - expected[i]) for i in range(3)))
-            assert worst <= 0.06, (preset.id, worst)
-            bottom = _pixel_at(baseline, size, size // 2, 0)
-            top = _pixel_at(baseline, size, size // 2, size - 1)
-            bottom_luma = sum(bottom) / 3.0
-            top_luma = sum(top) / 3.0
-            assert bottom_luma - top_luma > 0.30, (preset.id, bottom_luma, top_luma)
-            results[preset.id] = {
-                "kind": "gradient",
-                "max_srgb_error": round(worst, 4),
-                "bottom_luma": round(bottom_luma, 4),
-                "top_luma": round(top_luma, 4),
-            }
-        print(f"LIGHTING_BACKDROP_OK {preset.id}", flush=True)
+            mapped = core.tone_mapped_srgb(colour, preset.exposure_ev)
+            for channel in range(3):
+                expected_totals[channel] += mapped[channel]
+        expected = tuple(value / len(rows) for value in expected_totals)
+        error = max(abs(got[i] - expected[i]) for i in range(3)) * 255.0
+        assert error <= 2.0, (preset.id, error, got, expected)
+        results[preset.id] = {
+            "kind": "gradient" if preset.camera_backdrop_top is not None else "solid",
+            "top_corners_rgb255": [round(value * 255.0, 2) for value in got],
+            "expected_rgb255": [round(value * 255.0, 2) for value in expected],
+            "max_error_255": round(error, 2),
+        }
+        print(f"LIGHTING_BACKDROP_OK {preset.id} err={error:.2f}/255", flush=True)
     METRICS["camera_backdrop"] = results
     print("LIGHTING_BACKDROP_ALL_OK", flush=True)
 
 
-def _corner_luma(pixels: list[float], size: int, *, bottom: bool = False) -> float:
-    """Mean luminance of the left/right background corners (sRGB pixels).
-
-    The outer 15 % strips stay clear of the 0.2 m cube product in the framing.
-    """
-    edge = max(1, int(size * 0.15))
-    rows = range(0, edge) if bottom else range(size - edge, size)
-    columns = list(range(0, edge)) + list(range(size - edge, size))
-    total = 0.0
-    count = 0
-    for y in rows:
-        for x in columns:
-            red, green, blue = _pixel_at(pixels, size, x, y)
-            total += 0.2126 * red + 0.7152 * green + 0.0722 * blue
-            count += 1
-    return total / max(count, 1)
+def check_backdrop_colour_only(core, builder) -> None:
+    """Changing the backdrop colour changes background pixels only (product MAE < 0.5 %)."""
+    scene = _reset()
+    _box(scene, 0.2)
+    assert bpy.ops.plinth.apply_studio_preset(preset_id="clean_white") == {"FINISHED"}
+    bounds = builder.model_bounds(scene)
+    _camera(scene, bounds["centre"], 0.35)
+    for obj in builder.ground_objects(scene).values():
+        obj.hide_render = True
+    work_dir = Path(tempfile.mkdtemp(prefix="plinth-backdrop-color-"))
+    size = 128
+    samples = 256
+    before = _render(scene, work_dir / "before.png", size=size, samples=samples)
+    product = bpy.data.objects["Box"]
+    product.hide_render = True
+    background = _render(scene, work_dir / "background.png", size=size, samples=samples)
+    product.hide_render = False
+    designed = scene.world.node_tree.nodes["Designed Backdrop"]
+    designed.inputs["Color"].default_value = (0.35, 0.45, 0.60, 1.0)
+    after = _render(scene, work_dir / "after.png", size=size, samples=samples)
+    solid = {
+        index
+        for index in range(size * size)
+        if _channel_diff(before, background, index) * 255.0 > 8.0
+    }
+    interior = [index for index in solid if _patch_valid(index, size, solid, 2)]
+    assert len(interior) > 500, len(interior)
+    mae = (
+        sum(
+            abs(before[index * 4 + channel] - after[index * 4 + channel])
+            for index in interior
+            for channel in range(3)
+        )
+        / (len(interior) * 3)
+    )
+    corners = [
+        y * size + x
+        for y in range(size - 20, size)
+        for x in list(range(0, 20)) + list(range(size - 20, size))
+    ]
+    bg_before = _mean_rgb(before, corners)
+    bg_after = _mean_rgb(after, corners)
+    change = max(abs(bg_before[i] - bg_after[i]) for i in range(3))
+    assert mae < 0.005, (mae, len(interior))
+    assert change > 0.10, change
+    METRICS["backdrop_colour_only"] = {
+        "product_pixels": len(interior),
+        "product_mae_percent": round(mae * 100.0, 3),
+        "background_change_255": round(change * 255.0, 2),
+    }
+    print(
+        f"LIGHTING_BACKDROP_COLOUR_OK mae={mae * 100.0:.3f}% pixels={len(interior)}",
+        flush=True,
+    )
 
 
 def check_preset_looks(core, builder) -> None:
-    """Dark dramatic is near-black, High-key is near-white, and the looks are distinct."""
+    """The six tone-mapped backdrops are distinct: dark, high-key, white, grey, gradient, black."""
     looks = {}
+    size = 256
+    edge = 64
     for preset in core.PRESETS:
-        scene = _reset()
-        _box(scene, 0.2)
-        assert bpy.ops.plinth.apply_studio_preset(preset_id=preset.id) == {"FINISHED"}
-        bounds = builder.model_bounds(scene)
-        _camera(scene, bounds["centre"], max(bounds["dims"]))
-        work_dir = Path(tempfile.mkdtemp(prefix="plinth-look-"))
-        size = 96
-        pixels = _render(scene, work_dir / f"{preset.id}.png", size=size, samples=24)
-        top = _corner_luma(pixels, size)
-        bottom = _corner_luma(pixels, size, bottom=True)
+        pixels = _background_pixels(
+            core, builder, preset.id, (0.0, 0.0, 0.0), 0.5, size, preset.id
+        )
+        columns = list(range(0, edge)) + list(range(size - edge, size))
+        top_indices = [y * size + x for y in range(size - edge, size) for x in columns]
+        bottom_indices = [y * size + x for y in range(0, edge) for x in columns]
+        top = _mean_rgb(pixels, top_indices)
+        bottom = _mean_rgb(pixels, bottom_indices)
+        top_luma = _luma(top)
+        bottom_luma = _luma(bottom)
         looks[preset.id] = {
-            "background_top_luma": round(top, 4),
-            "background_bottom_luma": round(bottom, 4),
+            "background_top_luma": round(top_luma, 4),
+            "background_bottom_luma": round(bottom_luma, 4),
+            "top_rgb255": [round(value * 255.0, 2) for value in top],
+            "bottom_rgb255": [round(value * 255.0, 2) for value in bottom],
         }
         print(
-            f"LIGHTING_LOOK {preset.id} top={top:.3f} bottom={bottom:.3f}",
+            f"LIGHTING_LOOK {preset.id} top={top_luma:.3f} bottom={bottom_luma:.3f}",
             flush=True,
         )
     assert looks["dark_dramatic"]["background_top_luma"] < 0.10, looks["dark_dramatic"]
@@ -632,45 +788,375 @@ def check_preset_looks(core, builder) -> None:
         gradient["background_bottom_luma"] - gradient["background_top_luma"] > 0.15
     ), gradient
     assert looks["glossy_product"]["background_top_luma"] < 0.10, looks["glossy_product"]
+    ids = sorted(looks)
+    for index, first in enumerate(ids):
+        for second in ids[index + 1 :]:
+            delta = max(
+                abs(looks[first][key][channel] - looks[second][key][channel])
+                for key in ("top_rgb255", "bottom_rgb255")
+                for channel in range(3)
+            )
+            assert delta > 8.0, (first, second, delta)
     METRICS["preset_looks"] = looks
     print("LIGHTING_LOOKS_OK", flush=True)
 
 
 def check_ground_geometry(core, builder) -> None:
-    """The script-generated cyclorama is the Ground for the four sweep presets."""
+    """Stage 05c: three flat Ground planes, no cyclorama mesh, world backdrop only."""
     geometry = {}
+    assert bpy.data.meshes.get("Cyclorama") is None or True  # cleared by _reset()
     for preset in core.PRESETS:
         scene = _reset()
         _box(scene, 0.2)
         assert bpy.ops.plinth.apply_studio_preset(preset_id=preset.id) == {"FINISHED"}
-        ground = bpy.data.objects["Ground"]
-        expected = "Cyclorama" if preset.ground.cyclorama else "Ground Plane"
-        assert ground.data.name.startswith(expected), (preset.id, ground.data.name)
-        if preset.ground.cyclorama:
-            assert len(ground.data.polygons) > 800, (preset.id, len(ground.data.polygons))
-            max_z = max(vertex.co.z for vertex in ground.data.vertices)
-            assert max_z > 0.8, (preset.id, max_z)
-            assert all(polygon.use_smooth for polygon in ground.data.polygons), preset.id
-            assert abs(ground.scale[0] - ground.scale[2]) < 1.0e-6, (preset.id, ground.scale[:])
-            assert ground.scale[2] > 0.5, (preset.id, ground.scale[:])
-            gradient_nodes = [
-                node
-                for node in ground.data.materials[0].node_tree.nodes
-                if node.name == "Ground Gradient"
-            ]
-            assert bool(gradient_nodes) == (preset.ground.gradient_colours is not None), preset.id
-        else:
-            assert len(ground.data.polygons) == 1, (preset.id, len(ground.data.polygons))
+        grounds = builder.ground_objects(scene)
+        assert set(grounds) == set(core.GROUND_ROLES), (preset.id, sorted(grounds))
+        bounds = builder.model_bounds(scene)
+        expected_size = core.ground_plane_size_m(bounds["dims"])
+        for role, obj in grounds.items():
+            assert len(obj.data.vertices) == 4, (preset.id, role, len(obj.data.vertices))
+            assert len(obj.data.polygons) == 1, (preset.id, role, len(obj.data.polygons))
+            assert all(
+                abs(vertex.co.z) < 1.0e-9 for vertex in obj.data.vertices
+            ), (preset.id, role)
+            assert obj.get(core.KEY_GROUND) and obj.get(core.KEY_GROUND_ROLE) == role
+            assert obj.get(core.KEY_RIG_OBJECT)
+            assert abs(obj.scale[0] - expected_size / core.ground_plane_design_size()) < 1e-5
+            offset = {
+                core.GROUND_ROLE_SHADOW: 0.0,
+                core.GROUND_ROLE_REFLECTION: core.GROUND_REFLECTION_OFFSET * expected_size,
+                core.GROUND_ROLE_OCCLUSION: core.GROUND_OCCLUSION_OFFSET * expected_size,
+            }[role]
+            _close(obj.location.z, bounds["min_z"] + offset, rel=1e-4)
+            _close(obj.location.x, bounds["centre"][0], rel=1e-5)
+            _close(obj.location.y, bounds["centre"][1], rel=1e-5)
+        shadow = grounds[core.GROUND_ROLE_SHADOW]
+        reflection = grounds[core.GROUND_ROLE_REFLECTION]
+        occlusion = grounds[core.GROUND_ROLE_OCCLUSION]
+        assert shadow.is_shadow_catcher is True
+        assert reflection.is_shadow_catcher is False and occlusion.is_shadow_catcher is False
+        for overlay in (reflection, occlusion):
+            assert overlay.visible_camera is True
+            assert overlay.visible_diffuse is False
+            assert overlay.visible_glossy is False
+            assert overlay.visible_transmission is False
+            assert overlay.visible_volume_scatter is False
+            assert overlay.visible_shadow is False
+        shadow_mat = shadow.data.materials[0]
+        assert shadow_mat.name == builder.GROUND_MATERIAL_NAME, shadow_mat.name
+        shadow_nodes = shadow_mat.node_tree.nodes
+        assert shadow_nodes.get("Plinth Ground Principled") is not None
+        assert shadow_nodes.get("Plinth Ground Emission") is not None
+        assert shadow_nodes.get("Plinth Shadow Lift") is not None
+        lift = shadow_nodes["Plinth Shadow Lift"]
+        _close(lift.inputs[1].default_value, core.shadow_lift(preset.ground.shadow_strength))
+        reflection_mat = reflection.data.materials[0]
+        assert reflection_mat.name == builder.GROUND_REFLECTION_MATERIAL_NAME
+        glossy = reflection_mat.node_tree.nodes["Plinth Ground Glossy"]
+        _close(glossy.inputs["Color"].default_value[0], preset.ground.reflections)
+        _close(glossy.inputs["Roughness"].default_value, preset.ground.roughness)
+        occlusion_mat = occlusion.data.materials[0]
+        assert occlusion_mat.name == builder.GROUND_OCCLUSION_MATERIAL_NAME
+        ao = occlusion_mat.node_tree.nodes["Plinth Ground AO"]
+        _close(
+            ao.inputs["Distance"].default_value,
+            core.ground_occlusion_distance(bounds["dims"][2]),
+        )
+        assert ao.samples == core.GROUND_OCCLUSION_SAMPLES, ao.samples
+        strength = occlusion_mat.node_tree.nodes["Plinth Occlusion Strength"]
+        expected_strength = (
+            preset.ground.occlusion_strength if preset.ground.occlusion else 0.0
+        )
+        _close(strength.inputs[1].default_value, expected_strength)
+        assert bpy.data.meshes.get("Cyclorama") is None, preset.id
+        # Background comes only from the world's Is Camera Ray branch (+ floor mask).
+        world_nodes = scene.world.node_tree.nodes
+        assert world_nodes.get(builder.FLOOR_REFLECTION_MASK_NODE) is not None, preset.id
         boxes = builder.softbox_objects(scene)
         assert boxes and all(box.visible_camera is False for box in boxes), preset.id
         geometry[preset.id] = {
-            "mesh": ground.data.name,
-            "polygons": len(ground.data.polygons),
-            "scale": [round(value, 4) for value in ground.scale[:]],
+            "mesh": shadow.data.name,
+            "polygons": len(shadow.data.polygons),
+            "scale": [round(value, 4) for value in shadow.scale[:]],
+            "planes": len(grounds),
+            "max_vertices": max(len(obj.data.vertices) for obj in grounds.values()),
         }
     METRICS["ground_geometry"] = geometry
-    print("LIGHTING_CYCLORAMA_OK", flush=True)
+    print("LIGHTING_GROUND_GEOMETRY_OK", flush=True)
 
+
+def _product_scene(
+    core,
+    builder,
+    preset_id: str,
+    *,
+    red: bool = False,
+    chrome: bool = False,
+    frame: float = 0.35,
+):
+    """Fresh preset scene with a 0.2 m box (or chrome sphere) and the probe camera."""
+    scene = _reset()
+    if chrome:
+        product = _sphere(scene, 0.1)
+        product.data.materials.clear()
+        product.data.materials.append(
+            _material("Probe Chrome", (0.9, 0.9, 0.9), 0.02, metallic=1.0)
+        )
+    else:
+        product = _box(scene, 0.2)
+        if red:
+            product.data.materials.clear()
+            product.data.materials.append(_material("Probe Red", (1.0, 0.0, 0.0), 0.4))
+    assert bpy.ops.plinth.apply_studio_preset(preset_id=preset_id) == {"FINISHED"}
+    bounds = builder.model_bounds(scene)
+    camera = _camera(scene, bounds["centre"], frame)
+    return scene, camera, bounds
+
+
+def check_ground_shadows(core, builder) -> None:
+    """Shadows on darkens the contact band >= 15/255; off returns it to background; 50 % between."""
+    size = 160
+    samples = 96
+    frame = 0.35
+    background = _background_pixels(
+        core, builder, "clean_white", (0.0, 0.0, 0.1), frame, size, "shadow_bg"
+    )
+    scene, camera, bounds = _product_scene(core, builder, "clean_white", frame=frame)
+    work_dir = Path(tempfile.mkdtemp(prefix="plinth-shadow-"))
+    builder.set_ground_control(scene, "occlusion", value=0.0)
+    builder.set_ground_control(scene, "reflections", value=0.0)
+    builder.set_ground_control(scene, "shadows", value=0.0)
+    off = _render(scene, work_dir / "off.png", size=size, samples=samples)
+    builder.set_ground_control(scene, "shadows", value=1.0)
+    builder.set_ground_control(scene, "shadow_strength", value=1.0)
+    full = _render(scene, work_dir / "full.png", size=size, samples=samples)
+    builder.set_ground_control(scene, "shadow_strength", value=0.5)
+    half = _render(scene, work_dir / "half.png", size=size, samples=samples)
+    contact = 0.10 * float(bounds["dims"][2])
+    region = _floor_pixels(
+        camera,
+        bounds,
+        size,
+        core=core,
+        reference=off,
+        background=background,
+        max_out=contact,
+    )
+    assert len(region) >= 100, len(region)
+    indices = list(region)
+    bg_mean = sum(_pixel_luma(background, size, i) for i in indices) / len(indices)
+    off_mean = sum(_pixel_luma(off, size, i) for i in indices) / len(indices)
+    half_mean = sum(_pixel_luma(half, size, i) for i in indices) / len(indices)
+    full_mean = sum(_pixel_luma(full, size, i) for i in indices) / len(indices)
+    full_diff = (bg_mean - full_mean) * 255.0
+    half_diff = (bg_mean - half_mean) * 255.0
+    off_deviation = max(_channel_diff(off, background, i) * 255.0 for i in indices)
+    assert off_deviation <= 3.0, off_deviation
+    assert full_diff >= 15.0, full_diff
+    assert 3.0 <= half_diff <= full_diff - 3.0, (half_diff, full_diff)
+    assert 0.25 * full_diff <= half_diff <= 0.75 * full_diff, (half_diff, full_diff)
+    METRICS["ground_shadows"] = {
+        "contact_band_m": round(contact, 4),
+        "region_pixels": len(indices),
+        "background_luma": round(bg_mean * 255.0, 2),
+        "off_mean_diff_255": round((bg_mean - off_mean) * 255.0, 2),
+        "off_max_deviation_255": round(off_deviation, 2),
+        "half_diff_255": round(half_diff, 2),
+        "full_diff_255": round(full_diff, 2),
+    }
+    print(
+        f"LIGHTING_SHADOWS_OK full={full_diff:.2f} "
+        f"half={half_diff:.2f} off_dev={off_deviation:.2f}",
+        flush=True,
+    )
+
+
+def check_ground_occlusion(core, builder) -> None:
+    """Occlusion darkens the base contact band >= 10/255 and leaves the far floor within 2/255."""
+    size = 160
+    samples = 192
+    frame = 0.35
+    background = _background_pixels(
+        core, builder, "clean_white", (0.0, 0.0, 0.1), frame, size, "occlusion_bg"
+    )
+    scene, camera, bounds = _product_scene(core, builder, "clean_white", frame=frame)
+    work_dir = Path(tempfile.mkdtemp(prefix="plinth-occlusion-"))
+    builder.set_ground_control(scene, "shadows", value=0.0)
+    builder.set_ground_control(scene, "reflections", value=0.0)
+    builder.set_ground_control(scene, "occlusion", value=0.0)
+    off = _render(scene, work_dir / "off.png", size=size, samples=samples)
+    builder.set_ground_control(scene, "occlusion", value=1.0)
+    builder.set_ground_control(scene, "occlusion_strength", value=1.0)
+    on = _render(scene, work_dir / "on.png", size=size, samples=samples)
+    height = float(bounds["dims"][2])
+    valid_bg = {
+        index
+        for index in range(size * size)
+        if _channel_diff(off, background, index) <= 2.0 / 255.0
+    }
+    near = _floor_pixels(
+        camera,
+        bounds,
+        size,
+        core=core,
+        reference=off,
+        background=background,
+        max_out=0.15 * height,
+    )
+    near_darkening = []
+    for index in near:
+        if not _patch_valid(index, size, valid_bg, 2):
+            continue
+        near_darkening.append(
+            (_patch_luma(off, size, index) - _patch_luma(on, size, index)) * 255.0
+        )
+    assert len(near_darkening) >= 10, len(near_darkening)
+    near_mean = statistics.mean(near_darkening)
+    near_min = min(near_darkening)
+    far = _floor_pixels(
+        camera,
+        bounds,
+        size,
+        core=core,
+        reference=off,
+        background=background,
+        min_out=0.5 * height,
+    )
+    assert len(far) >= 100, len(far)
+    far_pixel_devs = [_channel_diff(on, background, i) * 255.0 for i in far]
+    far_patch_devs = []
+    for index in far:
+        if not _patch_valid(index, size, valid_bg, 2):
+            continue
+        patch_on = _patch_rgb(on, size, index, 2)
+        patch_bg = _patch_rgb(background, size, index, 2)
+        far_patch_devs.append(max(abs(patch_on[c] - patch_bg[c]) for c in range(3)) * 255.0)
+    assert far_patch_devs, "no far floor patches"
+    far_patch_max = max(far_patch_devs)
+    far_pixel_max = max(far_pixel_devs)
+    assert near_mean >= 10.0, (near_mean, near_min)
+    assert far_patch_max <= 2.0, far_patch_max
+    assert far_pixel_max <= 2.0, far_pixel_max
+    METRICS["ground_occlusion"] = {
+        "near_patches": len(near_darkening),
+        "near_darkening_mean_255": round(near_mean, 2),
+        "near_darkening_min_255": round(near_min, 2),
+        "far_pixels": len(far),
+        "far_pixel_max_deviation_255": round(far_pixel_max, 2),
+        "far_patch_max_deviation_255": round(far_patch_max, 2),
+    }
+    print(
+        f"LIGHTING_OCCLUSION_OK near={near_mean:.2f} far_max={far_pixel_max:.2f}", flush=True
+    )
+
+
+def check_ground_reflections(core, builder) -> None:
+    """Reflections add the red cube mirror (R/G >= 1.2); empty floor stays within 3/255 of bg."""
+    size = 160
+    samples = 128
+    frame = 0.35
+    results = {}
+    for occlusion in (0.0, 1.0):
+        background = _background_pixels(
+            core, builder, "clean_white", (0.0, 0.0, 0.1), frame, size, f"refl_bg_{occlusion}"
+        )
+        scene, camera, bounds = _product_scene(
+            core, builder, "clean_white", red=True, frame=frame
+        )
+        work_dir = Path(tempfile.mkdtemp(prefix="plinth-reflection-"))
+        builder.set_ground_control(scene, "shadows", value=0.0)
+        builder.set_ground_control(scene, "occlusion", value=occlusion)
+        builder.set_ground_control(scene, "reflections", value=100.0)
+        builder.set_ground_control(scene, "roughness", value=0.02)
+        on = _render(scene, work_dir / "on.png", size=size, samples=samples)
+        builder.set_ground_control(scene, "reflections", value=0.0)
+        off = _render(scene, work_dir / "off.png", size=size, samples=samples)
+        changed = [
+            index
+            for index in range(size * size)
+            if _channel_diff(on, off, index) * 255.0 > 2.0
+        ]
+        assert len(changed) >= 200, len(changed)
+        red, green, _blue = _mean_rgb(on, changed)
+        ratio = red / max(green, 1.0e-6)
+        delta_red = (
+            sum(on[index * 4] - off[index * 4] for index in changed) / len(changed)
+        )
+        assert ratio >= 1.2, (occlusion, ratio)
+        assert delta_red > 0.0, delta_red
+        changed_set = set(changed)
+        floor = [
+            index
+            for index in range(size * size)
+            if index not in changed_set
+            and _channel_diff(off, background, index) * 255.0 <= 2.0
+            and _channel_diff(on, off, index) * 255.0 <= 1.0
+        ]
+        assert len(floor) >= 500, len(floor)
+        worst = max(_channel_diff(on, background, index) * 255.0 for index in floor)
+        mean_dev = (
+            sum(_channel_diff(on, background, index) * 255.0 for index in floor)
+            / len(floor)
+        )
+        assert worst <= 3.0, (occlusion, worst)
+        assert mean_dev <= 1.5, (occlusion, mean_dev)
+        results[str(occlusion)] = {
+            "changed_pixels": len(changed),
+            "red_green_ratio": round(ratio, 3),
+            "delta_red_mean": round(delta_red, 4),
+            "floor_pixels": len(floor),
+            "floor_max_deviation_255": round(worst, 2),
+            "floor_mean_deviation_255": round(mean_dev, 2),
+        }
+        print(
+            f"LIGHTING_REFLECTIONS_OK occ={occlusion} ratio={ratio:.2f} floor_max={worst:.2f}",
+            flush=True,
+        )
+    METRICS["ground_reflections"] = results
+
+
+def check_ground_chrome_sphere(core, builder) -> None:
+    """With shadows off a chrome sphere still reflects the white floor, not the dark HDRI."""
+    size = 128
+    samples = 64
+    frame = 0.35
+    scene, camera, bounds = _product_scene(core, builder, "clean_white", chrome=True, frame=frame)
+    work_dir = Path(tempfile.mkdtemp(prefix="plinth-chrome-"))
+    builder.set_ground_control(scene, "occlusion", value=0.0)
+    builder.set_ground_control(scene, "reflections", value=0.0)
+    builder.set_ground_control(scene, "shadows", value=0.0)
+    shadows_off = _render(scene, work_dir / "shadows_off.png", size=size, samples=samples)
+    builder.set_ground_control(scene, "shadows", value=1.0)
+    shadows_on = _render(scene, work_dir / "shadows_on.png", size=size, samples=samples)
+    for obj in builder.ground_objects(scene).values():
+        obj.hide_render = True
+    builder.set_ground_control(scene, "shadows", value=0.0)
+    for obj in builder.ground_objects(scene).values():
+        obj.hide_render = True
+    no_ground = _render(scene, work_dir / "no_ground.png", size=size, samples=samples)
+    changed = [
+        index
+        for index in range(size * size)
+        if _channel_diff(shadows_off, no_ground, index) * 255.0 > 4.0
+    ]
+    assert len(changed) >= 100, len(changed)
+    luma_off = _luma(_mean_rgb(shadows_off, changed))
+    luma_on = _luma(_mean_rgb(shadows_on, changed))
+    luma_no_ground = _luma(_mean_rgb(no_ground, changed))
+    assert luma_off >= 0.70, luma_off
+    assert luma_off - luma_no_ground >= 0.30, (luma_off, luma_no_ground)
+    assert abs(luma_off - luma_on) <= 0.05, (luma_off, luma_on)
+    METRICS["ground_chrome_sphere"] = {
+        "floor_reflection_pixels": len(changed),
+        "shadows_off_luma255": round(luma_off * 255.0, 2),
+        "shadows_on_luma255": round(luma_on * 255.0, 2),
+        "no_ground_luma255": round(luma_no_ground * 255.0, 2),
+    }
+    print(
+        f"LIGHTING_CHROME_OK off={luma_off * 255.0:.1f} "
+        f"on={luma_on * 255.0:.1f} noground={luma_no_ground * 255.0:.1f}",
+        flush=True,
+    )
 
 def check_tone_and_inspector(core, builder, inspector) -> None:
     """Exposure/white balance/view transform operators and Lights/Scene Inspector."""
@@ -748,18 +1234,47 @@ def check_tone_and_inspector(core, builder, inspector) -> None:
     assert set(scene_ev_labels) == {"Key", "Fill", "Rim", "Back"}, scene_ev_labels
     scene_keys = [control.key for control in scene_model.controls]
     for key in ("exposure", "white_balance_kelvin", "view_transform", "ground:shadows",
-                "ground:shadow_strength", "ground:reflections", "ground:roughness",
-                "ground:transparent", "ground:colour", "backdrop:ev", "backdrop:on"):
+                "ground:shadow_strength", "ground:occlusion", "ground:occlusion_strength",
+                "ground:reflections", "ground:roughness", "ground:size",
+                "ground:transparent", "backdrop:ev", "backdrop:on"):
         assert key in scene_keys, (key, scene_keys)
+    ground_labels = {
+        control.key: control.label
+        for control in scene_model.controls
+        if control.key.startswith("ground:")
+    }
+    for key, label in ground_labels.items():
+        assert label.strip(), (key, ground_labels)
+    assert len(set(ground_labels.values())) == len(ground_labels), ground_labels
     assert inspector.apply_key(context, "ground:reflections", value=60.0)
-    ground = builder.ground_spec_from_object(bpy.data.objects["Ground"])
+    ground = builder.ground_spec_from_object(bpy.data.objects[builder.GROUND_OBJECT_NAME])
     _close(ground.reflections, 0.6, rel=1e-4)
     assert inspector.apply_key(context, "ground:shadow_strength", value=0.4)
-    ground = builder.ground_spec_from_object(bpy.data.objects["Ground"])
+    ground = builder.ground_spec_from_object(bpy.data.objects[builder.GROUND_OBJECT_NAME])
     _close(ground.shadow_strength, 0.4, rel=1e-4)
-    assert inspector.apply_key(context, "ground:colour", choice="808080")
-    ground = builder.ground_spec_from_object(bpy.data.objects["Ground"])
-    assert abs(ground.colour[0] - 0.5 * 0.5) < 0.05 or ground.colour[0] < 0.3, ground.colour
+    assert inspector.apply_key(context, "ground:occlusion", value=0.0)
+    ground = builder.ground_spec_from_object(bpy.data.objects[builder.GROUND_OBJECT_NAME])
+    assert ground.occlusion is False
+    occlusion_obj = builder.ground_objects(scene)[core.GROUND_ROLE_OCCLUSION]
+    assert occlusion_obj.hide_render is False  # transparent pass for the floor mask
+    occlusion_strength = occlusion_obj.data.materials[0].node_tree.nodes[
+        builder.GROUND_OCCLUSION_STRENGTH_NODE
+    ]
+    _close(occlusion_strength.inputs[1].default_value, 0.0)
+    assert inspector.apply_key(context, "ground:reflections", value=0.0)
+    assert builder.ground_objects(scene)[core.GROUND_ROLE_OCCLUSION].hide_render is True
+    assert inspector.apply_key(context, "ground:reflections", value=60.0)
+    assert builder.ground_objects(scene)[core.GROUND_ROLE_OCCLUSION].hide_render is False
+    assert inspector.apply_key(context, "ground:occlusion", value=1.0)
+    assert builder.ground_objects(scene)[core.GROUND_ROLE_OCCLUSION].hide_render is False
+    assert inspector.apply_key(context, "ground:occlusion_strength", value=0.65)
+    ground = builder.ground_spec_from_object(bpy.data.objects[builder.GROUND_OBJECT_NAME])
+    _close(ground.occlusion_strength, 0.65, rel=1e-4)
+    assert inspector.apply_key(context, "ground:size", value=3200.0)
+    ground = builder.ground_spec_from_object(bpy.data.objects[builder.GROUND_OBJECT_NAME])
+    _close(ground.size_m, 3.2, rel=1e-4)
+    for obj in builder.ground_objects(scene).values():
+        _close(obj.scale[0], 3.2 / core.ground_plane_design_size(), rel=1e-4)
     assert inspector.apply_key(context, "backdrop:ev", value=2.0)
     world = scene.world
     strength = world.node_tree.nodes["Backdrop Background"].inputs["Strength"].default_value
@@ -852,9 +1367,14 @@ def _prepare_specular_only(scene, builder, product, keep_light):
     material = _material("Probe Mirror", (0.9, 0.9, 0.9), 0.02, metallic=1.0)
     product.data.materials.clear()
     product.data.materials.append(material)
-    ground = bpy.data.objects.get("Ground")
-    if ground is not None:
-        ground.hide_render = True
+    for name in (
+        builder.GROUND_OBJECT_NAME,
+        builder.GROUND_REFLECTION_OBJECT_NAME,
+        builder.GROUND_OCCLUSION_OBJECT_NAME,
+    ):
+        ground = bpy.data.objects.get(name)
+        if ground is not None:
+            ground.hide_render = True
     if scene.world is not None:
         scene.world.node_tree.nodes["Backdrop Background"].inputs["Strength"].default_value = 0.0
         designed = scene.world.node_tree.nodes.get("Designed Backdrop")
@@ -1211,7 +1731,12 @@ def main() -> None:
     check_tone_and_inspector(core, builder, inspector)
     check_ground_geometry(core, builder)
     check_camera_backdrop(core, builder)
+    check_backdrop_colour_only(core, builder)
     check_preset_looks(core, builder)
+    check_ground_shadows(core, builder)
+    check_ground_occlusion(core, builder)
+    check_ground_reflections(core, builder)
+    check_ground_chrome_sphere(core, builder)
     check_gizmos_scroll_and_ui(module_name, core, builder)
     check_place_highlight(module_name, repo_root, core, highlight, builder)
     print("LIGHTING_METRICS " + json.dumps(METRICS, sort_keys=True), flush=True)

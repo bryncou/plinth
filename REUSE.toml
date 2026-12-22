@@ -11,6 +11,7 @@ path = [
     "docs/BRIEF.md",
     "docs/HANDBACK_TEMPLATE.md",
     "docs/REUSE.md",
+    "docs/spikes/STAGE-05c-findings.md",
     "THIRD_PARTY_NOTICES.md",
     "tools/BLENDER_VERSION",
     "tools/blender-5.2.6.sha256",
@@ -52,6 +53,8 @@ path = [
     "handback/img/STAGE-05/*.png",
     "handback/img/STAGE-05/*.json",
     "handback/img/STAGE-05b/*.png",
+    "handback/img/STAGE-05c/*.png",
+    "handback/img/STAGE-05c/*.json",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Plinth contributors"

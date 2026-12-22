@@ -176,7 +176,7 @@ def test_metadata_survives_stock_roundtrip() -> None:
             STARTUP, prepared, blender=blender_binary()
         )
         metadata = prepared_info["metadata"]
-        assert metadata["schema_version"] == 1
+        assert metadata["schema_version"] == 2
         scene_props = next(
             props
             for key, props in metadata["raw_custom_properties"].items()
@@ -192,7 +192,7 @@ def test_metadata_survives_stock_roundtrip() -> None:
         assert "part-speaker-body" in part_keys
 
         result = compat.metadata_survives(prepared, blender=blender_binary())
-        assert result["metadata"]["schema_version"] == 1
+        assert result["metadata"]["schema_version"] == 2
         assert result["metadata"]["raw_custom_properties"] == metadata["raw_custom_properties"]
         assert result["metadata"]["object_pointer"] == metadata["object_pointer"]
         print(
@@ -230,7 +230,7 @@ def test_plinth_project_python_driver_is_kept_and_warned() -> None:
         assert "Plinth warning: Python drivers found (flagged, not removed)" in output, output
         assert 'len("ab")' in output, output
         probe = compat.parse_json(result)
-        assert probe["schema_version"] == 1
+        assert probe["schema_version"] == 2
         assert probe["before_count"] == 1, probe
         assert probe["after_count"] == 1, probe
         assert probe["after"] == probe["before"], probe

@@ -137,15 +137,29 @@ def test_camera_sees_the_designed_backdrop_not_the_hdri() -> None:
     backdrops = metrics["camera_backdrop"]
     assert set(backdrops) == set(metrics["ground_geometry"]), backdrops
     for preset_id, result in backdrops.items():
-        if result["kind"] == "solid":
-            assert result["max_srgb_error"] <= 0.03, (preset_id, result)
-        else:
-            assert result["max_srgb_error"] <= 0.06, (preset_id, result)
-            assert result["bottom_luma"] - result["top_luma"] > 0.30, (preset_id, result)
+        assert result["kind"] in {"solid", "gradient"}, (preset_id, result)
+        assert result["max_error_255"] <= 2.0, (preset_id, result)
+        assert len(result["top_corners_rgb255"]) == 3, result
+        assert len(result["expected_rgb255"]) == 3, result
     assert backdrops["gradient_sweep"]["kind"] == "gradient", backdrops["gradient_sweep"]
     print(
-        "[lighting] camera backdrop: max sRGB error "
-        f"{max(item['max_srgb_error'] for item in backdrops.values()):.4f}"
+        "[lighting] camera backdrop: max tone-mapped error "
+        f"{max(item['max_error_255'] for item in backdrops.values()):.2f}/255 "
+        f"({len(backdrops)} presets)"
+    )
+
+
+def test_backdrop_colour_change_only_changes_background() -> None:
+    """Stage 05c criterion 2: recolouring the backdrop changes background pixels only."""
+    metrics, _output = _run_probe()
+    info = metrics["backdrop_colour_only"]
+    assert info["product_pixels"] > 500, info
+    assert info["product_mae_percent"] < 0.5, info
+    assert info["background_change_255"] > 25.0, info
+    print(
+        "[lighting] backdrop colour change: background moved "
+        f"{info['background_change_255']:.1f}/255, product MAE {info['product_mae_percent']:.3f}% "
+        f"({info['product_pixels']} pixels)"
     )
 
 
@@ -162,11 +176,201 @@ def test_dark_dramatic_is_dark_and_high_key_is_bright() -> None:
     assert dark < looks["soft_grey"]["background_top_luma"] < high, looks
     gradient = looks["gradient_sweep"]
     assert gradient["background_bottom_luma"] - gradient["background_top_luma"] > 0.15, gradient
+    preset_ids = sorted(looks)
+    for index, first in enumerate(preset_ids):
+        for second in preset_ids[index + 1 :]:
+            delta = max(
+                abs(looks[first][key][channel] - looks[second][key][channel])
+                for key in ("top_rgb255", "bottom_rgb255")
+                for channel in range(3)
+            )
+            assert delta > 8.0, (first, second, delta)
     print(
         f"[lighting] background luminance: Dark dramatic {dark:.3f} (< 0.10), "
         f"High-key {high:.3f} (> 0.88), Gradient sweep "
-        f"{gradient['background_bottom_luma']:.3f} -> {gradient['background_top_luma']:.3f}"
+        f"{gradient['background_bottom_luma']:.3f} -> {gradient['background_top_luma']:.3f}; "
+        "all six backdrops distinct"
     )
+
+
+def test_ground_plane_shadows_occlusion_reflections_and_chrome_sphere() -> None:
+    """Stage 05c criteria 1, 3, 4, 5: three flat planes and the Ground pixel behaviour."""
+    metrics, _output = _run_probe()
+
+    geometry = metrics["ground_geometry"]
+    assert len(geometry) == 6, geometry
+    for preset_id, item in geometry.items():
+        assert item["planes"] == 3, (preset_id, item)
+        assert item["max_vertices"] <= 4 and item["polygons"] == 1, (preset_id, item)
+
+    shadows = metrics["ground_shadows"]
+    assert shadows["region_pixels"] >= 100, shadows
+    assert shadows["full_diff_255"] >= 15.0, shadows
+    assert shadows["off_max_deviation_255"] <= 3.0, shadows
+    assert abs(shadows["off_mean_diff_255"]) <= 3.0, shadows
+    assert 3.0 <= shadows["half_diff_255"] <= shadows["full_diff_255"] - 3.0, shadows
+    assert (
+        0.25 * shadows["full_diff_255"]
+        <= shadows["half_diff_255"]
+        <= 0.75 * shadows["full_diff_255"]
+    ), shadows
+
+    occlusion = metrics["ground_occlusion"]
+    assert occlusion["near_patches"] >= 10, occlusion
+    assert occlusion["near_darkening_mean_255"] >= 10.0, occlusion
+    assert occlusion["far_pixel_max_deviation_255"] <= 2.0, occlusion
+    assert occlusion["far_patch_max_deviation_255"] <= 2.0, occlusion
+    assert occlusion["far_pixels"] >= 100, occlusion
+
+    reflections = metrics["ground_reflections"]
+    assert set(reflections) == {"0.0", "1.0"}, reflections
+    for occlusion_key, item in reflections.items():
+        assert item["changed_pixels"] >= 200, (occlusion_key, item)
+        assert item["red_green_ratio"] >= 1.2, (occlusion_key, item)
+        assert item["delta_red_mean"] > 0.0, (occlusion_key, item)
+        assert item["floor_pixels"] >= 500, (occlusion_key, item)
+        assert item["floor_max_deviation_255"] <= 3.0, (occlusion_key, item)
+        assert item["floor_mean_deviation_255"] <= 1.5, (occlusion_key, item)
+
+    chrome = metrics["ground_chrome_sphere"]
+    assert chrome["floor_reflection_pixels"] >= 100, chrome
+    assert chrome["shadows_off_luma255"] >= 0.70 * 255.0, chrome
+    assert (
+        chrome["shadows_off_luma255"] - chrome["no_ground_luma255"] >= 0.30 * 255.0
+    ), chrome
+    assert abs(chrome["shadows_off_luma255"] - chrome["shadows_on_luma255"]) <= 0.05 * 255.0, chrome
+
+    print(
+        "[lighting] ground pixels: "
+        f"shadow 100%={shadows['full_diff_255']:.1f}/255, 50%={shadows['half_diff_255']:.1f}, "
+        f"off<={shadows['off_max_deviation_255']:.1f}; "
+        f"occlusion near={occlusion['near_darkening_mean_255']:.1f}/255, "
+        f"far<={occlusion['far_pixel_max_deviation_255']:.1f}; "
+        f"reflections R/G={reflections['0.0']['red_green_ratio']:.2f} (occlusion off) and "
+        f"{reflections['1.0']['red_green_ratio']:.2f} (on), "
+        f"floor<={reflections['0.0']['floor_max_deviation_255']:.1f}/255; "
+        f"chrome sphere floor reflection {chrome['shadows_off_luma255']:.0f}/255 "
+        f"vs {chrome['no_ground_luma255']:.0f}/255 with the ground hidden"
+    )
+
+
+def _run_stage05_migration(temp: Path, *, shared: bool = False) -> tuple[dict, dict]:
+    suffix = "shared" if shared else "normal"
+    legacy = temp / f"stage05_legacy_{suffix}.blend"
+    fixture_args = [legacy] if not shared else [legacy, "gradient_sweep", "shared"]
+    fixture_result = compat.run_plinth(
+        None,
+        "plinth_stage05_legacy_fixture.py",
+        *fixture_args,
+        blender=blender_binary(),
+    )
+    fixture_output = (fixture_result.stdout or "") + "\n" + (fixture_result.stderr or "")
+    assert "Traceback" not in fixture_output, fixture_output
+    fixture = compat.parse_json(fixture_result)
+    resaved = temp / f"stage05_migrated_{suffix}.blend"
+    probe_result = compat.run_plinth(
+        None,
+        "plinth_stage05_migration_probe.py",
+        legacy,
+        resaved,
+        blender=blender_binary(),
+    )
+    probe_output = (probe_result.stdout or "") + "\n" + (probe_result.stderr or "")
+    assert "Traceback" not in probe_output, probe_output
+    assert resaved.is_file(), resaved
+    return fixture, compat.parse_json(probe_result)
+
+
+def _assert_designed_gradient_kept(fixture: dict, state: dict) -> None:
+    gradient = state["designed_gradient"]
+    assert gradient is not None and len(gradient) == 2, state
+    for element, expected in zip(
+        gradient,
+        (fixture["camera_backdrop_colour"], fixture["camera_backdrop_top"]),
+        strict=True,
+    ):
+        for channel in range(3):
+            assert abs(element[channel] - expected[channel]) < 1.0e-4, (element, expected)
+
+
+def test_stage05_file_migrates_once_and_has_no_cyclorama() -> None:
+    """Stage 05c criterion 7: a Stage 05 file migrates once and drops the Cyclorama mesh."""
+    temp = Path(tempfile.mkdtemp(prefix="plinth-stage05c-migration-"))
+    try:
+        fixture, probe = _run_stage05_migration(temp)
+        assert fixture["schema_version"] == 1, fixture
+        assert fixture["cyclorama_mesh"] is True, fixture
+        assert fixture["cyclorama_vertices"] > 4, fixture
+        assert fixture["preset_id"] == "gradient_sweep", fixture
+
+        opened = probe["after_open"]
+        assert opened["schema_version"] == 2, opened
+        assert opened["cyclorama_mesh"] is False, opened
+        assert opened["cyclorama_object"] is False, opened
+        assert opened["legacy_ground_object"] is False, opened
+        assert opened["legacy_ground_material"] is False, opened
+        assert [item["role"] for item in opened["grounds"]] == [
+            "occlusion",
+            "reflection",
+            "shadow",
+        ], opened["grounds"]
+        for item in opened["grounds"]:
+            assert item["vertices"] == 4 and item["polygons"] == 1, item
+            assert item["materials"], item
+        by_role = {item["role"]: item for item in opened["grounds"]}
+        assert by_role["shadow"]["shadow_catcher"] is True, by_role
+        assert by_role["reflection"]["shadow_catcher"] is False, by_role
+        assert by_role["occlusion"]["shadow_catcher"] is False, by_role
+        spec = opened["ground_spec"]
+        assert spec["shadows"] is True and spec["occlusion"] is True, spec
+        assert abs(spec["shadow_strength"] - 0.75) < 1.0e-3, spec
+        assert abs(spec["roughness"] - 0.25) < 1.0e-3, spec
+        assert abs(spec["reflections"] - 0.5) < 1.0e-3, spec
+        assert opened["world_mask"] is True and opened["world_mask_linked"] is True, opened
+        _assert_designed_gradient_kept(fixture, opened)
+        assert opened["warnings"] == [], opened["warnings"]
+
+        assert probe["repeat_result"]["migrated"] is False, probe["repeat_result"]
+        after_repeat = probe["after_repeat"]
+        assert after_repeat["grounds"] == opened["grounds"], after_repeat
+        reopened = probe["after_reopen"]
+        assert reopened["schema_version"] == 2, reopened
+        assert reopened["cyclorama_mesh"] is False, reopened
+        assert reopened["grounds"] == opened["grounds"], (reopened["grounds"], opened["grounds"])
+        assert reopened["world_mask"] is True and reopened["world_mask_linked"] is True, reopened
+        _assert_designed_gradient_kept(fixture, reopened)
+        assert reopened["warnings"] == [], reopened["warnings"]
+        assert probe["repeat_reopen"]["migrated"] is False, probe["repeat_reopen"]
+        print(
+            "[lighting] Stage 05 migration: Cyclorama removed, three flat planes built, "
+            "gradient backdrop and old ground settings kept; second open and repeat are no-ops"
+        )
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+
+
+def test_stage05_migration_keeps_cyc_mesh_that_a_stock_object_uses() -> None:
+    """Stage 05c A1: the Cyclorama mesh is deleted only when the rig alone used it."""
+    temp = Path(tempfile.mkdtemp(prefix="plinth-stage05c-shared-"))
+    try:
+        fixture, probe = _run_stage05_migration(temp, shared=True)
+        assert fixture["shared"] is True and fixture["cyclorama_mesh"] is True, fixture
+        opened = probe["after_open"]
+        assert opened["schema_version"] == 2, opened
+        assert opened["cyclorama_object"] is False, opened
+        assert opened["stock_holder"] is True, opened
+        assert opened["cyclorama_mesh"] is True, opened
+        assert opened["legacy_ground_object"] is False, opened
+        assert len(opened["grounds"]) == 3, opened["grounds"]
+        assert opened["world_mask"] is True and opened["world_mask_linked"] is True, opened
+        _assert_designed_gradient_kept(fixture, opened)
+        assert probe["repeat_result"]["migrated"] is False, probe["repeat_result"]
+        print(
+            "[lighting] Stage 05 migration: shared Cyclorama mesh kept for the stock object; "
+            "rig objects replaced"
+        )
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
 
 
 def test_lighting_rig_is_native_and_renders_the_same_in_stock_blender() -> None:
@@ -174,7 +378,8 @@ def test_lighting_rig_is_native_and_renders_the_same_in_stock_blender() -> None:
 
     Plinth applies the Glossy product preset to a generated sphere, places highlights twice and
     saves a plain .blend. Stock Blender 5.2 (no Plinth installed) opens it with no missing data
-    or drivers, sees the same lights, light groups, packed Backdrop world, Shadow Catcher ground,
+    or drivers, sees the same lights, light groups, packed Backdrop world (with the floor
+    reflection mask), the three flat Ground planes (shadow catcher + camera-only overlays),
     view settings and LightMix compositor node group, and its render (compositor + LightMix EXR
     passes included) matches the Plinth Studio render. Softbox EV is derived from stored Watts.
     """
@@ -221,8 +426,32 @@ def test_lighting_rig_is_native_and_renders_the_same_in_stock_blender() -> None:
         assert abs(core.backdrop_ev(world["strength"]) - world["backdrop_ev"]) < 1.0e-3, world
         packed = [image for image in built["images"] if image["packed"]]
         assert len(packed) == 1 and packed[0]["source"] == "FILE", built["images"]
-        assert built["ground"]["present"] and built["ground"]["shadow_catcher"] is False
+        assert built["ground"]["present"] and built["ground"]["shadow_catcher"] is True
         assert built["ground"]["materials"], built["ground"]
+        assert built["world_mask"] is True, built
+        grounds = built["grounds"]
+        assert [item["role"] for item in grounds] == ["occlusion", "reflection", "shadow"]
+        for item in grounds:
+            assert item["vertices"] <= 4 and item["polygons"] == 1, item
+            assert item["hide_render"] is False, item
+            assert item["materials"], item
+        by_role = {item["role"]: item for item in grounds}
+        assert by_role["shadow"]["shadow_catcher"] is True
+        assert by_role["reflection"]["shadow_catcher"] is False
+        assert by_role["occlusion"]["shadow_catcher"] is False
+        assert by_role["shadow"]["visible_camera"] is True
+        for role in ("reflection", "occlusion"):
+            assert by_role[role]["visible_camera"] is True
+            assert by_role[role]["visible_diffuse"] is False
+            assert by_role[role]["visible_glossy"] is False
+            assert by_role[role]["visible_transmission"] is False
+            assert by_role[role]["visible_volume_scatter"] is False
+            assert by_role[role]["visible_shadow"] is False
+        assert "Plinth Ground Emission" in by_role["shadow"]["material_nodes"]
+        assert "Plinth Shadow Lift" in by_role["shadow"]["material_nodes"]
+        assert "Plinth Ground Glossy" in by_role["reflection"]["material_nodes"]
+        assert "Plinth Ground AO" in by_role["occlusion"]["material_nodes"]
+        assert "Plinth Occlusion Strength" in by_role["occlusion"]["material_nodes"]
         assert built["view"]["transform"] == "Khronos PBR Neutral", built["view"]
         assert built["view"]["white_balance"] is True, built["view"]
         assert built["view"]["temperature"] == 6500.0, built["view"]
@@ -255,6 +484,8 @@ def test_lighting_rig_is_native_and_renders_the_same_in_stock_blender() -> None:
         for key in ("present", "shadow_catcher", "location_z", "materials"):
             assert ground[key] == built["ground"][key], (key, ground, built["ground"])
         assert ground["hide_render"] is False
+        assert stock["world_mask"] is True, stock
+        assert stock["grounds"] == built["grounds"], (stock["grounds"], built["grounds"])
         stock_lights = {light["name"]: light for light in stock["lights"]}
         built_lights = {light["name"]: light for light in lights}
         assert sorted(stock_lights) == sorted(built_lights), (stock_lights, built_lights)

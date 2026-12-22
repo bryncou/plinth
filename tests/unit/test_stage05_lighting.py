@@ -55,20 +55,24 @@ def test_six_studio_presets_with_expected_names_and_structure() -> None:
     for preset in lighting.PRESETS:
         assert all(box.reflections_only for box in preset.softboxes), preset.id
         assert len(preset.camera_backdrop_colour) == 3, preset.id
-    # Script-generated cyclorama Ground for the four sweep presets; flat plane otherwise.
-    for preset_id in ("clean_white", "soft_grey", "gradient_sweep", "high_key_ecommerce"):
-        assert lighting.preset(preset_id).ground.cyclorama, preset_id
-    for preset_id in ("dark_dramatic", "glossy_product"):
-        assert not lighting.preset(preset_id).ground.cyclorama, preset_id
+        # Stage 05c: no preset uses a cyclorama; the Ground is three flat planes.
+        assert not hasattr(preset.ground, "cyclorama"), preset.id
+        assert not hasattr(preset.ground, "gradient_colours"), preset.id
+        assert 0.0 <= preset.ground.shadow_strength <= 1.0, preset.id
+        assert 0.0 <= preset.ground.occlusion_strength <= 1.0, preset.id
+        assert 0.0 <= preset.ground.reflections <= 1.0, preset.id
+        assert 0.0 <= preset.ground.roughness <= 1.0, preset.id
+        assert preset.ground.size_m is None, preset.id
+    assert not hasattr(lighting, "KEY_GROUND_CYCLORAMA")
+    assert not hasattr(lighting, "KEY_GROUND_GRADIENT")
     sweep = lighting.preset("gradient_sweep")
-    assert sweep.ground.gradient_colours is not None
     assert sweep.camera_backdrop_top is not None
     assert sweep.camera_backdrop_top != sweep.camera_backdrop_colour
-    # Distinct looks: Dark dramatic near-black backdrop, High-key near-white.
+    # Distinct looks: Dark dramatic near-black backdrop, High-key pure white.
     dark = lighting.preset("dark_dramatic")
     high = lighting.preset("high_key_ecommerce")
-    assert max(dark.camera_backdrop_colour) < 0.01
-    assert min(high.camera_backdrop_colour) > 0.9
+    assert max(dark.camera_backdrop_colour) < 0.05
+    assert min(high.camera_backdrop_colour) >= 1.0
 
 
 def test_preset_summary_is_json_serialisable_and_matches_presets() -> None:
@@ -110,12 +114,87 @@ def test_light_distances_sizes_and_power_scale_with_the_bounding_box() -> None:
     assert lighting.energy_from_ev(box.brightness_ev, large) == pytest.approx(
         lighting.energy_from_ev(box.brightness_ev, small) * (large / small) ** 2
     )
-    # Ground/cyclorama scales with the bounding box (12x the longest dimension),
+    # Ground scales with the bounding box (12x the longest dimension),
     # staying self-similar for a 30 mm earbud and a 2 m chair.
     assert lighting.ground_plane_size_m((0.03, 0.03, 0.03)) == pytest.approx(0.36)
     assert lighting.ground_plane_size_m((2.0, 0.5, 0.9)) == pytest.approx(24.0)
     assert lighting.ground_plane_size_m((0.0, 0.0, 0.0)) == pytest.approx(2.4)
     assert lighting.ground_min_z([(0.0, 0.0, -0.1), (0.2, 0.2, 0.3)]) == pytest.approx(-0.1)
+
+
+def test_stage05c_shadow_lift_occlusion_distance_and_ground_size() -> None:
+    """Stage 05c ground control maths: shadow lift ramp, AO distance, ground size clamps."""
+    assert lighting.SHADOW_LIFT_MAX == pytest.approx(2.0)
+    assert lighting.shadow_lift(1.0) == pytest.approx(0.0)  # 100 % = full shadow
+    assert lighting.shadow_lift(0.5) == pytest.approx(1.0)
+    assert lighting.shadow_lift(0.0) == pytest.approx(lighting.SHADOW_LIFT_MAX)
+    assert lighting.shadow_lift(2.0) == pytest.approx(0.0)  # clamped
+    assert lighting.shadow_lift(-1.0) == pytest.approx(lighting.SHADOW_LIFT_MAX)
+    assert lighting.GROUND_REFLECTION_OFFSET == pytest.approx(0.0005)
+    assert lighting.GROUND_OCCLUSION_OFFSET == pytest.approx(0.001)
+    assert lighting.GROUND_OCCLUSION_SAMPLES == 16
+    assert lighting.ground_occlusion_distance(0.2) == pytest.approx(0.06)
+    assert lighting.ground_occlusion_distance(0.0) == pytest.approx(0.00003)
+    assert lighting.clamp_ground_size_mm(1.0) == lighting.GROUND_SIZE_MM_MIN
+    assert lighting.clamp_ground_size_mm(1.0e9) == lighting.GROUND_SIZE_MM_MAX
+    assert lighting.clamp_ground_size_mm(2400.0) == pytest.approx(2400.0)
+
+
+def test_stage05c_ground_defaults_and_serialisable_summary() -> None:
+    spec = lighting.GroundSpec()
+    assert spec.shadows is True and spec.shadow_strength == 1.0
+    assert spec.occlusion is True and 0.0 < spec.occlusion_strength <= 1.0
+    assert spec.size_m is None
+    summary = lighting.preset_summary()
+    for row in summary["presets"]:
+        ground = row["ground"]
+        for key in (
+            "enabled",
+            "transparent",
+            "shadows",
+            "shadow_strength",
+            "occlusion",
+            "occlusion_strength",
+            "roughness",
+            "reflections",
+            "size_m",
+        ):
+            assert key in ground, (row["id"], key)
+        assert "cyclorama" not in ground and "colour" not in ground, row["id"]
+
+
+def test_stage05c_camera_backdrops_are_distinct_under_pbr_neutral() -> None:
+    """Six distinct tone-mapped backdrop looks; 1.0 shows as ~238 (#EEEEEE)."""
+    white = lighting.tone_mapped_srgb((1.0, 1.0, 1.0), 0.0)
+    assert tuple(round(channel * 255.0) for channel in white) == (240, 240, 240)
+    # Blender's pbrNeutral.cube LUT measured in Blender 5.2 shows 1.0 as 238.
+    assert all(abs(round(channel * 255.0) - 238) <= 2 for channel in white), white
+    # The analytic curve is within 2/255 of the Blender LUT at the measured points.
+    measured = {0.18: 104, 0.35: 150, 0.5: 180, 0.66: 206, 0.8: 224, 0.88: 233, 1.0: 238}
+    for linear, expected in measured.items():
+        got = round(lighting.linear_to_srgb(lighting.pbr_neutral_channel(linear)) * 255.0)
+        assert abs(got - expected) <= 2, (linear, got, expected)
+    looks = {}
+    for preset in lighting.PRESETS:
+        bottom = lighting.tone_mapped_srgb(
+            preset.camera_backdrop_colour, preset.exposure_ev
+        )
+        top = (
+            lighting.tone_mapped_srgb(preset.camera_backdrop_top, preset.exposure_ev)
+            if preset.camera_backdrop_top is not None
+            else bottom
+        )
+        looks[preset.id] = (bottom, top)
+        for channel in (*bottom, *top):
+            assert 0.0 <= channel <= 1.0, (preset.id, bottom, top)
+    # Every preset's top-corner backdrop tone is distinct by at least 5/255.
+    top_values = {preset_id: round(pair[1][1] * 255.0) for preset_id, pair in looks.items()}
+    ordered = sorted(top_values.items(), key=lambda item: item[1])
+    for (name_a, value_a), (name_b, value_b) in zip(ordered, ordered[1:], strict=False):
+        assert value_b - value_a >= 5, (name_a, value_a, name_b, value_b, top_values)
+    # Gradient sweep is a real vertical gradient (top darker than bottom).
+    bottom, top = looks["gradient_sweep"]
+    assert sum(bottom) - sum(top) > 0.5, (bottom, top)
 
 
 def test_bbox_extents_centre_and_dims() -> None:
@@ -312,3 +391,131 @@ def test_applying_a_preset_frames_the_product() -> None:
     for dims in ((0.30, 0.20, 0.10), (2.0, 0.6, 0.9)):
         visible = 2.0 * lighting.frame_view_distance(dims) * math.tan(math.radians(39.6 / 2.0))
         assert 0.45 <= max(dims) / visible <= 0.75, (dims, visible)
+
+
+def test_stage05c_contact_sheet_and_gui_evidence() -> None:
+    """Stage 05c Parts A criteria 8 and 9: 6x3 sheet and live Studio GUI evidence."""
+    import hashlib
+    import struct
+    import sys
+
+    from helpers import REPO_ROOT
+
+    folder = REPO_ROOT / "handback" / "img" / "STAGE-05c"
+    sheet = folder / "presets_sheet.png"
+    report_path = folder / "presets_metrics.json"
+    assert sheet.is_file(), "run tools/render_lighting.py -- --sheets-dir handback/img/STAGE-05c"
+    assert report_path.is_file(), report_path
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    tile_size = int(report["tile_size"])
+    assert tile_size >= 256 and int(report["samples"]) >= 64, report
+    assert report.get("denoiser") == "OPENIMAGEDENOISE", report.get("denoiser")
+    header = sheet.read_bytes()[:24]
+    assert header[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height = struct.unpack(">II", header[16:24])
+    assert (width, height) == (3 * tile_size, 6 * (tile_size + 28)), (width, height)
+    rows = report["metrics"]
+    assert len(rows) == 18, len(rows)
+    assert {(row["preset"], row["product"]) for row in rows} == {
+        (preset_id, product)
+        for preset_id in PRESET_IDS
+        for product in ("earbud", "speaker", "chair")
+    }
+    for row in rows:
+        label = (row["preset"], row["product"])
+        assert row["clipped_fraction"] < 0.01, (label, row["clipped_fraction"])
+        assert row["seconds"] <= 60.0, (label, row["seconds"])
+        top = row["background_luma"]
+        bottom = row["background_bottom_luma"]
+        if row["preset"] == "clean_white":
+            assert top > 0.70, (label, top)
+        elif row["preset"] == "soft_grey":
+            assert 0.30 < top < 0.75, (label, top)
+        elif row["preset"] == "dark_dramatic":
+            assert top < 0.15, (label, top)
+        elif row["preset"] == "glossy_product":
+            assert top < 0.05, (label, top)
+        elif row["preset"] == "high_key_ecommerce":
+            assert top > 0.80, (label, top)
+        elif row["preset"] == "gradient_sweep":
+            assert bottom - top > 0.15, (label, top, bottom)
+
+    sys.path.insert(0, str(REPO_ROOT / "tests"))
+    from compat.harness import read_png_rgb
+
+    names = (
+        "A-01-white-preset.png",
+        "A-02-shadows-off.png",
+        "A-03-occlusion.png",
+        "A-04-reflections.png",
+        "A-05-f12-clean-white.png",
+    )
+    hashes = set()
+    stats = {}
+    for name in names:
+        path = folder / name
+        assert path.is_file(), f"missing GUI evidence {path}"
+        assert path.stat().st_size > 100_000, path
+        hashes.add(hashlib.sha256(path.read_bytes()).hexdigest())
+        png_width, png_height, rgb = read_png_rgb(path)
+        white = red = sampled = 0
+        row_bytes = png_width * 3
+        for y in range(0, png_height, 4):
+            row = y * row_bytes
+            for x in range(0, png_width, 4):
+                offset = row + x * 3
+                red_channel, green_channel, blue_channel = rgb[offset : offset + 3]
+                sampled += 1
+                if red_channel > 200 and green_channel > 200 and blue_channel > 200:
+                    white += 1
+                if (
+                    red_channel > 150
+                    and red_channel > green_channel * 1.5
+                    and red_channel > blue_channel * 1.5
+                ):
+                    red += 1
+        stats[name] = (png_width, png_height, white / sampled, red / sampled)
+    assert len(hashes) == len(names), "GUI screenshots must not be duplicates"
+    for name in names[:4]:
+        png_width, png_height, white_fraction, red_fraction = stats[name]
+        assert png_width >= 1200 and png_height >= 800, (name, png_width, png_height)
+        assert white_fraction > 0.25, (name, white_fraction)
+        assert red_fraction > 0.005, (name, red_fraction)
+    f12_width, f12_height, f12_white, f12_red = stats["A-05-f12-clean-white.png"]
+    assert (f12_width, f12_height) == (960, 540), (f12_width, f12_height)
+    assert f12_white > 0.50 and f12_red > 0.05, (f12_white, f12_red)
+
+    def _under_product_mean(filename: str) -> float:
+        png_width, png_height, rgb = read_png_rgb(folder / filename)
+        red_xs: list[int] = []
+        red_ys: list[int] = []
+        row_bytes = png_width * 3
+        for y in range(0, png_height, 4):
+            row = y * row_bytes
+            for x in range(0, png_width, 4):
+                offset = row + x * 3
+                red_channel, green_channel, blue_channel = rgb[offset : offset + 3]
+                if (
+                    red_channel > 150
+                    and red_channel > green_channel * 1.5
+                    and red_channel > blue_channel * 1.5
+                ):
+                    red_xs.append(x)
+                    red_ys.append(y)
+        centre_x = (min(red_xs) + max(red_xs)) // 2
+        base_y = max(red_ys)
+        total = 0
+        count = 0
+        for y in range(min(png_height - 1, base_y + 5), min(png_height, base_y + 45), 2):
+            row = y * png_width * 3
+            for x in range(max(0, centre_x - 80), min(png_width, centre_x + 80), 2):
+                offset = row + x * 3
+                total += rgb[offset] + rgb[offset + 1] + rgb[offset + 2]
+                count += 3
+        return total / max(count, 1)
+
+    under_default = _under_product_mean("A-01-white-preset.png")
+    under_shadows_off = _under_product_mean("A-02-shadows-off.png")
+    under_occlusion = _under_product_mean("A-03-occlusion.png")
+    assert under_shadows_off > under_default + 5.0, (under_shadows_off, under_default)
+    assert under_occlusion < under_shadows_off - 5.0, (under_occlusion, under_shadows_off)

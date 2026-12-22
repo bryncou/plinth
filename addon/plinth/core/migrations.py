@@ -13,7 +13,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-CURRENT_SCHEMA_VERSION = 1
+# Version 2 (Stage 05c) replaces the Stage 05 cyclorama mesh Ground with the
+# world camera backdrop plus three flat Ground planes. ``ui/file_compat.py`` runs
+# the native-data migration (``ui/lighting_builder.migrate_stage05_backdrop``)
+# once when an older file is opened; ``_migrate_1_to_2`` records the metadata step.
+CURRENT_SCHEMA_VERSION = 2
+STAGE05C_SCHEMA_VERSION = 2
 SCHEMA_VERSION_KEY = "schema_version"
 SCHEMA_VERSION_UNSET = 0
 
@@ -62,8 +67,21 @@ def _migrate_0_to_1(metadata: Mapping[str, Any]) -> dict[str, Any]:
     return upgraded
 
 
+def _migrate_1_to_2(metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """Stage 05c metadata step: keep every key and stamp schema version 2.
+
+    The native-data half of this migration (delete the ``Cyclorama`` mesh, build
+    the three flat Ground planes, keep the preset colours, add the world floor
+    reflection mask) needs ``bpy`` and runs once from the file load hook.
+    """
+    upgraded = dict(metadata)
+    upgraded[SCHEMA_VERSION_KEY] = STAGE05C_SCHEMA_VERSION
+    return upgraded
+
+
 _MIGRATIONS: dict[int, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     0: _migrate_0_to_1,
+    1: _migrate_1_to_2,
 }
 
 

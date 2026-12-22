@@ -13,13 +13,6 @@ from ..core import lighting as core
 from ..core import studio as studio_core
 from . import lighting_builder as builder
 
-GROUND_COLOUR_CHOICES: tuple[tuple[str, str], ...] = (
-    ("FFFFFF", "White"),
-    ("D9D9D9", "Light grey"),
-    ("808080", "Mid grey"),
-    ("3A3A3A", "Charcoal"),
-    ("101418", "Studio black"),
-)
 LIGHTING_KEY_PREFIXES = ("light:", "ground:", "backdrop:")
 LIGHTING_SCENE_KEYS = {"exposure", "white_balance_kelvin", "view_transform"}
 
@@ -155,6 +148,12 @@ def _scene_model(context) -> inspector_core.InspectorModel:
             _slider("ground:shadow_strength", "Shadow strength", ground.shadow_strength,
                     0.0, 1.0, 0.01, f"{ground.shadow_strength * 100.0:.0f} %")
         )
+        controls.append(_toggle("ground:occlusion", "Ground occlusion", ground.occlusion))
+        controls.append(
+            _slider("ground:occlusion_strength", "Occlusion strength",
+                    ground.occlusion_strength, 0.0, 1.0, 0.01,
+                    f"{ground.occlusion_strength * 100.0:.0f} %")
+        )
         controls.append(
             _slider("ground:reflections", "Ground reflections", ground.reflections * 100.0,
                     0.0, 100.0, 1.0, f"{ground.reflections * 100.0:.0f} %")
@@ -163,14 +162,12 @@ def _scene_model(context) -> inspector_core.InspectorModel:
             _slider("ground:roughness", "Ground roughness", ground.roughness, 0.0, 1.0, 0.01,
                     f"{ground.roughness * 100.0:.0f} %")
         )
-        controls.append(_toggle("ground:transparent", "Transparent ground", ground.transparent))
+        size_mm = (ground.size_m if ground.size_m is not None else 0.0) * 1000.0
         controls.append(
-            inspector_core.colour_row(
-                "ground:colour",
-                "Ground colour",
-                (ground.colour[0], ground.colour[1], ground.colour[2], 1.0),
-            )
+            _slider("ground:size", "Ground size", size_mm, core.GROUND_SIZE_MM_MIN,
+                    core.GROUND_SIZE_MM_MAX, core.GROUND_SIZE_STEP, f"{size_mm:.0f} mm")
         )
+        controls.append(_toggle("ground:transparent", "Transparent ground", ground.transparent))
     return inspector_core.InspectorModel(
         object_heading="Scene",
         section="Scene / Output",
@@ -229,22 +226,10 @@ def drag_slider(context, item, pointer_x: float) -> float:
 
 
 def popup_choice_menu(context, item) -> bool:
-    """Open a choice dropdown (view transform) or the ground-colour palette."""
+    """Open a choice dropdown (view transform)."""
     control = item.control
     if control is None:
         return False
-    if control.key == "ground:colour":
-
-        def draw_colour(menu, _context):
-            for hex_value, label in GROUND_COLOUR_CHOICES:
-                operator = menu.layout.operator(
-                    "plinth.ground_set_control", text=f"{label}  #{hex_value}"
-                )
-                operator.key = "colour"
-                operator.choice = hex_value
-
-        context.window_manager.popup_menu(draw_colour, title="Ground colour", icon="NONE")
-        return True
 
     def draw_choice(menu, _context):
         for key, label in control.choices:
