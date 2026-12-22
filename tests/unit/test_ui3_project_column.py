@@ -76,11 +76,22 @@ def test_project_tabs_are_drawn_in_studio_properties_with_icons_and_labels() -> 
         assert f'bl_context = "{context}"' in text
     assert "PROJECT_TAB_PANELS" in text
     assert 'bl_region_type = "WINDOW"' in text
-    # Studio hides the stock Properties header/nav row via the screen contract; no stock
-    # Properties or Outliner header is patched anywhere (plain Blender keeps both).
+    # Studio keeps the Properties header region (Blender 5.2 draws its context
+    # breadcrumb/pin row at the top of the panels region) and replaces the stock header draw
+    # with the six labelled Project tabs, so the tabs are the first thing under the Outliner,
+    # above the context row. The vertical nav bar is hidden; stock Blender and Open in
+    # Blender get the stock header, nav bar and header draw back (restored on teardown).
     contract = (EXTENSION_DIR / "ui" / "screen_contract.py").read_text(encoding="utf-8")
-    assert '"show_region_header": False' in contract
+    assert '"show_region_header": True' in contract
     shell = (EXTENSION_DIR / "ui" / "studio_shell.py").read_text(encoding="utf-8")
-    assert 'bl_space_type="PROPERTIES"' not in shell
+    assert "class PLINTH_HT_properties_header" in shell
+    assert 'bl_space_type = "PROPERTIES"' in shell
+    assert 'bl_app_override.class_filter(bpy.types.Header, bl_space_type="PROPERTIES")' in shell
+    assert "cls.draw = PLINTH_HT_properties_header.draw" in shell
+    assert "project_tabs.draw_header_tabs(self.layout, context)" in shell
+    assert "_PATCHED_HEADERS.append((cls, cls.draw))" in shell
+    assert "def _restore_stock_headers" in shell
+    project_tabs_text = (EXTENSION_DIR / "ui" / "project_tabs.py").read_text(encoding="utf-8")
+    assert "def draw_header_tabs(layout, context)" in project_tabs_text
     assert 'bl_space_type="OUTLINER"' not in shell
     assert "_make_outliner_header_draw" not in shell

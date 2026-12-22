@@ -147,8 +147,9 @@ AREA_TABLE: dict[str, dict] = {
         "ui_type": "ASSETS",
         "space_type": "FILE_BROWSER",
         # KeyShot gap G4: the catalog tree (TOOLS) is shown so asset families are browsable
-        # (Materials > Architectural, Glass, Metal, Plastic ...); the 540 px Library column
-        # leaves room for the tree plus at least two thumbnail columns at 1440x900.
+        # (Materials > Architectural, Glass, Metal, Plastic ...); the 360 px (25% of 1440)
+        # Library column keeps a narrow tree plus two thumbnail columns at 1440x900 with a
+        # smaller thumbnail display_size.
         "regions": {
             "HEADER": True,
             "TOOLS": True,
@@ -166,6 +167,9 @@ AREA_TABLE: dict[str, dict] = {
             "browse_mode": "ASSETS",
             "asset_library_reference": library.PLINTH_LIBRARY_NAME,
             "display_type": "THUMBNAIL",
+            # Smaller thumbnails so the narrower grid still shows two columns (Blender's
+            # default 96 is too wide for the ~210 px grid left by the catalog tree).
+            "display_size": 64,
             "asset_catalog_visibility": "ALL",
         },
     },
@@ -215,11 +219,14 @@ AREA_TABLE: dict[str, dict] = {
     },
     ROLE_PROJECT: {
         "ui_type": "PROPERTIES",
-        # Studio only: the stock Properties navigation/search row (header) and vertical tab
-        # bar are hidden so the six Project tabs can be drawn as the first thing in the
-        # region, directly under the fixed-height Outliner. Stock Blender keeps both.
-        "regions": {"HEADER": False, "WINDOW": True, "NAVIGATION_BAR": False},
-        "space_flags": {"show_region_header": False},
+        # Studio only: the vertical tab bar is hidden and the Properties header draw is
+        # replaced by an empty one (PLINTH_HT_properties_header in studio_shell), so the six
+        # Project tabs are the first thing in the region, directly under the fixed-height
+        # Outliner. The header region stays visible: Blender 5.2 draws a context
+        # breadcrumb/pin row at the top of the region when it is hidden. Stock Blender and
+        # Open in Blender keep the stock header, nav bar and header draw.
+        "regions": {"HEADER": True, "WINDOW": True, "NAVIGATION_BAR": False},
+        "space_flags": {"show_region_header": True},
         "settings": {},
     },
 }
@@ -663,6 +670,7 @@ def _apply_space(screen, area, role: str) -> bool:
             "browse_mode",
             "asset_library_reference",
             "display_type",
+            "display_size",
             "asset_catalog_visibility",
         }:
             continue  # asset-browser settings live on the params object, see _configure_assets
@@ -752,6 +760,8 @@ def _params_need_update(space, params) -> bool:
         return True
     if str(getattr(params, "display_type", "")) != settings["display_type"]:
         return True
+    if int(getattr(params, "display_size", 0) or 0) != int(settings.get("display_size", 0)):
+        return True
     # The catalog filter belongs to the Library category buttons / catalog tree (Step B);
     # only bring back "All" when no catalog is selected.
     if not str(getattr(params, "catalog_id", "") or "") and (
@@ -781,8 +791,8 @@ def _configure_assets(screen, area) -> bool:
     if _assign(space, "browse_mode", settings["browse_mode"]):
         changed = True
     if params is not None:
-        for attr in ("asset_library_reference", "display_type"):
-            if _assign(params, attr, settings[attr]):
+        for attr in ("asset_library_reference", "display_type", "display_size"):
+            if attr in settings and _assign(params, attr, settings[attr]):
                 changed = True
         # Only reset the catalog filter while no catalog is selected: a category button or
         # the catalog tree owns it once the user picks one (spec §2.1).

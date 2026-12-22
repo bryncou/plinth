@@ -708,9 +708,39 @@ def draw_tab_row(layout, context) -> None:
     flow.prop(ui, "project_tab", expand=True)
 
 
+# Compact two-row scale for the Properties header region (26 pt tall): two rows of three
+# labelled tab buttons with Blender's own widget (row height 20 pt * 0.62 = 12.4 pt each).
+HEADER_ROW_SCALE_Y = 0.55
+
+
+def draw_header_tabs(layout, context) -> None:
+    """Draw the six Project tabs in the Properties header row (above Blender's path bar).
+
+    Blender 5.2 draws its Properties context breadcrumb/pin row at the top of the panels
+    region on every Properties editor. Studio keeps the header region visible and draws the
+    six labelled Project tabs there, so they are the first thing under the Outliner, above
+    the context row, while the stock header (search/options) is blanked in Studio only.
+    """
+    try:
+        ui = context.window_manager.plinth_ui
+    except Exception:  # noqa: BLE001
+        return
+    rows = studio_core.project_tab_rows(_pt_width(context))
+    if len(rows) == 1:
+        row = layout.row(align=True)
+        row.scale_y = 1.1
+        row.prop(ui, "project_tab", expand=True)
+        return
+    columns = max(len(tabs) for tabs in rows)
+    flow = layout.grid_flow(row_major=True, columns=columns, align=True)
+    flow.scale_y = HEADER_ROW_SCALE_Y
+    for tab in TAB_ORDER:
+        flow.prop_enum(ui, "project_tab", tab)
+
+
 def draw_project_tabs(self, context) -> None:
-    """Draw the tab grid in the Studio Project area's first panel."""
-    draw_tab_row(self.layout, context)
+    """Panels are kept registered per context; the tabs are drawn in the header region."""
+    return None
 
 
 class _ProjectTabsPanel(bpy.types.Panel):
