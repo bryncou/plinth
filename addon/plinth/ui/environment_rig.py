@@ -338,7 +338,7 @@ def background_mode(world: Any) -> str:
     name = source.name if source is not None else ""
     if name == BACKPLATE_NODE:
         return core.MODE_BACKPLATE
-    if name == DESIGNED_NODE:
+    if source is not None and name == DESIGNED_NODE:
         linked = source.inputs["Color"].is_linked
         return core.MODE_GRADIENT if linked else core.MODE_COLOUR
     return core.MODE_LIGHTING
@@ -360,7 +360,9 @@ def set_background_mode(world: Any, mode: str) -> None:
             tree.links.new(_ensure_gradient(world).outputs["Color"], colour)
         elif colour.is_linked:
             # Start from the colour the bottom of the gradient showed.
-            colour.default_value = _gradient_ends(world)[0].color
+            ends = _gradient_ends(world)
+            if ends is not None:
+                colour.default_value = ends[0].color
             tree.links.remove(colour.links[0])
     tree.links.new(source.outputs["Background"], mix.inputs[2])
 

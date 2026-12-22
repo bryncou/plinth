@@ -21,7 +21,7 @@ need the compositor.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import bpy
 import bpy.utils.previews
@@ -775,6 +775,11 @@ class _OpenImage:
 
     bl_options = {"REGISTER", "UNDO"}
 
+    if TYPE_CHECKING:  # Provided by the operator that uses this mixin.
+        filepath: str
+        report: Any
+        execute: Any
+
     @classmethod
     def poll(cls, context: Any) -> bool:
         return _studio_poll() and _writable(context) and context.scene is not None
@@ -989,6 +994,9 @@ class PLINTH_PT_environments(bpy.types.Panel):
 
 
 class _EnvironmentPanel:
+    if TYPE_CHECKING:
+        layout: Any
+
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "world"
