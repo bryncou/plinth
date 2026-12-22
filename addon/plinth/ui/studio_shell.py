@@ -368,26 +368,6 @@ class PLINTH_HT_view3d_header(bpy.types.Header):
         return None
 
 
-class PLINTH_HT_properties_header(bpy.types.Header):
-    """Studio Properties header replacement: draws nothing while Studio is active.
-
-    Blender 5.2 draws the Properties header (the context breadcrumb, pin and search row) at
-    the top of the Properties region even when its header region is hidden. Studio hides the
-    header region and replaces this draw so the six labelled Project tabs are the first thing
-    under the Outliner. Stock Blender and Open in Blender get the original draw back.
-    """
-
-    bl_space_type = "PROPERTIES"
-
-    def draw(self, context):
-        try:
-            from . import project_tabs
-
-            project_tabs.draw_header_tabs(self.layout, context)
-        except Exception:  # noqa: BLE001 - never break Blender's header draw
-            return None
-
-
 _UISTUDIO_CLASSES: tuple[type[Any], ...] = (
     PLINTH_MT_app,
     PLINTH_MT_project,
@@ -562,14 +542,6 @@ def _patch_stock_headers() -> None:
             continue
         _PATCHED_HEADERS.append((cls, cls.draw))
         cls.draw = PLINTH_HT_view3d_header.draw
-    # The Properties header (Blender 5.2 draws its context breadcrumb/pin row at the top of
-    # the Properties region even with the header region hidden): blank in Studio so the six
-    # Project tabs are the first thing under the Outliner; restored on teardown.
-    for cls in bl_app_override.class_filter(bpy.types.Header, bl_space_type="PROPERTIES"):
-        if cls.__name__.startswith("PLINTH_"):
-            continue
-        _PATCHED_HEADERS.append((cls, cls.draw))
-        cls.draw = PLINTH_HT_properties_header.draw
     # The Library (Asset Browser) header: the one-row Plinth Library header while Studio is
     # active and the space browses assets, the stock header everywhere else (spec §2.1).
     from . import asset_browser

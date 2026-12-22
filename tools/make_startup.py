@@ -48,10 +48,10 @@ SEED_FILE = Path(__file__).resolve().parent / "startup_seed.blend"
 LAYOUT_ASSET = ADDON_DIR / "plinth" / "assets" / "factory_layout.blend"
 TEMPLATE_NAME = "Studio"
 
-# Default widths at 1440 px: Library 360 px (25% of the window), Project 340 px, centre
-# takes the rest. KeyShot gap G4: the Library keeps the Asset Browser catalog tree (narrower)
-# and two thumbnail columns at 1440x900 (display_size is set smaller in the Library contract).
-LEFT_FRACTION = 360.0 / 1440.0
+# Default widths at 1440 px: Library 540 px, Project 340 px, centre takes the rest. KeyShot
+# gap G4: the Library shows the Asset Browser catalog tree (~240 pt) plus at least two
+# thumbnail columns at 1440x900, so it is wider than the original 300 px.
+LEFT_FRACTION = 540.0 / 1440.0
 RIGHT_FRACTION = 340.0 / 1440.0
 # KeyShot layout (ui-v3): the Project column's Outliner (Scene tree) keeps a fixed 30% of the
 # right column on every Project tab; Properties gets the lower 70%.

@@ -709,30 +709,22 @@ def main() -> None:
     ):
         assert removed not in source, removed
 
-    # Studio keeps the Properties header region and replaces the stock Properties header
-    # draw with the six Project tabs (Blender 5.2 draws its context breadcrumb/pin row at
-    # the top of the panels region on every Properties editor), so the tabs are the first
-    # thing under the Outliner, above the context row. The vertical nav bar is hidden and
-    # the Outliner header is never patched; stock draws come back on teardown / Open in
-    # Blender.
+    # Studio hides Blender's Properties navigation/search row (header + vertical tab bar);
+    # the stock headers are not patched at all (plain Blender and Open in Blender keep them).
     patched = [cls for cls, _original in shell._PATCHED_HEADERS]
-    assert [
-        cls for cls in patched if getattr(cls, "bl_space_type", "") == "PROPERTIES"
-    ], "Studio must patch the Properties header draw"
     assert not [
-        cls for cls in patched if getattr(cls, "bl_space_type", "") == "OUTLINER"
-    ], "stock Outliner header must not be patched"
+        cls for cls in patched if getattr(cls, "bl_space_type", "") in {"PROPERTIES", "OUTLINER"}
+    ], "stock Properties/Outliner headers must not be patched"
     table = contract.AREA_TABLE[contract.ROLE_PROJECT]
-    assert table["regions"]["HEADER"] is True
+    assert table["regions"]["HEADER"] is False
     assert table["regions"]["NAVIGATION_BAR"] is False
-    assert table["space_flags"]["show_region_header"] is True
-    assert properties.spaces.active.show_region_header is True
+    assert table["space_flags"]["show_region_header"] is False
+    assert properties.spaces.active.show_region_header is False
     visibility = contract.region_visibility(properties)
-    assert visibility.get("HEADER") is not False, visibility
+    assert visibility.get("HEADER") is False, visibility
     assert visibility.get("NAVIGATION_BAR") is False, visibility
 
-    # Seven Studio-only headerless first panels stay registered per Properties context;
-    # their draw is a no-op because the tabs live in the header region.
+    # Seven Studio-only headerless first panels draw the tabs for every Properties context.
     expected_contexts = {
         "object",
         "scene",
@@ -827,42 +819,16 @@ def main() -> None:
     (wide_args, wide_kwargs) = wide.row_obj.calls[0]
     assert wide_args[1] == "project_tab" and wide_kwargs.get("expand") is True
     assert "icon_only" not in wide_kwargs
-    # Header-region draw: the narrow Studio column gets the compact two-row grid of all six
-    # labelled tabs (no icon-only buttons), so the tabs sit in the 26 pt header row.
-    header_layout = _FakeLayout()
-    project_tabs.draw_header_tabs(header_layout, context)
-    assert header_layout.grid_kwargs is not None, "header must use the two-row grid"
-    assert header_layout.grid_kwargs.get("columns") == 3, header_layout.grid_kwargs
-    assert header_layout.flow_obj.scale_y == project_tabs.HEADER_ROW_SCALE_Y < 1.0
-    assert [call[0][1:] for call in header_layout.flow_obj.calls] == [
-        ("project_tab", tab) for tab in project_tabs.TAB_ORDER
-    ], header_layout.flow_obj.calls
-    for _args, kwargs in header_layout.flow_obj.calls:
-        assert "icon_only" not in kwargs and kwargs.get("icon_only") is not True, kwargs
-    assert not header_layout.row_obj.calls
-    wide_header = _FakeLayout()
-    project_tabs.draw_header_tabs(wide_header, wide_context)
-    assert wide_header.grid_kwargs is None
-    assert wide_header.row_obj.calls
-    assert wide_header.row_obj.calls[0][0][1] == "project_tab"
-    # The tabs live in the header region, so the per-context panels draw nothing.
-    class _DummyPanel:
-        layout = _FakeLayout()
-
-    project_tabs.draw_project_tabs(_DummyPanel(), bpy.context)
-    assert not _DummyPanel.layout.row_obj.calls and not _DummyPanel.layout.flow_obj.calls
-
-    # Studio-only: Open in Blender restores the stock Properties header draw and hides the
-    # Plinth tab panels; Back to Studio blanks the stock header draw (tabs again) and shows
-    # the panels' poll again.
+    # Studio-only: Open in Blender restores the stock Properties header/nav row and hides
+    # the Plinth tab panels; Back to Studio hides them again and brings the tabs back.
     assert bpy.ops.plinth.open_in_blender() == {"FINISHED"}
     assert properties.spaces.active.show_region_header is True
     assert contract.region_visibility(properties).get("HEADER") is True
     for panel in project_tabs.PROJECT_TAB_PANELS:
         assert panel.poll(bpy.context) is False, panel
     assert bpy.ops.plinth.back_to_studio() == {"FINISHED"}
-    assert properties.spaces.active.show_region_header is True
-    assert contract.region_visibility(properties).get("HEADER") is True
+    assert properties.spaces.active.show_region_header is False
+    assert contract.region_visibility(properties).get("HEADER") is False
     for panel in project_tabs.PROJECT_TAB_PANELS:
         assert panel.poll(bpy.context) is True, panel
 
