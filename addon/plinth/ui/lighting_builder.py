@@ -150,14 +150,32 @@ def model_mesh_objects(scene) -> list:
     return objects
 
 
+def _shown_mesh_objects(scene) -> list:
+    """The product meshes that render; all of them when every model set is hidden."""
+    objects = model_mesh_objects(scene)
+    try:
+        hidden = {
+            obj
+            for collection in scene.collection.children
+            if collection.hide_render
+            for obj in collection.all_objects
+        }
+    except Exception:  # noqa: BLE001
+        return objects
+    return [obj for obj in objects if obj not in hidden] or objects
+
+
 def model_bounds(scene) -> dict[str, Any]:
-    """Return ``centre``, ``dims``, ``min_z`` and sampled world points for the model."""
+    """Return ``centre``, ``dims``, ``min_z`` and sampled world points for the model.
+
+    Only the model sets that show count, so a hidden version never moves the ground.
+    """
     try:
         bpy.context.view_layer.update()
     except Exception:  # noqa: BLE001
         pass
     points: list[tuple[float, float, float]] = []
-    for obj in model_mesh_objects(scene):
+    for obj in _shown_mesh_objects(scene):
         try:
             matrix = obj.matrix_world
             for corner in obj.bound_box:
@@ -174,7 +192,7 @@ def model_bounds(scene) -> dict[str, Any]:
         "min_z": core.ground_min_z(points),
         "scale": scale,
         "size": max(max(dims), 1.0e-4) if points else core.DESIGN_SIZE,
-        "object_count": len(model_mesh_objects(scene)),
+        "object_count": len(_shown_mesh_objects(scene)),
     }
 
 

@@ -13,6 +13,7 @@ it and non-Plinth materials are never converted to a Plinth finish.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import bpy
@@ -116,19 +117,28 @@ def section_for(object_type: str | None) -> str:
 def _finish_controls(material, finish: core.FinishType):
     node = finish_builder.finish_group_node(material)
     values = finish_builder.socket_values(node)
+
+    def row(control, value: Any) -> inspector_core.InspectorControl:
+        """The control, read-only while an image drives it."""
+        made = inspector_core.control_from_spec(control, value)
+        socket = node.inputs.get(control.socket) if control.is_socket else None
+        if socket is None or not socket.is_linked:
+            return made
+        return replace(made, read_only=True, text=LINKED_NOTE, note=LINKED_NOTE)
+
     basic = []
     for control in finish.inspector_controls:
         if control.kind == core.KIND_PRESET:
             value: Any = core.matching_preset(finish.name, values)
         else:
             value = values.get(control.socket, control.default)
-        basic.append(inspector_core.control_from_spec(control, value))
+        basic.append(row(control, value))
     advanced = []
     for control in finish.advanced:
         if not control.is_socket or not control.show_in_inspector:
             continue
         value = values.get(control.socket, control.default)
-        advanced.append(inspector_core.control_from_spec(control, value))
+        advanced.append(row(control, value))
     return tuple(basic), tuple(advanced)
 
 
@@ -327,11 +337,15 @@ def set_plain_control(
 
 
 def set_type(material, type_name: str) -> None:
-    """Switch the Finish type, keeping compatible control values (rebuilds the graph)."""
+    """Switch the Finish type, keeping compatible values and textures (rebuilds the graph)."""
+    from . import finish_textures
+
     if finish_type_of(material) is None:
         raise KeyError("material is not a Plinth finish")
     core.finish_type(type_name)
+    textures = finish_textures.read_textures(material)
     finish_builder.rebuild_material_type(material, type_name)
+    finish_textures.write_textures(material, textures)
     material[core.KEY_TYPE] = type_name
 
 

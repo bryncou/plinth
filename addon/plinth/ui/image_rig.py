@@ -419,6 +419,8 @@ def _add_aberration(group, image, control_socket):
     lens = group.nodes.new("CompositorNodeLensdist")
     lens.name = lens.label = "Chromatic Aberration"
     group.links.new(image, _input_socket(lens, "Image", "RGBA"))
+    # Fit crops the frame a little, so no coloured border shows at the edges.
+    _input_socket(lens, "Fit", "BOOLEAN").default_value = True
     dispersion = _math(
         group, "MULTIPLY", control_socket("aberration"), core.ABERRATION_DISPERSION,
         name="Aberration Dispersion",

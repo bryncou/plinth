@@ -26,6 +26,7 @@ from . import (
     finish_inspector,
     finish_menus,
     finish_rules,
+    finish_textures,
     image_rig,
     image_styles,
     image_tab,
@@ -36,6 +37,8 @@ from . import (
     lighting_ops,
     lighting_tab,
     material_tab,
+    model_sets,
+    multi_material,
     plinth_props,
     preferences,
     project_tabs,
@@ -100,8 +103,11 @@ def register() -> None:
     camera_ops.register()
     camera_inspector.register()
     material_tab.register()
+    multi_material.register()
+    finish_textures.register()
     camera_settings.register()
     camera_tab.register()
+    model_sets.register()
     scene_tab.register()
     rounded_edges.register()
     environment_tab.register()
@@ -126,8 +132,11 @@ def unregister() -> None:
     project_tabs.unregister()
     rounded_edges.unregister()
     scene_tab.unregister()
+    model_sets.unregister()
     camera_tab.unregister()
     camera_settings.unregister()
+    finish_textures.unregister()
+    multi_material.unregister()
     material_tab.unregister()
     environment_tab.unregister()
     lighting_tab.unregister()

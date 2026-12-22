@@ -593,6 +593,20 @@ class PLINTH_PG_window(bpy.types.PropertyGroup):
         default=0,
         min=0,
     )
+    material_page: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Page", items=material_tab.PAGE_ITEMS
+    )
+    material_view: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="View", items=material_tab.VIEW_ITEMS
+    )
+    material_filter: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="Filter",
+        description="Show only materials with this in their name",
+        options={"TEXTEDIT_UPDATE"},
+    )
+    material_icon_size: bpy.props.FloatProperty(  # type: ignore[valid-type]
+        name="Thumbnail size", default=4.0, min=2.5, max=8.0
+    )
     finish_proxy: bpy.props.PointerProperty(type=material_tab.PLINTH_PG_finish_proxy)  # type: ignore[valid-type]
     library_category: bpy.props.EnumProperty(  # type: ignore[valid-type]
         name="Library Category",
