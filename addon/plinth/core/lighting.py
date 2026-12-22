@@ -1101,3 +1101,7 @@ def frame_view_distance(dims: tuple[float, float, float]) -> float:
 # Shader colour data for the ground and backdrop node trees (linear RGBA).
 SHADER_WHITE = (1.0, 1.0, 1.0, 1.0)
 SHADER_BLACK = (0.0, 0.0, 0.0, 1.0)
+
+# First colours of the Environment tab's Colour and Gradient backgrounds (linear).
+BACKGROUND_COLOUR = (1.0, 1.0, 1.0)
+BACKGROUND_GRADIENT_TOP = (0.35, 0.35, 0.35)

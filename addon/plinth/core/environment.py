@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Environment tab rules: Contrast, Background modes, backplate fit, Flatten ground.
+
+Pure Python only (no ``bpy``). ``addon/plinth/ui/environment_rig.py`` writes the values to
+ordinary world nodes, so a file renders the same in Blender without Plinth.
+"""
+
+from __future__ import annotations
+
+# ---------------------------------------------------------------------------
+# Background modes (what the camera sees; the HDRI lights the scene in every mode)
+
+MODE_LIGHTING = "LIGHTING"
+MODE_COLOUR = "COLOUR"
+MODE_GRADIENT = "GRADIENT"
+MODE_BACKPLATE = "BACKPLATE"
+BACKGROUND_MODES: tuple[tuple[str, str, str], ...] = (
+    (MODE_LIGHTING, "Lighting environment", "The camera sees the HDRI that lights the scene"),
+    (MODE_COLOUR, "Colour", "The camera sees one colour; the HDRI still lights the scene"),
+    (
+        MODE_GRADIENT,
+        "Gradient",
+        "The camera sees a bottom-to-top gradient; the HDRI still lights the scene",
+    ),
+    (
+        MODE_BACKPLATE,
+        "Backplate image",
+        "The camera sees a picture that fills the frame; the HDRI still lights the scene",
+    ),
+)
+
+# ---------------------------------------------------------------------------
+# Contrast: ``gain * colour ** contrast`` per channel
+
+CONTRAST_NEUTRAL = 1.0
+CONTRAST_MIN = 0.1
+CONTRAST_MAX = 4.0
+
+
+def clamp_contrast(value: float) -> float:
+    return max(CONTRAST_MIN, min(CONTRAST_MAX, float(value)))
+
+
+def contrast_gain(mean_before: float, mean_after: float) -> float:
+    """Gain that brings the HDRI's mean luminance back after the contrast power."""
+    if mean_before <= 0.0 or mean_after <= 0.0:
+        return 1.0
+    return float(mean_before) / float(mean_after)
+
+
+# ---------------------------------------------------------------------------
+# Backplate
+
+
+def cover_fit(
+    image_size: tuple[float, float], frame_size: tuple[float, float]
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Return ``(location, scale)`` mapping frame 0..1 onto a centred crop of the image.
+
+    The picture fills the frame without being stretched, like CSS ``cover``.
+    """
+    if min(*image_size, *frame_size) <= 0.0:
+        return (0.0, 0.0), (1.0, 1.0)
+    ratio = (frame_size[0] / frame_size[1]) / (image_size[0] / image_size[1])
+    scale = (ratio, 1.0) if ratio <= 1.0 else (1.0, 1.0 / ratio)
+    return ((1.0 - scale[0]) * 0.5, (1.0 - scale[1]) * 0.5), scale
+
+
+# ---------------------------------------------------------------------------
+# Flatten ground: the HDRI projected on a flat floor inside a dome
+
+# Default dome radius, as a multiple of the model's largest dimension.
+DOME_SIZE_FACTOR = 10.0
+DOME_SIZE_MIN = 0.01
+DOME_SIZE_MAX = 10000.0
+# Height above the floor that the HDRI is projected from when Height is 0, as a
+# fraction of Size (a tripod at about 1.5 m in a room of 10 m radius).
+DOME_EYE_FRACTION = 0.15
+DOME_EYE_MIN = 0.01
+DOME_EYE_MAX = 0.95
+
+
+def clamp_dome_size(value: float) -> float:
+    return max(DOME_SIZE_MIN, min(DOME_SIZE_MAX, float(value)))
+
+
+def default_dome_size(model_size: float) -> float:
+    return clamp_dome_size(float(model_size) * DOME_SIZE_FACTOR)
+
+
+def dome_eye_height(size: float, height: float) -> float:
+    """Projection height above the floor; a larger Height raises the horizon."""
+    return max(
+        DOME_EYE_MIN * size, min(DOME_EYE_MAX * size, DOME_EYE_FRACTION * size + float(height))
+    )
+
+
+def dome_height(size: float, eye_height: float) -> float:
+    """The Height value for a stored projection height (inverse of :func:`dome_eye_height`)."""
+    return float(eye_height) - DOME_EYE_FRACTION * float(size)

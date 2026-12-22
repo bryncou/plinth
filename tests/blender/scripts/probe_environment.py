@@ -1,0 +1,424 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Headless probe for the Environment tab controls: each one is checked in rendered pixels.
+
+Run as: blender -b --factory-startup --python probe_environment.py -- <module> <output .blend>
+
+Prints ENVIRONMENT_PROBE_OK and saves a file that uses the controls for the stock check.
+"""
+
+from __future__ import annotations
+
+import importlib
+import math
+import sys
+import tempfile
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+MODULE, OUTPUT = sys.argv[sys.argv.index("--") + 1 :][:2]
+WORK = Path(tempfile.mkdtemp(prefix="plinth-environment-"))
+SIZE = 72
+
+
+def modules() -> tuple:
+    names = ("ui.environment_rig", "ui.environment_tab", "ui.lighting_builder", "core.lighting")
+    return tuple(importlib.import_module(f"{MODULE}.{name}") for name in names)
+
+
+def reset():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    assert bpy.ops.preferences.addon_enable(module=MODULE) == {"FINISHED"}
+    scene = bpy.context.scene
+    scene.world = bpy.data.worlds.new("World")
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 16
+    scene.cycles.use_adaptive_sampling = False
+    scene.cycles.use_denoising = False
+    scene.cycles.seed = 0
+    scene.render.use_compositing = False
+    scene.render.resolution_x = scene.render.resolution_y = SIZE
+    scene.render.resolution_percentage = 100
+    scene.view_settings.view_transform = "Standard"
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, 0.5))
+    material = bpy.data.materials.new("Part")
+    bpy.context.object.data.materials.append(material)
+    camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    aim(camera, (3.0, -4.0, 2.0), (0.0, 0.0, 0.4))
+    return scene
+
+
+def aim(camera, position, target) -> None:
+    camera.location = position
+    direction = Vector(target) - Vector(position)
+    camera.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    bpy.context.view_layer.update()
+
+
+def image_from(name: str, pixels: np.ndarray):
+    """A packed float image; ``pixels`` is (height, width, 3), bottom row first."""
+    height, width = pixels.shape[:2]
+    image = bpy.data.images.new(name, width, height, float_buffer=True)
+    image.colorspace_settings.name = "Linear Rec.709"
+    rgba = np.ones((height, width, 4), dtype=np.float32)
+    rgba[:, :, :3] = pixels
+    image.pixels.foreach_set(rgba.ravel())
+    image.pack()
+    return image
+
+
+def directions(width: int, height: int) -> np.ndarray:
+    """Blender's equirectangular direction of each pixel centre."""
+    azimuth = -math.pi * 2.0 * ((np.arange(width) + 0.5) / width - 0.5)
+    elevation = math.pi * ((np.arange(height) + 0.5) / height - 0.5)
+    azimuth, elevation = np.meshgrid(azimuth, elevation)
+    # The image centre looks along +X in Blender's equirectangular mapping.
+    return np.stack(
+        [
+            np.cos(elevation) * np.cos(azimuth),
+            np.cos(elevation) * np.sin(azimuth),
+            np.sin(elevation),
+        ],
+        axis=2,
+    )
+
+
+def render(scene, name: str) -> np.ndarray:
+    """Linear scene pixels (height, width, 4), bottom row first."""
+    settings = scene.render.image_settings
+    settings.media_type = "IMAGE"
+    settings.file_format = "OPEN_EXR"
+    settings.color_mode = "RGBA"
+    settings.color_depth = "32"
+    path = WORK / f"{name}.exr"
+    scene.render.filepath = str(path)
+    bpy.ops.render.render(write_still=True)
+    image = bpy.data.images.load(str(path))
+    image.colorspace_settings.name = "Non-Color"
+    width, height = image.size
+    pixels = np.empty(width * height * 4, dtype=np.float32)
+    image.pixels.foreach_get(pixels)
+    bpy.data.images.remove(image)
+    return pixels.reshape(height, width, 4)
+
+
+def luminance(pixels: np.ndarray) -> np.ndarray:
+    return pixels[:, :, :3] @ np.array((0.2126, 0.7152, 0.0722))
+
+
+def product_mask(scene) -> np.ndarray:
+    """Pixels fully covered by the cube."""
+    transparent = scene.render.film_transparent
+    grounds = [obj for obj in scene.objects if obj.get("plinth_ground")]
+    hidden = [obj.hide_render for obj in grounds]
+    scene.render.film_transparent = True
+    for obj in grounds:
+        obj.hide_render = True
+    mask = render(scene, "mask")[:, :, 3] > 0.999
+    for obj, value in zip(grounds, hidden, strict=True):
+        obj.hide_render = value
+    scene.render.film_transparent = transparent
+    assert 200 < mask.sum() < SIZE * SIZE * 0.6, mask.sum()
+    return mask
+
+
+def check_contrast_and_rotation() -> None:
+    scene = reset()
+    rig, _tab, _builder, _core = modules()
+    yy, xx = np.mgrid[0:256, 0:512]
+    rng = np.random.default_rng(3)
+    pixels = 0.2 + rng.random((256, 512, 3)) * 0.4
+    pixels[(yy > 176) & (yy < 200) & (xx > 80) & (xx < 120)] = 30.0  # A softbox.
+    rig.set_hdri(scene, image_from("Contrast HDRI", pixels))
+    world = scene.world
+    assert rig.contrast(world) == 1.0 and rig.background_mode(world) == "LIGHTING"
+    # See the whole HDRI at once.
+    scene.camera.data.type = "PANO"
+    scene.camera.data.panorama_type = "EQUIRECTANGULAR"
+    scene.camera.rotation_euler = (math.pi / 2.0, 0.0, 0.0)
+    scene.objects["Cube"].hide_render = True
+    scene.render.resolution_x = SIZE * 2
+    weight = np.sin((np.arange(SIZE) + 0.5) / SIZE * math.pi)[:, None] * np.ones(SIZE * 2)
+
+    def stats(name: str) -> tuple[float, float]:
+        values = luminance(render(scene, name))
+        mean = float(np.average(values, weights=weight))
+        return mean, float(np.average((values - mean) ** 2, weights=weight)) ** 0.5
+
+    base_mean, base_std = stats("contrast_1")
+    for value, raises in ((1.6, True), (0.6, False)):
+        rig.set_contrast(world, value)
+        mean, std = stats(f"contrast_{value}")
+        assert abs(mean / base_mean - 1.0) < 0.05, (value, mean, base_mean)
+        assert (std > base_std * 1.1) if raises else (std < base_std * 0.9), (value, std, base_std)
+    rig.set_contrast(world, 1.0)
+    before = render(scene, "rotation_0")
+    rig.ensure_mapping(world)
+    bpy.context.window_manager.plinth_env.rotation = math.pi
+    after = render(scene, "rotation_180")
+    turned = np.roll(before, SIZE, axis=1)
+    assert np.abs(after - turned).mean() < 0.25 * np.abs(after - before).mean()
+    print(f"ENVIRONMENT_CONTRAST_OK mean {base_mean:.4f} std {base_std:.4f}")
+
+
+def check_background_modes() -> None:
+    scene = reset()
+    rig, _tab, _builder, _core = modules()
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Grey HDRI", np.full((8, 16, 3), 0.4)))
+    world = scene.world
+    product = product_mask(scene)
+    edge = np.zeros_like(product)
+    edge[:4] = edge[-4:] = True
+    lit = render(scene, "mode_lighting")
+    assert np.allclose(lit[edge][:, :3], 0.4, atol=0.01)
+
+    env.background_mode = "COLOUR"
+    env.background_colour = (0.8, 0.1, 0.05)
+    colour = render(scene, "mode_colour")
+    assert np.allclose(colour[edge][:, :3], (0.8, 0.1, 0.05), atol=0.01), colour[0, 0]
+
+    env.background_mode = "GRADIENT"
+    env.gradient_bottom = (0.1, 0.1, 0.1)
+    env.gradient_top = (0.9, 0.9, 0.9)
+    gradient = render(scene, "mode_gradient")
+    assert gradient[0, 0, 0] < 0.13 and gradient[-1, 0, 0] > 0.87, gradient[:, 0, 0]
+
+    # A 3:1 picture whose red says "how far across": a square frame shows its middle third.
+    across = np.zeros((60, 180, 3), dtype=np.float32)
+    across[:, :, 0] = (np.arange(180) + 0.5) / 180.0
+    across[:, :, 1] = ((np.arange(60) + 0.5) / 60.0)[:, None]
+    env.background_mode = "BACKPLATE"
+    assert env.background_mode == "BACKPLATE"  # Holds before a picture is chosen.
+    rig.set_backplate_image(scene, world, image_from("Backplate", across))
+    plate = render(scene, "mode_backplate")
+    assert abs(plate[0, 0, 0] - 1.0 / 3.0) < 0.02 and abs(plate[0, -1, 0] - 2.0 / 3.0) < 0.02
+    assert plate[0, 0, 1] < 0.03 and plate[-1, 0, 1] > 0.97
+    # Another frame shape crops again; the picture is not stretched.
+    scene.render.resolution_x = SIZE * 2
+    assert rig.fit_backplate(scene, world) is True
+    assert rig.fit_backplate(scene, world) is False
+    wide = render(scene, "mode_backplate_wide")
+    assert abs(wide[0, 0, 0] - 1.0 / 6.0) < 0.02 and abs(wide[0, -1, 0] - 5.0 / 6.0) < 0.02
+    scene.render.resolution_x = SIZE
+
+    # The product is lit the same in every mode.
+    for name, pixels in (("colour", colour), ("gradient", gradient), ("backplate", plate)):
+        change = np.abs(pixels[product] - lit[product]).mean()
+        assert change < 0.002, (name, change)
+    for mode in ("COLOUR", "GRADIENT", "BACKPLATE", "LIGHTING"):
+        env.background_mode = mode
+        assert env.background_mode == mode
+    assert np.abs(render(scene, "mode_back") - lit).max() < 1.0e-4
+    print("ENVIRONMENT_BACKGROUND_OK")
+
+
+def expected_projection(scene, floor, size: float, eye: float) -> np.ndarray:
+    """Where the camera's rays meet the floor or dome, seen from the projection point."""
+    camera = scene.camera
+    frame = [camera.matrix_world @ v for v in camera.data.view_frame(scene=scene)]
+    top_right, bottom_right, bottom_left, _top_left = (np.array(v) for v in frame)
+    position = np.array(camera.matrix_world.translation)
+    result = np.empty((SIZE, SIZE, 3))
+    for y in range(SIZE):
+        for x in range(SIZE):
+            point = (
+                bottom_left
+                + (bottom_right - bottom_left) * (x + 0.5) / SIZE
+                + (top_right - bottom_right) * (y + 0.5) / SIZE
+            )
+            ray = (point - position) / np.linalg.norm(point - position)
+            origin = position - floor
+            along = origin @ ray
+            distance = -along + math.sqrt(along * along - origin @ origin + size * size)
+            if ray[2] < 0.0:
+                distance = min(distance, -origin[2] / ray[2])
+            hit = origin + ray * distance - np.array((0.0, 0.0, eye))
+            result[y, x] = hit / np.linalg.norm(hit)
+    return result
+
+
+def check_flatten_ground() -> None:
+    scene = reset()
+    rig, _tab, builder, core = modules()
+    env = bpy.context.window_manager.plinth_env
+    # An HDRI whose colour is its own direction, so a render shows which way it was looked up.
+    rig.set_hdri(scene, image_from("Direction HDRI", directions(512, 256) * 0.5 + 0.5))
+    world = scene.world
+    product = product_mask(scene)
+    builder.apply_ground_settings(
+        scene, core.GroundSpec(shadows=False, occlusion=False, reflections=0.0)
+    )
+    plain = render(scene, "flatten_off")
+    env.flatten_ground = True
+    assert env.flatten_ground is True and abs(env.size - 10.0) < 1.0e-4, env.size
+    assert abs(env.height) < 1.0e-5, env.height
+    size, floor = 6.0, np.zeros(3)
+    env.size = size
+    worst = 0.0
+    for height in (0.0, 1.0):
+        env.height = height
+        assert abs(env.height - height) < 1.0e-5
+        flat = render(scene, f"flatten_{height}")
+        looked_up = flat[:, :, :3] * 2.0 - 1.0
+        looked_up /= np.linalg.norm(looked_up, axis=2, keepdims=True)
+        wanted = expected_projection(scene, floor, size, 0.15 * size + height)
+        # Skip the product, its antialiased rim, and the crease where floor meets dome.
+        near = product.copy()
+        for axis in (0, 1):
+            for step in (-2, -1, 1, 2):
+                near |= np.roll(near, step, axis=axis)
+        angle = np.degrees(np.arccos(np.clip((looked_up * wanted).sum(axis=2), -1.0, 1.0)))
+        off = float(np.percentile(angle[~near], 99))
+        worst = max(worst, off)
+        assert off < 2.0, (height, off)
+        assert np.abs(flat[product] - plain[product]).mean() < 0.003  # Lighting is unchanged.
+    # Shadows land on the projected floor.
+    env.ground_shadows = True
+    sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
+    sun.data.energy = 5.0
+    sun.rotation_euler = (0.7, 0.0, 2.2)
+    scene.collection.objects.link(sun)
+    shadowed = render(scene, "flatten_shadow")
+    darker = (luminance(shadowed) < luminance(flat) * 0.8) & ~near
+    assert darker.sum() > 60, darker.sum()
+    # The flat floor follows the model.
+    for name in ("Cube", builder.GROUND_OBJECT_NAME):
+        scene.objects[name].location.z += 0.25
+    bpy.context.view_layer.update()
+    assert rig.place_floor(scene, world) is True and rig.place_floor(scene, world) is False
+    env.flatten_ground = False
+    scene.objects["Cube"].location.z -= 0.25
+    scene.objects[builder.GROUND_OBJECT_NAME].location.z -= 0.25
+    sun.hide_render = True
+    env.ground_shadows = False
+    assert np.abs(render(scene, "flatten_back") - plain).max() < 1.0e-4
+    print(f"ENVIRONMENT_FLATTEN_OK worst direction error {worst:.2f} deg")
+
+
+def check_ground() -> None:
+    scene = reset()
+    rig, tab, builder, core = modules()
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Ground HDRI", np.full((8, 16, 3), 0.5)))
+    part = scene.objects["Cube"].data.materials[0].node_tree.nodes["Principled BSDF"]
+    part.inputs["Base Color"].default_value = (0.9, 0.02, 0.02, 1.0)
+    collection = bpy.data.collections.new("Studio")
+    scene.collection.children.link(collection)
+    ground = builder.apply_ground_settings(
+        scene, core.GroundSpec(occlusion=False, reflections=0.0), collection=collection
+    )
+    builder.ensure_floor_reflection_mask(scene.world)
+    near = product_mask(scene)
+    for axis in (0, 1):
+        near |= np.roll(near, 1, axis=axis) | np.roll(near, -1, axis=axis)
+    base = render(scene, "ground_base")
+
+    env.ground_occlusion = True
+    env.ground_occlusion_strength = 1.0
+    occluded = render(scene, "ground_occlusion")
+    fall = (luminance(base) - luminance(occluded))[~near]
+    assert fall.max() > 0.05 and np.median(fall) < 0.01, (fall.max(), np.median(fall))
+    env.ground_occlusion = False
+
+    env.ground_reflections = 80.0
+    env.ground_roughness = 0.0
+    mirrored = render(scene, "ground_reflections")
+    red = (mirrored[:, :, 0] - mirrored[:, :, 1])[~near]
+    assert red.max() > 0.05, red.max()
+    env.ground_reflections_on = False
+    assert env.ground_reflections == 0.0
+    assert np.abs(render(scene, "ground_reflections_off") - base).max() < 1.0e-3
+    env.ground_reflections_on = True
+    assert abs(env.ground_reflections - 80.0) < 1.0e-3
+
+    env.ground_size = 4.0
+    assert abs(env.ground_size - 4.0) < 1.0e-5
+    bpy.context.view_layer.update()
+    planes = builder.ground_objects(scene)
+    assert all(abs(obj.dimensions.x - 4.0) < 1.0e-4 for obj in planes.values())
+    # Editing leaves the planes in the collection they are in.
+    for obj in planes.values():
+        assert [c.name for c in obj.users_collection] == ["Studio"], obj.name
+    # With the ground off, the live view (hide_viewport) hides all of it too.
+    env.ground_enabled = False
+    assert all(obj.hide_viewport and obj.hide_render for obj in planes.values())
+    env.ground_enabled = True
+    assert tab.ground_object(scene) == ground
+    print("ENVIRONMENT_GROUND_OK")
+
+
+def check_worlds_and_preview() -> None:
+    scene = reset()
+    rig, tab, _builder, core = modules()
+    # Blender's default world: reading does not touch it, editing keeps its nodes.
+    world = scene.world
+    names = sorted(node.name for node in world.node_tree.nodes)
+    env = bpy.context.window_manager.plinth_env
+    assert env.background_mode == "LIGHTING" and env.contrast == 1.0
+    assert env.flatten_ground is False
+    assert sorted(node.name for node in world.node_tree.nodes) == names
+    env.contrast = 2.0  # No HDRI: nothing to change.
+    assert sorted(node.name for node in world.node_tree.nodes) == names
+    # A world whose output comes from other nodes is left alone.
+    custom = bpy.data.worlds.new("Custom")
+    tree = custom.node_tree
+    add = tree.nodes.new("ShaderNodeAddShader")
+    tree.links.new(add.outputs[0], tree.nodes["World Output"].inputs["Surface"])
+    scene.world = custom
+    count = len(tree.nodes)
+    env.background_mode = "COLOUR"
+    env.background_colour = (1.0, 0.0, 0.0)
+    assert len(tree.nodes) == count and not tab.is_backdrop_world(custom)
+    # Opening an HDRI from there makes a new environment; the custom world is kept.
+    image = image_from("Preview HDRI", directions(64, 32) * 0.5 + 0.5)
+    layer_groups = bpy.context.view_layer.lightgroups
+    layer_groups.add(name=core.BACKDROP_GROUP)
+    rig.set_hdri(scene, image)
+    assert scene.world != custom and custom.use_fake_user
+    assert scene.world.lightgroup == core.BACKDROP_GROUP
+    tab.build_preview(image)  # Icon ids are 0 without a window, so look at the pixels.
+    preview = tab._PREVIEWS[tab._preview_name(image)]
+    assert tuple(preview.image_size) == rig.THUMB_SIZE
+    assert np.ptp(np.array(preview.image_pixels_float[:4000])) > 0.1
+    pixels = rig.thumbnail(image)
+    assert pixels.shape == (128, 256, 4) and pixels[..., :3].std() > 0.1
+    print("ENVIRONMENT_WORLDS_OK")
+
+
+def save_fixture() -> None:
+    scene = reset()
+    rig, _tab, builder, core = modules()
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Fixture HDRI", directions(128, 64) * 0.5 + 0.5))
+    builder.apply_ground_settings(scene, core.GroundSpec(reflections=0.5, occlusion_strength=1.0))
+    builder.ensure_floor_reflection_mask(scene.world)
+    env.contrast = 1.5
+    env.rotation = 1.0
+    env.flatten_ground = True
+    env.height = 0.5
+    settings = scene.render.image_settings
+    settings.media_type = "IMAGE"
+    settings.file_format = "PNG"
+    settings.color_mode = "RGBA"
+    settings.color_depth = "8"
+    for data in (*bpy.data.worlds, *bpy.data.materials, *bpy.data.objects, *bpy.data.node_groups):
+        for owner in (data, getattr(data, "node_tree", None)):
+            animation = getattr(owner, "animation_data", None)
+            assert animation is None or not animation.drivers, data.name
+    bpy.ops.wm.save_as_mainfile(filepath=OUTPUT)
+
+
+check_contrast_and_rotation()
+check_background_modes()
+check_flatten_ground()
+check_ground()
+check_worlds_and_preview()
+save_fixture()
+print("ENVIRONMENT_PROBE_OK")
