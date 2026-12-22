@@ -59,6 +59,8 @@ KIND_LIGHTING_PRESET = "lighting_preset"
 # Material-slot snapshot for the depsgraph handler: object name -> (pointer ids, identities).
 _SNAPSHOT: dict[str, tuple[tuple[int, ...], tuple[str, ...]]] = {}
 _PRESET_COLLECTIONS: set[str] = set()
+# The active and selected parts at the last snapshot: Blender's collection drop deselects them.
+_PICKED: tuple[str, list[str]] = ("", [])
 _BUSY = False
 _IN_UNDO = False
 
@@ -312,8 +314,13 @@ def dropped_preset_collections(scene, known: set[str]) -> list[tuple[Any, str]]:
     return found
 
 
-def adopt_lighting_preset(context, collection, preset_id: str) -> dict[str, Any] | None:
-    """Turn a native-dropped Lighting preset collection into ``apply_studio_preset``."""
+def adopt_lighting_preset(
+    context, collection, preset_id: str, picked: tuple[str, list[str]] = ("", [])
+) -> dict[str, Any] | None:
+    """Turn a native-dropped Lighting preset collection into ``apply_studio_preset``.
+
+    ``picked`` names the active and selected parts from before the drop; they are picked again.
+    """
     from . import lighting_builder
 
     try:
@@ -323,6 +330,7 @@ def adopt_lighting_preset(context, collection, preset_id: str) -> dict[str, Any]
     except Exception:  # noqa: BLE001 - the preset apply replaces the rig anyway
         pass
     try:
+        lighting_builder.restore_picked_parts(context, *picked)
         return lighting_builder.apply_studio_preset(context, str(preset_id))
     except Exception:  # noqa: BLE001 - never break the drop on a missing preset
         return None
@@ -338,6 +346,10 @@ def _studio_active() -> bool:
 
 
 def _sync_snapshot(scene) -> None:
+    global _PICKED
+    from . import lighting_builder
+
+    _PICKED = lighting_builder.picked_parts(bpy.context)
     _SNAPSHOT.clear()
     _SNAPSHOT.update(slot_snapshot(scene))
     _PRESET_COLLECTIONS.clear()
@@ -395,6 +407,7 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
         _sync_snapshot(scene)
         return summary
     before = dict(_SNAPSHOT)
+    picked = _PICKED
     preset_known = set(_PRESET_COLLECTIONS)
     _sync_snapshot(scene)
     _BUSY = True
@@ -421,7 +434,7 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
             summary["materials"].append(result)
             break
         for collection, preset_id in dropped_preset_collections(scene, preset_known):
-            applied = adopt_lighting_preset(ctx, collection, preset_id)
+            applied = adopt_lighting_preset(ctx, collection, preset_id, picked)
             summary["presets"].append({"preset_id": preset_id, "applied": applied is not None})
         _sync_snapshot(scene)
     finally:

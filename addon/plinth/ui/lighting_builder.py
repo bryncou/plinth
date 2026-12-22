@@ -31,7 +31,7 @@ from ..core import highlight as highlight_core
 from ..core import lighting as core
 from ..core import studio as studio_core
 from ..core.environment import KEY_LOCKED
-from . import finish_builder, plinth_props, sample_scene, scene_collections
+from . import finish_builder, ground_lock, plinth_props, sample_scene, scene_collections
 
 LIGHTING_FILE = "lighting.blend"
 THUMBNAILS_SUBDIR = ("thumbnails", "lighting")
@@ -658,6 +658,7 @@ def ensure_ground_objects(
         obj.data.materials.clear()
         obj.data.materials.append(material)
         result[role] = obj
+    ground_lock.refresh()
     return result
 
 
@@ -1538,15 +1539,15 @@ def apply_tone(scene, preset: core.StudioPreset) -> None:
         pass
 
 
-def _picked_parts(context) -> tuple[str, list[str]]:
+def picked_parts(context) -> tuple[str, list[str]]:
     """Names of the active and selected product parts (names outlive removed rig objects)."""
     layer = getattr(context, "view_layer", None) or bpy.context.view_layer
     active = layer.objects.active
-    selected = [obj.name for obj in layer.objects if is_model_mesh(obj) and obj.select_get()]
+    selected = [obj.name for obj in layer.objects.selected if is_model_mesh(obj)]
     return (active.name if active is not None and is_model_mesh(active) else ""), selected
 
 
-def _restore_picked_parts(context, active: str, selected: list[str]) -> None:
+def restore_picked_parts(context, active: str, selected: list[str]) -> None:
     """Pick the same parts again: appending the preset's collection clears the selection."""
     layer = getattr(context, "view_layer", None) or bpy.context.view_layer
     for name in selected:
@@ -1574,7 +1575,7 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
     dims = bounds["dims"]
     scale = bounds["scale"]
     image_values = _chained_image_controls(scene)
-    picked = _picked_parts(context)
+    picked = picked_parts(context)
     remove_existing_rig(scene)
     # The preset brings its own ground; the sample floor lies in the same plane.
     sample_scene.remove_floor(scene)
@@ -1624,7 +1625,7 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
         else 1.0,
     )
     _restore_image_controls(scene, image_values)
-    _restore_picked_parts(context, *picked)
+    restore_picked_parts(context, *picked)
     try:
         plinth_props.ensure_scene_metadata(scene)
     except Exception:  # noqa: BLE001
@@ -1919,14 +1920,25 @@ def set_ground_control(
 # Place Highlight (bpy side: BVH raycast + interpolated normals)
 
 
-def _normal_matrix(obj):
-    return obj.matrix_world.to_3x3().inverted().transposed()
+# A view ray passes through the three Ground planes at most; the rest is room for other
+# helper meshes in front of the product.
+_MAX_RAY_STEPS = 64
 
 
-def _corner_normal(mesh, loop_index) -> tuple[float, float, float]:
-    """Return one evaluated mesh corner (split) normal as a plain 3-tuple."""
-    vector = mesh.corner_normals[loop_index].vector
-    return (float(vector[0]), float(vector[1]), float(vector[2]))
+def _smooth_normal(mesh, face_index: int, location) -> Any:
+    """Blend the corner (smooth/custom split) normals of the face at a local hit point."""
+    from mathutils.interpolate import poly_3d_calc
+
+    polygon = mesh.polygons[face_index]
+    corners = [mesh.vertices[index].co for index in polygon.vertices]
+    if len(corners) == 3:
+        weights = highlight_core.barycentric(
+            tuple(location), tuple(corners[0]), tuple(corners[1]), tuple(corners[2])
+        )
+    else:
+        weights = poly_3d_calc(corners, location)
+    normals = [tuple(mesh.corner_normals[loop].vector) for loop in polygon.loop_indices]
+    return Vector(highlight_core.blend_normals(normals, weights))
 
 
 def raycast_model(
@@ -1937,15 +1949,13 @@ def raycast_model(
     max_distance: float = 1.0e6,
     interpolate: bool = True,
 ):
-    """Raycast the product meshes; return the nearest hit with its surface normal.
+    """Raycast the shown product parts; return the nearest hit with its surface normal.
 
-    The triangle index from the world-space ray is resolved against the evaluated
-    mesh's loop triangles and the three corner normals are blended with the
-    barycentric weights of the hit inside that triangle (smooth/custom split
-    normals). ``face_normal`` is the flat triangle normal baseline.
+    Blender's own scene ray cast finds the face, so hidden parts and hidden model sets are
+    skipped and a drag stays fluid on a large assembly. The corner normals of that face are
+    blended at the hit point (smooth/custom split normals). ``face_normal`` is the flat face
+    normal baseline.
     """
-    from mathutils.bvhtree import BVHTree
-
     scene = getattr(context, "scene", None) if context is not None else bpy.context.scene
     if scene is None:
         return None
@@ -1955,69 +1965,39 @@ def raycast_model(
         depsgraph = bpy.context.evaluated_depsgraph_get()
     ray_origin = Vector(origin)
     ray_direction = Vector(direction).normalized()
-    best = None
-    for obj in model_mesh_objects(scene):
-        try:
-            evaluated = obj.evaluated_get(depsgraph)
-            mesh = evaluated.to_mesh()
-        except Exception:  # noqa: BLE001
-            continue
-        if mesh is None:
-            continue
-        try:
-            mesh.calc_loop_triangles()
-            bvh = BVHTree.FromPolygons(
-                [tuple(vertex.co) for vertex in mesh.vertices],
-                [tuple(tri.vertices) for tri in mesh.loop_triangles],
-                all_triangles=True,
-                epsilon=0.0,
-            )
-            inverse = obj.matrix_world.inverted()
-            local_origin = inverse @ ray_origin
-            local_direction = (inverse.to_3x3() @ ray_direction).normalized()
-            location, hit_normal, tri_index, _distance = bvh.ray_cast(
-                local_origin, local_direction, max_distance
-            )
-            if location is None:
-                continue
-            world_point = obj.matrix_world @ location
-            world_distance = (world_point - ray_origin).length
-            if best is not None and world_distance >= best["distance"]:
-                continue
-            normal_matrix = _normal_matrix(obj)
-            face_normal = (normal_matrix @ hit_normal).normalized()
-            smooth_normal = face_normal
-            if interpolate and 0 <= tri_index < len(mesh.loop_triangles):
-                tri = mesh.loop_triangles[tri_index]
-                corners = [tuple(mesh.vertices[index].co) for index in tri.vertices]
-                weights = highlight_core.barycentric(
-                    tuple(location), corners[0], corners[1], corners[2]
-                )
-                local_normals = (
-                    _corner_normal(mesh, tri.loops[0]),
-                    _corner_normal(mesh, tri.loops[1]),
-                    _corner_normal(mesh, tri.loops[2]),
-                )
-                blended = highlight_core.blend_normals(local_normals, weights)
-                smooth_normal = (normal_matrix @ Vector(blended)).normalized()
-            best = {
-                "object": obj,
-                "object_name": obj.name,
-                "point": tuple(world_point),
-                "normal": tuple(smooth_normal),
-                "face_normal": tuple(face_normal),
-                "distance": float(world_distance),
-                "polygon_index": int(tri_index),
-            }
-        except Exception:  # noqa: BLE001
-            continue
-        finally:
-            try:
-                evaluated.to_mesh_clear()
-            except Exception:  # noqa: BLE001
-                pass
-    return best
-
+    start = ray_origin.copy()
+    for _step in range(_MAX_RAY_STEPS):
+        remaining = max_distance - (start - ray_origin).length
+        if remaining <= 0.0:
+            return None
+        hit, location, normal, face_index, obj, matrix = scene.ray_cast(
+            depsgraph, start, ray_direction, distance=remaining
+        )
+        if not hit:
+            return None
+        if is_model_mesh(obj):
+            break
+        # Carry on just behind the Ground or whatever helper mesh is in the way.
+        travelled = (location - ray_origin).length
+        start = ray_origin + ray_direction * (travelled + max(1.0e-6, travelled * 1.0e-6))
+    else:
+        return None
+    face_normal = normal.normalized()
+    smooth_normal = face_normal
+    mesh = obj.evaluated_get(depsgraph).data
+    if interpolate and 0 <= face_index < len(mesh.polygons):
+        inverse = matrix.inverted()
+        blended = _smooth_normal(mesh, face_index, inverse @ location)
+        smooth_normal = (inverse.to_3x3().transposed() @ blended).normalized()
+    return {
+        "object": obj,
+        "object_name": obj.name,
+        "point": tuple(location),
+        "normal": tuple(smooth_normal),
+        "face_normal": tuple(face_normal),
+        "distance": float((location - ray_origin).length),
+        "polygon_index": int(face_index),
+    }
 
 
 def active_softbox(context):
@@ -2039,6 +2019,14 @@ def active_softbox(context):
     return boxes[0] if boxes else None
 
 
+def _ground_height(scene) -> float | None:
+    """World height of the Ground, or ``None`` when there is none or it is switched off."""
+    ground = ground_objects(scene).get(core.GROUND_ROLE_SHADOW)
+    if ground is None or ground.hide_render:
+        return None
+    return float(ground.matrix_world.translation.z)
+
+
 def place_highlight_ray(
     context,
     origin,
@@ -2048,8 +2036,12 @@ def place_highlight_ray(
     light=None,
     interpolate: bool = True,
     distance: float | None = None,
+    clear_ground: bool = False,
 ):
-    """Place ``light`` so a specular highlight (or diffuse light) lands at the ray hit."""
+    """Place ``light`` so a specular highlight (or diffuse light) lands at the ray hit.
+
+    ``clear_ground`` lifts a light that would end up under the Ground, which swallows it.
+    """
     scene = getattr(context, "scene", None) if context is not None else bpy.context.scene
     if scene is None:
         return None
@@ -2077,6 +2069,11 @@ def place_highlight_ray(
         chosen = highlight_core.default_distance(model_size)
     chosen = highlight_core.clamp_distance(chosen, model_size)
     position = highlight_core.place_light_position(point, ray_dir, chosen)
+    ground_z = _ground_height(scene) if clear_ground else None
+    if ground_z is not None and position[2] <= ground_z:
+        data = target.data
+        height = data.size if data.shape in {"SQUARE", "DISK"} else data.size_y
+        position = highlight_core.lift_above(position, point, ground_z + height / 2.0)
     target.location = position
     target.rotation_euler = aim_euler(position, point)
     target[core.KEY_HIGHLIGHT_POINT] = [float(value) for value in point]
@@ -2094,8 +2091,11 @@ def place_highlight_ray(
     }
 
 
-def view3d_under_pointer(context):
-    """Return ``(window, area, region, rv3d)`` of the 3D Viewport under the mouse."""
+def view3d_under_pointer(context, x: float | None = None, y: float | None = None):
+    """Return ``(window, area, region, rv3d)`` of the 3D Viewport at window point ``(x, y)``.
+
+    Without a point, the first 3D Viewport of the window.
+    """
     window = getattr(context, "window", None)
     if window is None:
         try:
@@ -2111,6 +2111,10 @@ def view3d_under_pointer(context):
         region = next((item for item in area.regions if item.type == "WINDOW"), None)
         if region is None:
             continue
+        if x is not None and y is not None and not (
+            region.x <= x < region.x + region.width and region.y <= y < region.y + region.height
+        ):
+            continue
         space = area.spaces.active
         rv3d = getattr(space, "region_3d", None)
         if rv3d is None:
@@ -2120,21 +2124,26 @@ def view3d_under_pointer(context):
 
 
 def place_highlight_at(context, x: float, y: float, *, illuminate: bool = False, light=None):
-    """Cast the view ray through screen point ``(x, y)`` and place the light there."""
+    """Cast the view ray through window point ``(x, y)`` and place the light there."""
     from bpy_extras import view3d_utils
 
-    found = view3d_under_pointer(context)
+    found = view3d_under_pointer(context, x, y)
     if found is None:
         return None
     _window, _area, region, rv3d = found
     try:
-        coordinate = (float(x), float(y))
+        coordinate = (float(x) - region.x, float(y) - region.y)
         origin = view3d_utils.region_2d_to_origin_3d(region, rv3d, coordinate)
         direction = view3d_utils.region_2d_to_vector_3d(region, rv3d, coordinate)
     except Exception:  # noqa: BLE001
         return None
     return place_highlight_ray(
-        context, tuple(origin), tuple(direction), illuminate=illuminate, light=light
+        context,
+        tuple(origin),
+        tuple(direction),
+        illuminate=illuminate,
+        light=light,
+        clear_ground=True,
     )
 
 

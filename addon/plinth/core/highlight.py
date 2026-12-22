@@ -21,6 +21,8 @@ land under the cursor on a faceted but smooth-shaded mesh.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 Vec3 = tuple[float, float, float]
 
 
@@ -98,6 +100,20 @@ def place_light_position(point: Vec3, direction: Vec3, distance: float) -> Vec3:
     return _add(point, _scale(normalize(direction), float(distance)))
 
 
+def lift_above(position: Vec3, point: Vec3, height: float) -> Vec3:
+    """Raise a light to ``height``, still on the same side of ``point`` and as far from it.
+
+    Seen from above, an upright face mirrors the Ground, so its exact highlight position is
+    under the Ground, where the light is lost. This is the nearest position that still lights it.
+    """
+    offset = _sub(position, point)
+    distance = length(offset)
+    rise = min(height - point[2], distance)
+    reach = max(distance * distance - rise * rise, 0.0) ** 0.5
+    side = normalize((offset[0], offset[1], 0.0)) if offset[0] or offset[1] else (0.0, 0.0, 0.0)
+    return (point[0] + side[0] * reach, point[1] + side[1] * reach, point[2] + rise)
+
+
 def default_distance(model_size: float, minimum: float = 0.05) -> float:
     """Return a sensible default light distance for a model of ``model_size`` metres."""
     return max(float(minimum), float(model_size) * 2.5)
@@ -128,16 +144,11 @@ def barycentric(point: Vec3, a: Vec3, b: Vec3, c: Vec3) -> tuple[float, float, f
     return (u, v, w)
 
 
-def blend_normals(
-    normals: tuple[Vec3, Vec3, Vec3],
-    weights: tuple[float, float, float],
-) -> Vec3:
-    """Blend three corner normals with barycentric weights and normalise."""
-    blended = (
-        normals[0][0] * weights[0] + normals[1][0] * weights[1] + normals[2][0] * weights[2],
-        normals[0][1] * weights[0] + normals[1][1] * weights[1] + normals[2][1] * weights[2],
-        normals[0][2] * weights[0] + normals[1][2] * weights[1] + normals[2][2] * weights[2],
-    )
+def blend_normals(normals: Sequence[Vec3], weights: Sequence[float]) -> Vec3:
+    """Blend the corner normals of a face with the weights of a point in it and normalise."""
+    blended = (0.0, 0.0, 0.0)
+    for normal, weight in zip(normals, weights, strict=True):
+        blended = _add(blended, _scale(normal, weight))
     return normalize(blended)
 
 

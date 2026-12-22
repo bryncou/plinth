@@ -176,19 +176,54 @@ class PLINTH_OT_ground_set_control(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class PLINTH_OT_place_highlight(bpy.types.Operator):
-    """Click the model to move the active Softbox so a highlight lands there.
+def highlight_light(context):
+    """The Softbox Place Highlight moves: the picked one, else the row in the Lights list."""
+    picked = _picked_softbox(context)
+    if picked is not None:
+        return picked
+    from . import lighting_tab
 
-    Alt+click places the Softbox along the surface normal ("Illuminate here",
-    diffuse mode). Drag to slide the highlight live. Uses the interpolated
-    smooth/custom split normal at the raycast hit, not the face normal.
+    listed = lighting_tab.active_light(context)
+    if listed is not None and listed.get(core.KEY_SOFTBOX):
+        return listed
+    return builder.active_softbox(context)
+
+
+def _over_navigation_gizmo(area, region, x: float, y: float) -> bool:
+    """Whether a window point is on Blender's navigation gizmo or the buttons under it."""
+    space = area.spaces.active
+    if not (space.show_gizmo and space.show_gizmo_navigate):
+        return False
+    preferences = bpy.context.preferences
+    size = preferences.view.gizmo_size_navigate_v3d * preferences.system.ui_scale
+    # The axes are one gizmo wide plus a margin; zoom, pan, camera and lock hang below them.
+    right = region.x + region.width
+    top = region.y + region.height
+    return x >= right - 1.3 * size and y >= top - 3.6 * size
+
+
+def _hint(text: str | None) -> None:
+    """Show a line in the header of every 3D Viewport; ``None`` gives the header back."""
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            if area.type == "VIEW_3D":
+                area.header_text_set(text)
+
+
+class PLINTH_OT_place_highlight(bpy.types.Operator):
+    """Click the model to move a Softbox so its highlight lands there.
+
+    The button and the H key arm the tool; the next click on the product places the light and
+    a drag slides the highlight live. Alt+click places the Softbox along the surface normal
+    instead ("Illuminate here", diffuse mode). Uses the interpolated smooth/custom split
+    normal at the raycast hit, not the face normal.
     """
 
     bl_idname = "plinth.place_highlight"
     bl_label = "Place Highlight"
     bl_description = (
-        "Click the model to place the active Softbox so a highlight appears there; "
-        "Alt+click to illuminate the point; drag to slide"
+        "Then click the product where a highlight should appear: the light picked in the "
+        "Lights list moves there. Drag to slide it, Alt+click to light that spot directly"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -200,59 +235,107 @@ class PLINTH_OT_place_highlight(bpy.types.Operator):
     def poll(cls, context):
         return not _scene_read_only(context)
 
-    def _place(self, context, x, y, illuminate=False) -> bool:
-        result = builder.place_highlight_at(context, x, y, illuminate=illuminate)
-        if result is None:
-            return False
-        mode = "Illuminate" if result["illuminate"] else "Highlight"
-        self.report(
-            {"INFO"},
-            f"{mode} placed {result['light']} at {result['object']} "
-            f"({result['distance'] * 1000.0:.0f} mm)",
+    def _light(self):
+        # By name: an undo while the tool waits for its click replaces every object.
+        return bpy.data.objects.get(self._light_name)
+
+    def _place(self, context, x: float, y: float) -> str:
+        """Move the light for a click at a window point; returns what is wrong, or ``""``."""
+        light = self._light()
+        if light is None:
+            return f"{self._light_name} is gone"
+        placed = builder.place_highlight_at(
+            context, x, y, illuminate=self._illuminate, light=light
         )
+        if placed is None:
+            return "No part there: click on the product"
         redraw_areas(context)
-        return True
+        return ""
+
+    def _stop(self, context) -> None:
+        context.window.cursor_modal_restore()
+        _hint(None)
+        redraw_areas(context)
+
+    def _restore(self) -> None:
+        light = self._light()
+        if light is not None:
+            _restore_placement(light, self._before)
 
     def invoke(self, context, event):
-        if builder.active_softbox(context) is None:
+        light = highlight_light(context)
+        if light is None:
             self.report({"ERROR"}, "Apply a studio preset before placing a highlight")
             return {"CANCELLED"}
-        if builder.view3d_under_pointer(context) is None or event is None:
-            return self.execute(context)
-        if getattr(event, "type", "") != "LEFTMOUSE" or getattr(event, "value", "") != "PRESS":
-            self.report({"INFO"}, "Place Highlight: click on the model")
+        if light.hide_render:
+            self.report({"ERROR"}, f"{light.name} is off: switch it on in the Lights list first")
             return {"CANCELLED"}
-        self._drag = (float(event.mouse_x), float(event.mouse_y))
-        self._illuminate = bool(getattr(event, "alt", False))
-        self._place(context, event.mouse_x, event.mouse_y, self._illuminate)
+        if builder.view3d_under_pointer(context) is None:
+            return self.execute(context)
+        self._light_name = light.name
+        self._before = _placement(light)
+        self._illuminate = self.illuminate
+        self._dragging = False
+        self._prompt = (
+            f"Click the product where {light.name} should reflect.  Drag to slide, Esc to cancel"
+        )
+        _hint(self._prompt)
+        context.window.cursor_modal_set("CROSSHAIR")
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
     def modal(self, context, event):
-        if event.type == "MOUSEMOVE":
-            self._place(context, event.mouse_x, event.mouse_y, self._illuminate)
-            return {"RUNNING_MODAL"}
-        if event.type == "LEFTMOUSE" and event.value == "RELEASE":
-            self._place(context, event.mouse_x, event.mouse_y, self._illuminate)
-            return {"FINISHED"}
+        x, y = event.mouse_x, event.mouse_y
         if event.type in {"RIGHTMOUSE", "ESC"} and event.value == "PRESS":
+            self._restore()
+            self._stop(context)
             return {"CANCELLED"}
-        return {"PASS_THROUGH"}
+        if self._dragging:
+            if event.type == "MOUSEMOVE":
+                # Off the product the highlight stays where it last was.
+                self._place(context, x, y)
+            elif event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                self._stop(context)
+                return {"FINISHED"}
+            return {"RUNNING_MODAL"}
+        if event.type == "H" and event.value == "PRESS":
+            self._stop(context)
+            return {"CANCELLED"}
+        if event.type != "LEFTMOUSE" or event.value == "RELEASE":
+            return {"PASS_THROUGH"}  # orbit, pan and zoom while the tool waits
+        found = builder.view3d_under_pointer(context, x, y)
+        if found is None:
+            self._stop(context)
+            return {"CANCELLED", "PASS_THROUGH"}  # another button or panel was clicked
+        if _over_navigation_gizmo(found[1], found[2], x, y):
+            return {"PASS_THROUGH"}
+        if event.value != "PRESS":
+            return {"RUNNING_MODAL"}
+        self._illuminate = self.illuminate or event.alt
+        problem = self._place(context, x, y)
+        _hint(problem or self._prompt)
+        self._dragging = not problem
+        return {"RUNNING_MODAL"}
+
+    def cancel(self, context):
+        """Blender ends the tool itself, for example when another file opens."""
+        self._stop(context)
 
     def execute(self, context):
-        if builder.active_softbox(context) is None:
+        """Place at window point ``(x, y)`` without waiting for a click (scripts)."""
+        light = highlight_light(context)
+        if light is None:
             self.report({"INFO"}, "Apply a studio preset before placing a highlight")
             return {"FINISHED"}
+        self._light_name = light.name
+        self._illuminate = self.illuminate
+        problem = "click on the product"
         if self.x >= 0.0 and self.y >= 0.0:
-            if self._place(context, float(self.x), float(self.y), bool(self.illuminate)):
-                return {"FINISHED"}
-            self.report({"INFO"}, "Place Highlight: click on the model")
+            problem = self._place(context, self.x, self.y)
+        if problem:
+            self.report({"INFO"}, f"Place Highlight: {problem}")
             return {"CANCELLED"}
-        if builder.view3d_under_pointer(context) is None:
-            self.report({"INFO"}, "Place Highlight: click the model in the 3D Viewport")
-            return {"FINISHED"}
-        self.report({"INFO"}, "Place Highlight: click on the model")
-        return {"CANCELLED"}
+        return {"FINISHED"}
 
 
 def _picked_softbox(context):
@@ -268,6 +351,25 @@ def _picked_softbox(context):
     except Exception:  # noqa: BLE001
         selected = []
     return selected[0] if selected else None
+
+
+_HIGHLIGHT_KEYS = (core.KEY_HIGHLIGHT_POINT, core.KEY_HIGHLIGHT_MODE)
+
+
+def _placement(light) -> tuple[Any, Any, dict[str, Any]]:
+    """What Place Highlight changes on a Softbox: location, rotation and its two notes."""
+    stored = light.id_properties_ensure().to_dict()
+    notes = {key: stored[key] for key in _HIGHLIGHT_KEYS if key in stored}
+    return light.location.copy(), light.rotation_euler.copy(), notes
+
+
+def _restore_placement(light, placement: tuple[Any, Any, dict[str, Any]]) -> None:
+    light.location, light.rotation_euler, notes = placement
+    for key in _HIGHLIGHT_KEYS:
+        if key in notes:
+            light[key] = notes[key]
+        elif key in light:
+            del light[key]
 
 
 class _LightScrollBase:
