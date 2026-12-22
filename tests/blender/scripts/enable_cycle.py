@@ -28,8 +28,22 @@ def _phase(name: str, result: set[str]) -> None:
     print(f"PHASE {name} {sorted(result)}", flush=True)
 
 
+def _view_spaces() -> list:
+    return [
+        area.spaces.active
+        for window in bpy.context.window_manager.windows
+        for area in window.screen.areas
+        if area.type == "VIEW_3D"
+    ]
+
+
 def main() -> None:
     module = _module_arg()
+    views = _view_spaces()
+    if not views:
+        raise RuntimeError("no 3D view to check")
+    for space in views:
+        space.overlay.show_floor = False
 
     result = bpy.ops.preferences.addon_enable(module=module)
     if result != {"FINISHED"}:
@@ -50,6 +64,8 @@ def main() -> None:
         raise RuntimeError("extension still enabled after disable")
     if hasattr(bpy.types, "PLINTH_OT_hello"):
         raise RuntimeError("operator class still registered after disable")
+    if any(space.overlay.show_floor for space in _view_spaces()):
+        raise RuntimeError("disabling changed the user's own viewport overlays")
 
     result = bpy.ops.preferences.addon_enable(module=module)
     if result != {"FINISHED"}:
