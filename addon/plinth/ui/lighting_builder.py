@@ -1917,7 +1917,7 @@ def set_ground_control(
             pass
 
 # ---------------------------------------------------------------------------
-# Place Highlight (bpy side: BVH raycast + interpolated normals)
+# Place Highlight (bpy side: ray cast + interpolated normals)
 
 
 # A view ray passes through the three Ground planes at most; the rest is room for other
@@ -2123,7 +2123,15 @@ def view3d_under_pointer(context, x: float | None = None, y: float | None = None
     return None
 
 
-def place_highlight_at(context, x: float, y: float, *, illuminate: bool = False, light=None):
+def place_highlight_at(
+    context,
+    x: float,
+    y: float,
+    *,
+    illuminate: bool = False,
+    light=None,
+    distance: float | None = None,
+):
     """Cast the view ray through window point ``(x, y)`` and place the light there."""
     from bpy_extras import view3d_utils
 
@@ -2143,6 +2151,7 @@ def place_highlight_at(context, x: float, y: float, *, illuminate: bool = False,
         tuple(direction),
         illuminate=illuminate,
         light=light,
+        distance=distance,
         clear_ground=True,
     )
 

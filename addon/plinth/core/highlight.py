@@ -13,8 +13,8 @@ and the light sits at ``P + d r`` facing ``-r``. Alt+click ("Illuminate here")
 places the light along the normal ``n`` instead (diffuse mode).
 
 The interpolation helpers compute the smooth/custom split normal at a raycast
-hit: the bvh returns a triangle index, the hit point is converted to barycentric
-weights inside that triangle and the three corner normals are blended. Using
+hit: the ray cast returns a face index, the hit point is converted to weights
+of that face's corners and the corner normals are blended. Using
 the interpolated normal instead of the face normal is what makes the highlight
 land under the cursor on a faceted but smooth-shaded mesh.
 """

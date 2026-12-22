@@ -97,9 +97,12 @@ dramatic, Gradient sweep, High-key e-commerce and Glossy product (strip lights).
 preset builds an ordinary Blender rig (area-light Softboxes with size, EV brightness, Kelvin,
 spread and "Reflections only", a packed CC0 Backdrop HDRI world, a Shadow Catcher/Auto ground
 plane, Cycles light groups and a `PLINTH LightMix` compositor node group) auto-scaled to the
-model's bounding box. Place Highlight (top-bar tool or H) moves the active Softbox so its
-specular highlight lands on the clicked point, using interpolated mesh normals; Alt+click
-illuminates the point diffusely. A selected Softbox shows a size Gizmo and an aim arrow in
+model's bounding box. Place Highlight (top-bar tool or H) waits for a click on the product,
+then moves the picked Softbox (or the one chosen in the Lights list) so its specular highlight
+lands on the clicked point, using interpolated mesh normals. Drag to slide the highlight, Esc
+puts the light back, and Alt+click illuminates the point diffusely. The picked part keeps
+Blender's own selection outline in the Studio view; it is an overlay, so it is never in a
+render. A selected Softbox shows a size Gizmo and an aim arrow in
 the 3D Viewport, and scrolling over it changes brightness (Ctrl+scroll changes size).
 The Inspector's **Lights** section edits every Softbox and
 the Backdrop, and **Scene / Output** holds exposure (EV), white balance (Kelvin), the view

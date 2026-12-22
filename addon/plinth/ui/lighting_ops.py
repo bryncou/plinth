@@ -245,10 +245,12 @@ class PLINTH_OT_place_highlight(bpy.types.Operator):
         if light is None:
             return f"{self._light_name} is gone"
         placed = builder.place_highlight_at(
-            context, x, y, illuminate=self._illuminate, light=light
+            context, x, y, illuminate=self._illuminate, light=light, distance=self._distance
         )
         if placed is None:
             return "No part there: click on the product"
+        # Kept for the rest of the drag, so sliding never brings the light nearer.
+        self._distance = placed["distance"]
         redraw_areas(context)
         return ""
 
@@ -275,6 +277,7 @@ class PLINTH_OT_place_highlight(bpy.types.Operator):
         self._light_name = light.name
         self._before = _placement(light)
         self._illuminate = self.illuminate
+        self._distance = None
         self._dragging = False
         self._prompt = (
             f"Click the product where {light.name} should reflect.  Drag to slide, Esc to cancel"
@@ -309,7 +312,7 @@ class PLINTH_OT_place_highlight(bpy.types.Operator):
             return {"CANCELLED", "PASS_THROUGH"}  # another button or panel was clicked
         if _over_navigation_gizmo(found[1], found[2], x, y):
             return {"PASS_THROUGH"}
-        if event.value != "PRESS":
+        if event.value not in {"PRESS", "DOUBLE_CLICK"}:
             return {"RUNNING_MODAL"}
         self._illuminate = self.illuminate or event.alt
         problem = self._place(context, x, y)
@@ -329,6 +332,7 @@ class PLINTH_OT_place_highlight(bpy.types.Operator):
             return {"FINISHED"}
         self._light_name = light.name
         self._illuminate = self.illuminate
+        self._distance = None
         problem = "click on the product"
         if self.x >= 0.0 and self.y >= 0.0:
             problem = self._place(context, self.x, self.y)
