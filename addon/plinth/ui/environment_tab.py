@@ -36,7 +36,7 @@ from . import lighting_builder as builder
 
 BACKDROP_NODE = "Backdrop Background"
 MAPPING_NODE = "Backdrop Rotation"
-PREVIEW_SCALE = 8.0
+PREVIEW_SCALE = 4.0
 
 _SYNCING = False
 
