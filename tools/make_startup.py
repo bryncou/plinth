@@ -165,6 +165,7 @@ def _configure_viewport_space(space, *, rendered: bool) -> None:
     space.show_gizmo = bool(rendered)
     if rendered:
         for flag in (
+            "show_gizmo_navigate",
             "show_gizmo_context",
             "show_gizmo_tool",
             "show_gizmo_modifier",

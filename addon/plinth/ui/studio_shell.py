@@ -17,6 +17,7 @@ from . import (
     defaults,
     draw_hooks,
     finish_inspector,
+    lighting_gizmo,
     panel_whitelist,
     screen_contract,
     studio_draw,
@@ -24,6 +25,13 @@ from . import (
 )
 
 # Colours for the Stage 01 navigation Gizmo (kept until Step D replaces it with Blender's).
+GIZMO_COLOR = (*lighting_gizmo.NAV_GIZMO_COLOR, 1.0)
+GIZMO_ALPHA = lighting_gizmo.NAV_GIZMO_ALPHA
+GIZMO_BACKDROP_FILL_ALPHA = lighting_gizmo.NAV_GIZMO_BACKDROP_FILL_ALPHA
+GIZMO_COLOR_HIGHLIGHT = (*lighting_gizmo.NAV_GIZMO_COLOR_HIGHLIGHT, 1.0)
+GIZMO_ALPHA_HIGHLIGHT = lighting_gizmo.NAV_GIZMO_ALPHA_HIGHLIGHT
+GIZMO_LINE_WIDTH = lighting_gizmo.NAV_GIZMO_LINE_WIDTH
+GIZMO_SCALE_BASIS = lighting_gizmo.NAV_GIZMO_SCALE_BASIS
 
 _OVERRIDE = None
 _TEMPLATE_ACTIVE = False
@@ -194,6 +202,55 @@ def _ensure_studio_workspace() -> bool:
     return bpy.data.workspaces.get(studio_core.STUDIO_NAME) is not None
 
 
+class PLINTH_GGT_navigation(bpy.types.GizmoGroup):
+    """Bottom-right viewport zoom in/out and frame-all buttons."""
+
+    bl_idname = "PLINTH_GGT_navigation"
+    bl_label = "Plinth Navigation"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "WINDOW"
+    bl_options = {"PERSISTENT", "SCALE"}
+
+    @classmethod
+    def poll(cls, context):
+        try:
+            role = studio_draw.area_role(context.screen, context.area)
+        except Exception:  # noqa: BLE001
+            return False
+        return role == studio_core.ROLE_CENTER
+
+    def _make_button(self, operator_id: str, icon: str):
+        gizmo = self.gizmos.new("GIZMO_GT_button_2d")
+        gizmo.target_set_operator(operator_id)
+        gizmo.icon = icon
+        gizmo.draw_options = {"BACKDROP", "OUTLINE"}
+        gizmo.color = GIZMO_COLOR[:3]
+        gizmo.alpha = GIZMO_ALPHA
+        gizmo.backdrop_fill_alpha = GIZMO_BACKDROP_FILL_ALPHA
+        gizmo.color_highlight = GIZMO_COLOR_HIGHLIGHT[:3]
+        gizmo.alpha_highlight = GIZMO_ALPHA_HIGHLIGHT
+        gizmo.use_tooltip = True
+        gizmo.line_width = GIZMO_LINE_WIDTH
+        gizmo.scale_basis = GIZMO_SCALE_BASIS
+        return gizmo
+
+    def setup(self, context):
+        self.zoom_in = self._make_button("plinth.zoom_in", "ZOOM_IN")
+        self.zoom_out = self._make_button("plinth.zoom_out", "ZOOM_OUT")
+        self.frame_all = self._make_button("plinth.frame_all", "HOME")
+
+    def draw_prepare(self, context):
+        region = context.region
+        if region is None:
+            return
+        x = max(28.0, region.width - 28.0)
+        y = 34.0
+        for gizmo in (self.zoom_out, self.zoom_in, self.frame_all):
+            gizmo.matrix_basis[0][3] = x
+            gizmo.matrix_basis[1][3] = y
+            y += 36.0
+
+
 class PLINTH_MT_app(bpy.types.Menu):
     """Plinth app menu: Studio, defaults and the Open in Blender escape hatch."""
 
@@ -314,6 +371,7 @@ class PLINTH_HT_view3d_header(bpy.types.Header):
 _UISTUDIO_CLASSES: tuple[type[Any], ...] = (
     PLINTH_MT_app,
     PLINTH_MT_project,
+    PLINTH_GGT_navigation,
 )
 
 _PATCHED_HEADERS: list[tuple[type, Any]] = []
@@ -556,6 +614,7 @@ def _apply_space_studio(space, *, rendered: bool) -> None:
     space.show_gizmo = bool(rendered)
     if rendered:
         for flag in (
+            "show_gizmo_navigate",
             "show_gizmo_context",
             "show_gizmo_tool",
             "show_gizmo_modifier",

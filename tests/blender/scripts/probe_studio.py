@@ -129,8 +129,7 @@ def _check_studio_layout(core, shell) -> None:
     assert bpy.types.VIEW3D_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
     assert bpy.types.VIEW3D_HT_tool_header.draw is shell.PLINTH_HT_view3d_header.draw
     assert bpy.types.STATUSBAR_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
-    # Blender's own navigation gizmo replaces Plinth's painted buttons (Step D item 3).
-    assert not hasattr(shell, "PLINTH_GGT_navigation")
+    assert shell.PLINTH_GGT_navigation in shell._REGISTERED_STUDIO_CLASSES
     assert shell._DRAW_HANDLE is None
     assert bpy.context.preferences.view.show_view_name is False
     assert bpy.context.preferences.view.show_object_info is False
@@ -318,6 +317,7 @@ def _check_mode_cycles(module_name: str, shell) -> None:
         assert shell.is_studio_mode() is False
         assert shell.is_override_active() is False
         assert shell._DRAW_HANDLE is None
+        assert shell.PLINTH_GGT_navigation not in shell._REGISTERED_STUDIO_CLASSES
         assert bpy.types.TOPBAR_HT_upper_bar.draw is not shell.PLINTH_HT_topbar.draw
         assert bpy.types.VIEW3D_HT_header.draw is not shell.PLINTH_HT_view3d_header.draw
         assert bpy.types.STATUSBAR_HT_header.draw is not shell.PLINTH_HT_view3d_header.draw
@@ -329,6 +329,7 @@ def _check_mode_cycles(module_name: str, shell) -> None:
         assert shell.is_studio_mode() is True
         assert shell.is_override_active() is True
         assert shell._DRAW_HANDLE is None
+        assert shell.PLINTH_GGT_navigation in shell._REGISTERED_STUDIO_CLASSES
         assert bpy.types.TOPBAR_HT_upper_bar.draw is shell.PLINTH_HT_topbar.draw
         assert bpy.types.VIEW3D_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
         assert bpy.types.STATUSBAR_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
