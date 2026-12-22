@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import importlib
 import json
+import math
 import sys
 import tempfile
 from pathlib import Path
 
 import bpy
+from mathutils import Vector
 
 METRICS: dict = {}
 MODULE = ""
@@ -323,8 +325,6 @@ def _bloom_scene(scene):
 
 
 def _area_light(scene, location, target, *, energy: float, size: float):
-    from mathutils import Vector
-
     data = bpy.data.lights.new("Probe Key", "AREA")
     data.energy = energy
     data.size = size
@@ -338,8 +338,6 @@ def _area_light(scene, location, target, *, energy: float, size: float):
 
 
 def _look_camera(scene, location, target, *, lens: float = 70.0):
-    from mathutils import Vector
-
     data = bpy.data.cameras.new("Probe Look Camera")
     data.lens = lens
     data.clip_start = 0.001
@@ -915,8 +913,6 @@ def _rounded_cube(name: str, location, material):
 
 
 def _edge_points(cube, samples_per_edge: int = 40) -> list:
-    from mathutils import Vector
-
     half = 0.01
     corners = [
         (sx * half, sy * half, sz * half)
@@ -995,6 +991,21 @@ def _region_stats(
     }
 
 
+def _face_lumas(scene, camera, cube, pixels, width: int, height: int) -> list[float]:
+    """Luminance at the centre of each cube face the camera can see."""
+    from bpy_extras.object_utils import world_to_camera_view
+
+    towards = camera.matrix_world.to_quaternion() @ Vector((0.0, 0.0, 1.0))
+    lumas = []
+    for polygon in cube.data.polygons:
+        if (cube.matrix_world.to_quaternion() @ polygon.normal).dot(towards) <= 0.0:
+            continue
+        point = world_to_camera_view(scene, camera, cube.matrix_world @ polygon.center)
+        index = int(point.y * height) * width + int(point.x * width)
+        lumas.append(_lum(_rgb_at(pixels, index)))
+    return lumas
+
+
 def _rounded_scene(scene, width: int = 192):
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
@@ -1022,8 +1033,8 @@ def _rounded_scene(scene, width: int = 192):
     data = camera.data
     data.type = "ORTHO"
     data.ortho_scale = 0.062
-    _area_light(scene, (-0.055, -0.075, 0.1), (0.0, 0.0, 0.01), energy=2.2, size=0.06)
-    _area_light(scene, (0.08, -0.03, 0.06), (0.0, 0.0, 0.01), energy=0.8, size=0.07)
+    _area_light(scene, (-0.055, -0.075, 0.1), (0.0, 0.0, 0.01), energy=0.05, size=0.06)
+    _area_light(scene, (0.08, -0.03, 0.06), (0.0, 0.0, 0.01), energy=0.02, size=0.07)
     bpy.context.view_layer.update()
     return {
         "material": material,
@@ -1086,6 +1097,11 @@ def check_rounded_edges(temp: Path, mods) -> None:
     on_pixels = _render(
         scene, shots / "rounded_edges_1mm.png", size=width, samples=24, compositing=False
     )
+    # A blown-out cube hides its edges: the faces must be exposed and differ from each other.
+    centres = _face_lumas(scene, camera, cube_a, off_pixels, width, height)
+    assert len(centres) == 3, centres
+    assert all(0.05 < luma < 0.92 for luma in centres), centres
+    assert max(centres) - min(centres) > 0.05, centres
     counts_after = {"a": _mesh_counts(cube_a), "b": _mesh_counts(cube_b)}
     assert counts_after == counts_before, (counts_before, counts_after)
 
@@ -1108,7 +1124,7 @@ def check_rounded_edges(temp: Path, mods) -> None:
     bsdf_links = [
         (link.from_node.name, link.from_socket.name) for link in bsdf.inputs["Normal"].links
     ]
-    assert bsdf_links == [(core.NODE_NAME, "Normal")], bsdf_links
+    assert bsdf_links == [(core.MIX_NODE_NAME, "Result")], bsdf_links
 
     links_after_first = _tree_links(tree)
     rounded.sync_all_rounded_edges(scene)
@@ -1123,9 +1139,9 @@ def check_rounded_edges(temp: Path, mods) -> None:
     outside_a = _region_stats(off_pixels, on_pixels, mask_a, invert=True)
     band_a_pixels = band_a["mae"] * 255.0
     assert band_a["pixels"] > 150, band_a
-    assert band_a_pixels >= 3.0, band_a
+    assert band_a_pixels >= 1.5, band_a
     assert band_a["max"] * 255.0 >= 8.0, band_a
-    assert band_a["changed"] >= 50, band_a
+    assert band_a["changed"] >= 600, band_a
     assert outside_a["mae"] <= band_a["mae"] * 0.25 + 1e-4, (outside_a, band_a)
 
     # --- Two parts sharing one material, different radii --------------------
@@ -1241,12 +1257,40 @@ def check_rounded_edges(temp: Path, mods) -> None:
     assert core.NODE_NAME in finish_group.nodes, _node_names(finish_group)
     assert finish_group.nodes[core.NODE_NAME].samples == 16
     assert [link.from_node.name for link in finish_bsdf.inputs["Normal"].links] == [
-        core.NODE_NAME
+        core.MIX_NODE_NAME
     ]
     rounded.set_part_rounding(cube_c, radius_mm=0.0)
     assert core.NODE_NAME not in finish_group.nodes, _node_names(finish_group)
     assert core.ATTRIBUTE_NODE_NAME not in finish_group.nodes
-    assert all(link.from_node.name != core.NODE_NAME for link in finish_bsdf.inputs["Normal"].links)
+    assert not any(
+        link.from_node.name.startswith(core.NODE_NAME)
+        for link in finish_bsdf.inputs["Normal"].links
+    )
+
+    # --- Clearcoat over flakes: the coat is rounded by its own smooth Bevel --
+    paint_group = finish.ensure_finish_type_group("metallic_paint")
+    paint_links = _tree_links(paint_group)
+    finish_node.node_tree = paint_group
+    paint_bsdf = next(
+        node for node in paint_group.nodes if node.bl_idname == "ShaderNodeBsdfPrincipled"
+    )
+    rounded.set_part_rounding(cube_c, radius_mm=1.0)
+    rounded.sync_all_rounded_edges(scene)
+    base_bevel, coat_bevel = (
+        next(
+            socket.links[0].from_node
+            for socket in paint_bsdf.inputs[name].links[0].from_node.inputs
+            if socket.identifier == "B_Vector"
+        )
+        for name in ("Normal", "Coat Normal")
+    )
+    assert base_bevel.name == core.NODE_NAME, base_bevel.name
+    assert coat_bevel.name == core.bevel_node_name(1), coat_bevel.name
+    assert base_bevel.inputs["Normal"].is_linked and not coat_bevel.inputs["Normal"].is_linked
+    assert coat_bevel.inputs["Radius"].links[0].from_node.name == core.ATTRIBUTE_NODE_NAME
+    assert sum(1 for n in paint_group.nodes if n.bl_idname == "ShaderNodeBevel") == 2
+    rounded.set_part_rounding(cube_c, radius_mm=0.0)
+    assert _tree_links(paint_group) == paint_links
 
     # --- A material with no BSDF Normal (Emission only) is left alone --------
     emission_material, _etree, _emission = _plane_material("Emission Only")
@@ -1255,6 +1299,26 @@ def check_rounded_edges(temp: Path, mods) -> None:
     assert core.NODE_NAME not in emission_material.node_tree.nodes
     rounded.set_part_rounding(cube_d, radius_mm=0.0)
     assert "plinth_round_mm" in cube_d and abs(float(cube_d["plinth_round_mm"])) < 1e-9
+
+    # --- Panel values: read and write every selected part ---------------------
+    bpy.ops.object.select_all(action="DESELECT")
+    cube_a.select_set(True)
+    cube_b.select_set(True)
+    props = cube_a.plinth_rounded_edges
+    props.on = True
+    props.radius_mm = 2.5
+    props.quality = "high"
+    assert abs(props.min_angle - core.DEFAULT_MIN_ANGLE) < 1e-6, "new parts start at 30 degrees"
+    props.min_angle = 0.75
+    for cube in (cube_a, cube_b):
+        info = rounded.part_info(cube)
+        assert info["on"] and abs(info["radius_mm"] - 2.5) < 1e-6, info
+        assert info["quality"] == "high", info
+        assert abs(cube[core.KEY_ROUND_MIN_ANGLE] - 0.75) < 1e-6
+    assert tree.nodes[core.NODE_NAME].samples == 16
+    props.on = False
+    assert core.NODE_NAME not in tree.nodes
+    assert abs(props.radius_mm - 2.5) < 1e-6, "the panel keeps the radius while off"
 
     assert _count_drivers() == 0, _count_drivers()
     METRICS["rounded_edges"].update(
@@ -1273,6 +1337,89 @@ def check_rounded_edges(temp: Path, mods) -> None:
 # ---------------------------------------------------------------------------
 
 
+def check_minimum_edge_angle(temp: Path, mods) -> None:
+    """Folds of 20 and 60 degrees, up and down: only those past the minimum angle change."""
+    rounded = mods["round"]
+    scene = _reset()
+    folds = (20, -20, 60, -60)
+    segment = 0.006
+    profile = [(0.0, 0.0), (segment, 0.0)]
+    heading = 0.0
+    for fold in folds:
+        heading += math.radians(fold)
+        x, z = profile[-1]
+        profile.append((x + segment * math.cos(heading), z - segment * math.sin(heading)))
+    vertices = [(x, y, z) for x, z in profile for y in (-0.01, 0.01)]
+    faces = [(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1) for i in range(len(profile) - 1)]
+    mesh = bpy.data.meshes.new("Folds")
+    mesh.from_pydata(vertices, [], faces)
+    if mesh.polygons[0].normal.z < 0.0:
+        mesh.flip_normals()
+    part = bpy.data.objects.new("Folds", mesh)
+    scene.collection.objects.link(part)
+    material = bpy.data.materials.new("Folds")
+    material.use_nodes = True
+    mesh.materials.append(material)
+    length = profile[-1][0]
+    camera = _ortho_camera(scene, location=(length / 2.0, 0.0, 0.1), ortho_scale=length)
+    camera.data.clip_start = 0.001
+    _world(scene, (0.05, 0.05, 0.05))
+    _area_light(scene, (-0.05, -0.02, 0.08), (length / 2.0, 0.0, 0.0), energy=0.03, size=0.02)
+    width = 192
+
+    def changes(off, on) -> list[float]:
+        """Mean change around each fold, in 1/255."""
+        values = []
+        for x, _z in profile[1:-1]:
+            centre = int(x / length * width)
+            total = [
+                abs(_lum(_rgb_at(off, y * width + px)) - _lum(_rgb_at(on, y * width + px)))
+                for y in range(80, 112)
+                for px in range(centre - 6, centre + 6)
+            ]
+            values.append(round(_mean(total) * 255.0, 3))
+        return values
+
+    def shot(name: str) -> list[float]:
+        return _render(scene, temp / f"{name}.png", size=width, samples=16)
+
+    off = shot("angle_off")
+    result = {}
+    for degrees in (0, 30, 80):
+        rounded.set_part_rounding(part, radius_mm=1.0, min_angle=math.radians(degrees))
+        result[str(degrees)] = changes(off, shot(f"angle_{degrees}"))
+    assert all(value > 0.3 for value in result["0"]), result
+    assert max(result["30"][:2]) < 0.02, result
+    assert all(
+        abs(kept - full) < 0.05 * full
+        for kept, full in zip(result["30"][2:], result["0"][2:], strict=True)
+    ), result
+    assert max(result["80"]) < 0.02, result
+    METRICS["rounded_edges"]["minimum_angle_change_255"] = result
+
+
+def check_rounded_edges_in_studio(mods) -> None:
+    """The Scene tab panel shows for a part, and rounding survives a finish change."""
+    core = mods["round_core"]
+    rounded = mods["round"]
+    _reset()
+    assert rounded.PLINTH_PT_rounded_edges.poll(bpy.context) is False
+    assert bpy.ops.plinth.open_studio() == {"FINISHED"}
+    original = bpy.data.materials.new("Original")
+    original.use_nodes = True
+    part = _rounded_cube("Refinished", (0.0, 0.0, 0.01), original)
+    assert rounded.PLINTH_PT_rounded_edges.poll(bpy.context) is True
+    part.plinth_rounded_edges.on = True
+    assert core.NODE_NAME in original.node_tree.nodes
+    replacement = bpy.data.materials.new("Replacement")
+    replacement.use_nodes = True
+    bpy.context.view_layer.update()
+    assert core.NODE_NAME not in replacement.node_tree.nodes
+    part.material_slots[0].material = replacement
+    bpy.context.view_layer.update()
+    assert core.NODE_NAME in replacement.node_tree.nodes
+
+
 def main() -> int:
     global MODULE, REPO_ROOT
     args = _args()
@@ -1288,6 +1435,8 @@ def main() -> int:
         check_plinth_image_wiring(mods)
         check_plinth_image_renders(temp, mods)
         check_rounded_edges(temp, mods)
+        check_minimum_edge_angle(temp, mods)
+        check_rounded_edges_in_studio(mods)
         assert _count_drivers() == 0, _count_drivers()
     print("STAGE05B_METRICS " + json.dumps(METRICS, sort_keys=True), flush=True)
     print("STAGE05B_PROBE_OK", flush=True)

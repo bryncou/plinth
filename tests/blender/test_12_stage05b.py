@@ -171,9 +171,11 @@ def test_rounded_edges_highlight_band_shared_material_and_removal() -> None:
         "b": [8, 6, 12],
     }, rounded
     assert rounded["band_pixels"] > 150, rounded
-    assert rounded["band_mae_0_vs_1mm_255"] >= 2.0, rounded
+    assert rounded["band_mae_0_vs_1mm_255"] >= 1.5, rounded
     assert rounded["band_max_0_vs_1mm_255"] >= 8.0, rounded
-    assert rounded["band_changed_0_vs_1mm"] >= 50, rounded
+    # A blown-out cube only flickers along its outline (229 px); lit edges change along their
+    # whole length.
+    assert rounded["band_changed_0_vs_1mm"] >= 600, rounded
     assert rounded["outside_band_mae_255"] <= rounded["band_mae_0_vs_1mm_255"] * 0.25, rounded
     assert rounded["shared_a_band_mae_255"] >= 1.5, rounded
     assert (
@@ -185,6 +187,7 @@ def test_rounded_edges_highlight_band_shared_material_and_removal() -> None:
     assert rounded["quality_samples"] == {"draft": 4, "standard": 8, "high": 16}, rounded
     assert rounded["removed_restores_links"] is True, rounded
     assert rounded["finish_group_node_removed"] is True, rounded
+    assert set(rounded["minimum_angle_change_255"]) == {"0", "30", "80"}, rounded
     assert rounded["nodes_after"] == [
         "Bump",
         "Material Output",
@@ -271,7 +274,10 @@ def test_stage05b_is_native_and_renders_the_same_in_stock_blender() -> None:
         )
         for link in (
             ["Compat Bump", "Normal", "Plinth Rounded Edges", "Normal"],
-            ["Plinth Rounded Edges", "Normal", "Principled BSDF", "Normal"],
+            ["Plinth Rounded Edges", "Normal", "Plinth Rounded Edges Mix", "B"],
+            ["Compat Bump", "Normal", "Plinth Rounded Edges Mix", "A"],
+            ["Plinth Rounded Edges Mix", "Result", "Principled BSDF", "Normal"],
+            ["Plinth Rounded Edges Angle", "Keep", "Plinth Rounded Edges Mix", "Factor"],
             ["Plinth Rounded Edges Radius", "Factor", "Plinth Rounded Edges", "Radius"],
             ["Compat Bump Noise", "Factor", "Compat Bump", "Height"],
         ):
