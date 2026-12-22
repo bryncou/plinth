@@ -513,6 +513,49 @@ def _restore_stock_headers() -> None:
     _PATCHED_HEADERS.clear()
 
 
+def pivot_on_parts(region_3d, scene, view_layer=None) -> bool:
+    """Make Blender's camera-view orbit turn around the product centre.
+
+    With ``lock_camera`` on, Blender orbits the camera around the point ``view_distance``
+    along the camera's view axis. Setting that distance to the product centre's depth puts
+    the pivot on the centre (the closest point on the view axis when the camera looks away).
+    """
+    from mathutils import Vector
+
+    from .studio_ops import _parts_centre
+
+    camera = getattr(scene, "camera", None)
+    if camera is None or region_3d is None:
+        return False
+    try:
+        layer = view_layer or bpy.context.view_layer
+        centre = _parts_centre(scene, layer)
+    except Exception:  # noqa: BLE001
+        return False
+    if centre is None:
+        return False
+    world = camera.matrix_world
+    forward = (world.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized()
+    depth = (centre - world.translation).dot(forward)
+    if depth <= 1.0e-4:
+        return False
+    region_3d.view_distance = depth
+    return True
+
+
+def pivot_studio_views(context=None) -> None:
+    """Re-centre the orbit pivot of every Studio camera view on the product."""
+    scene = bpy.context.scene
+    for _window, screen in _window_screens():
+        if screen not in _studio_screens():
+            continue
+        for area in studio_draw.viewport_areas(screen):
+            space = area.spaces.active
+            region_3d = getattr(space, "region_3d", None)
+            if region_3d is not None and region_3d.view_perspective == "CAMERA":
+                pivot_on_parts(region_3d, scene)
+
+
 def _apply_space_studio(space, *, rendered: bool) -> None:
     space.shading.type = "RENDERED" if rendered else "SOLID"
     # Stage 05c: the Studio always looks through a camera; Blender's own navigation
@@ -527,6 +570,7 @@ def _apply_space_studio(space, *, rendered: bool) -> None:
             scene = bpy.context.scene
             if region_3d is not None and getattr(scene, "camera", None) is not None:
                 region_3d.view_perspective = "CAMERA"
+                pivot_on_parts(region_3d, scene)
         except (AttributeError, TypeError):
             pass
     # Region visibility flags (header, HUD, tool shelf, sidebar, asset shelf) are owned by
@@ -769,11 +813,10 @@ def apply_studio_viewports(context=None) -> None:
                 screen.show_statusbar = False
         except Exception:  # noqa: BLE001
             pass
-    # Stage 05c: the Navigate tool is the Studio's default; locked cameras hide the gizmo.
+    # Stage 05c: Blender's own navigation moves the camera; locked cameras hide the gizmo.
     try:
-        from . import camera_builder, camera_ops
+        from . import camera_builder
 
-        camera_ops.activate_navigate_tool(context)
         camera_builder.sync_lock_gizmo(context)
     except Exception:  # noqa: BLE001
         pass

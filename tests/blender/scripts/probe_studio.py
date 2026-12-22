@@ -151,7 +151,8 @@ def _check_defaults_and_inspector(core, defaults, ops, shell) -> None:
     assert not any(obj.select_get() for obj in view_layer.objects), (
         "startup should have no selected objects"
     )
-    assert scene.objects["Backdrop Floor"].hide_select is True
+    assert scene.camera is not None and scene.camera.name == "Free Camera", scene.camera
+    assert scene.objects["Plinth Ground"].get("plinth_ground"), "Clean white ground missing"
     assert core.inspector_heading(
         active.name if active else None, active.type if active else None
     ) == "Scene"
@@ -171,7 +172,12 @@ def _check_defaults_and_inspector(core, defaults, ops, shell) -> None:
     assert scene.unit_settings.system == "METRIC"
     assert scene.unit_settings.scale_length == 1.0
     assert scene.unit_settings.length_unit == "MILLIMETERS"
-    assert scene.world is not None and scene.world.name == "Studio Backdrop"
+    # Stage 05c: the sample opens on the Clean white preset's designed backdrop world, and
+    # Studio defaults keep its camera-ray backdrop nodes (they once flattened it to the HDRI).
+    assert scene.world is not None and scene.world.name == "Backdrop – Clean white"
+    assert any(node.type == "LIGHT_PATH" for node in scene.world.node_tree.nodes), [
+        node.type for node in scene.world.node_tree.nodes
+    ]
     image_path = defaults.backdrop_filepath()
     assert image_path.endswith("studiolights/world/studio.exr")
     assert any(node.type == "TEX_ENVIRONMENT" for node in scene.world.node_tree.nodes)
@@ -227,7 +233,9 @@ def _check_defaults_and_inspector(core, defaults, ops, shell) -> None:
     assert bpy.ops.plinth.select() == {"FINISHED"}
     assert bpy.ops.plinth.move() == {"FINISHED"}
     assert bpy.ops.plinth.studio_locked() == {"FINISHED"}
-    assert bpy.ops.plinth.place_highlight() == {"FINISHED"}
+    # The sample opens on the Clean white preset, so Place Highlight now waits for a click on
+    # the model (placement itself is covered by the Stage 05 lighting probe).
+    assert bpy.ops.plinth.place_highlight() == {"CANCELLED"}
     assert bpy.ops.plinth.frame_all() == {"FINISHED"}
     assert bpy.ops.plinth.zoom_in() == {"FINISHED"}
     assert bpy.ops.plinth.zoom_out() == {"FINISHED"}
@@ -297,7 +305,7 @@ def _check_fresh_launch_defaults(core, defaults, shell) -> None:
     assert scene.view_settings.view_transform == core.VIEW_TRANSFORM
     assert scene.unit_settings.system == core.UNIT_SYSTEM
     assert scene.cycles.device == defaults.detect_cycles_device(bpy.context)
-    assert scene.world is not None and scene.world.name == "Studio Backdrop"
+    assert scene.world is not None and scene.world.name == "Backdrop – Clean white"
 
 
 def _check_mode_cycles(module_name: str, shell) -> None:

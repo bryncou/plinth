@@ -57,8 +57,10 @@ def _check_studio_template(scene_collections, installer) -> None:
         "Speaker Driver",
         "Speaker Tweeter",
     ]
-    assert [obj.name for obj in studio.objects] == ["Backdrop Floor"]
-    assert [obj.name for obj in cameras.objects] == ["Shot Camera"]
+    # Stage 05c: the Clean white rig lives in its own collection under Studio.
+    assert [obj.name for obj in studio.objects] == []
+    assert [collection.name for collection in studio.children] == ["Clean white"]
+    assert [obj.name for obj in cameras.objects] == ["Free Camera"]
     assert list(scene.collection.objects) == []
     for name in scene_collections.COLLECTION_NAMES:
         assert name in _collection_names()

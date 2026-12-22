@@ -274,9 +274,7 @@ def _build_speaker(bpy, scene):
 
     shell = _make_material(bpy, "Speaker Shell", (0.52, 0.55, 0.58, 1.0), roughness=0.42)
     driver = _make_material(bpy, "Speaker Driver", (0.035, 0.038, 0.042, 1.0), roughness=0.32)
-    floor_mat = _make_material(bpy, "Backdrop Floor", (0.30, 0.31, 0.32, 1.0), roughness=0.75)
     model = _ensure_template_collection(bpy, scene, "Model")
-    studio = _ensure_template_collection(bpy, scene, "Studio")
 
     # Rounded box body: 120 x 80 x 180 mm, sitting on Z = 0.
     bm = bmesh.new()
@@ -328,33 +326,32 @@ def _build_speaker(bpy, scene):
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         _link_mesh_object(bpy, scene, name, bm, driver, model)
 
-    # Neutral studio floor so the HDRI produces a soft contact shadow.
-    bm = bmesh.new()
-    verts = [
-        bm.verts.new((-2.5, -2.5, 0.0)),
-        bm.verts.new((2.5, -2.5, 0.0)),
-        bm.verts.new((2.5, 2.5, 0.0)),
-        bm.verts.new((-2.5, 2.5, 0.0)),
-    ]
-    bm.faces.new(verts)
-    floor = _link_mesh_object(bpy, scene, "Backdrop Floor", bm, floor_mat, studio)
-    floor.hide_select = True
 
 
-def _build_camera(bpy, scene):
-    from mathutils import Vector
+def _apply_clean_white(bpy, scene):
+    """Stage 05c: the sample opens on the Clean white studio (flat ground, Free Camera)."""
+    _ensure_addon_path()
+    import plinth
+    from plinth.ui import screen_contract
 
-    camera_data = bpy.data.cameras.new("Shot Camera")
-    camera_data.lens = 55.0
-    camera = bpy.data.objects.new("Shot Camera", camera_data)
-    cameras = _ensure_template_collection(bpy, scene, "Cameras")
-    cameras.objects.link(camera)
-    location = Vector(SAMPLE_CAMERA_LOCATION)
-    target = Vector(SAMPLE_VIEW_TARGET)
-    camera.location = location
-    camera.rotation_euler = (target - location).to_track_quat("-Z", "Y").to_euler()
-    scene.camera = camera
-    return camera
+    # Registering in background applies the live screen contract to the Studio screen; the
+    # committed file must keep the layout make_startup built, so skip that step here.
+    apply_screens = screen_contract._apply_to_studio_screens
+    screen_contract._apply_to_studio_screens = lambda *args, **kwargs: None
+    try:
+        plinth.register()
+    finally:
+        screen_contract._apply_to_studio_screens = apply_screens
+    try:
+        result = bpy.ops.plinth.apply_studio_preset(preset_id="clean_white")
+        if result != {"FINISHED"}:
+            raise RuntimeError(f"could not apply the Clean white preset: {result}")
+        camera = bpy.data.objects.get("Free Camera")
+        if camera is None:
+            raise RuntimeError("Clean white preset did not create the Free Camera")
+        scene.camera = camera
+    finally:
+        plinth.unregister()
 
 
 def build_startup(output: Path) -> None:
@@ -451,7 +448,11 @@ def build_startup(output: Path) -> None:
         except Exception:  # noqa: BLE001
             pass
     _build_speaker(bpy, scene)
-    _build_camera(bpy, scene)
+    _apply_clean_white(bpy, scene)
+    # Unregistering the add-on restores stock viewport chrome; re-apply the Studio settings.
+    _configure_viewport_space(center.spaces.active, rendered=True)
+    _setup_camera_view(center.spaces.active)
+    screen.show_statusbar = False
 
     # Add the standard factory "Layout" workspace so the file is friendly in stock Blender.
     if not LAYOUT_ASSET.is_file():
