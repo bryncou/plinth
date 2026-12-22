@@ -596,3 +596,97 @@ Glass + Anodised Black).
 - 5.2.2 vs 5.2.6: the startup file committed here was generated with 5.2.2; the layout
   values (30% Outliner, 540 px Library) and the Properties panel/header behaviour are the
   same in both versions.
+
+## ui-v3 KeyShot pass — labelled Library category grid, one-row header, 30% Library (22 Dec)
+
+Bryn's ask: the Library's category buttons get the same treatment as the six Project tabs —
+big, obvious buttons with icon AND name — the one-row Library header loses the old icon-only
+category buttons, and the Library column is about 30% of the window at 1440x900.
+
+**1. Library categories as a labelled icon + name grid** (`0eb7e84`, tests `2cc5469`).
+`addon/plinth/ui/asset_browser.py` now draws `wm.plinth_ui.library_category` (All, Materials,
+Environments, Lighting, Backplates, Models, Favourites — the seven enum items, each carrying a
+text label and an icon) as a grid with `draw_category_grid`: `layout.grid_flow(row_major=True,
+columns=2, even_columns=True, even_rows=True)`, `scale_y = 1.3`, `flow.prop(ui,
+"library_category", expand=True)` — the same Blender expanded-enum mechanism as
+`project_tabs.draw_tab_row`, never icon-only. It is drawn by `PLINTH_PT_library_categories`:
+a `FILE_BROWSER` / `TOOLS` panel with `bl_options = {"HIDE_HEADER"}`, `bl_order = -100` and
+`poll` = `is_plinth_asset_browser(context)`, registered with the add-on (unregistered with
+it), so the stock Asset Browser and plain Blender draw no Plinth grid. The panel is
+the first Plinth panel of the Library's catalog region. One Blender 5.2.2 detail: Blender's
+own catalog-tree panel (`FILE_PT_asset_catalog_buttons`, `file_panels.cc`) is a C-registered
+headerless panel with order 0 that is always inserted before Python panels (Python
+`bl_order` is an unsigned field, so a negative order clamps to 0 and equal-order panels are
+inserted after it; the C panel cannot be unregistered from Python and the region draw always
+draws it first). The grid therefore sits directly under the catalog tree rather than above
+it: in `KS-library.png` the tree spans y 129–494 px and the grid rows are at y 556 / 611 /
+664 / 722 px (28 pt rows); all labels are full size and untruncated — OCR reads `All`,
+`Materials`, `Environments`, `Lighting`, `Backplates`, `Models`, `Favourites`.
+
+**2. Header: old icon-only category buttons removed** (`0eb7e84`). `draw_asset_header` no
+longer loops over `CATEGORY_BUTTONS` / `CATEGORY_OPERATOR_CLASSES`; the one row keeps the
+library dropdown, Blender's search field, the Display popover (which still holds **Drop
+applies to**), the catalog-tree toggle and **Import** (`NARROW_CATEGORY_SCALE` is gone).
+`NARROW_WIDTH` is 800 px so the 30% Library (857 px) uses the wide row: `B-header.png`
+(1714×104, 2× crop) OCR reads `Plinth Finishes`, `Search`, `Import` on one row;
+`take_stage01b_b_shots.py` `HEADER_WIDGETS` on every B shot: `area_width 857`, runs
+`[[20,396],[402,429],[441,453],[459,639]]`, `last_ink 639`, `margin_px 222`, `fits True` — no
+clip fade.
+
+**3. Library column at 30% of the window** (`135c9d1`). `tools/make_startup.py`
+`LEFT_FRACTION = 0.30` (432 px of 1440; was 540 px) and `make startup` regenerated both
+`startup.blend` copies. `screen_contract.AREA_TABLE[ROLE_LIBRARY]` sets `display_size: 64`
+(was Blender's default 96) so the narrower thumbnail grid still shows two columns beside the
+240 pt catalog tree; `_params_need_update` and `_configure_assets` apply `display_size`.
+5.2.2 geometry (log `/tmp/stage01b_ks_shots_final.log`): Library area x 4, w 857 px
+(428.5 pt), `TOOLS` 481 px (240 pt), `WINDOW` 376 px (188 pt); centre is 672 pt wide (was
+560 px) and Project stays 340 px. `KS-library.png` shows the tree (`Plinth Finishes / All /
+Backplates / Environments / Lighting / Materials / Models / Unassigned`) and two thumbnail
+columns (OCR: Display Glow + LED White, Red Indicator + Warm White LED, Clear Glass + Frosted
+Glass, Lens Glass + Smoked Glass, Tinted Glass + Anodised Black). `KS-environment.png` shows
+the same grid and two thumbnail columns (Clean white + Dark dramatic, Gradient sweep +
+High-key e-commerce, Soft grey + Glossy product, Display Glow + LED White, Red Indicator +
+Warm White LED, Clear Glass + Frosted Glass, Lens Glass + Smoked Glass) and all six Project
+tabs (Scene, Material, Camera, Environment, Lighting, Image) readable.
+
+
+**Gate shots** (Blender 5.2.2 GUI, splash off, `--factory-startup --window-geometry 0 0 1440
+900`, throw-away `BLENDER_USER_RESOURCES=/tmp/plinth-user` refreshed with `rsync addon/plinth`
+to `extensions/user_default/plinth` and `app_template/plinth_studio` to
+`scripts/startup/bl_app_templates_user/plinth_studio`; PNGs 2880×1658 = 1440×829 pt because
+this display clamps 900 pt; logs `/tmp/stage01b_ks_shots_final.log` ends
+`STAGE01B_KS_SHOTS_OK`, `/tmp/stage01b_b_shots_final.log` ends `STAGE01B_B_SHOTS_OK`):
+
+- `handback/img/STAGE-01b/KS-library.png` — Materials, labelled category grid, catalog tree,
+  two thumbnail columns.
+- `handback/img/STAGE-01b/KS-environment.png` — Environment tab (Clean white preset), Library
+  grid + tree + two thumbnail columns, Outliner 30%, six labelled Project tabs.
+- `handback/img/STAGE-01b/KS-scene.png`, `KS-lighting.png` — refreshed with the same layout.
+- `handback/img/STAGE-01b/B-header.png` — 2× crop of the one-row Library header (no category
+  buttons). The other `B-*.png` shots were refreshed by the same tool run.
+
+**Tests**
+
+- New `tests/unit/test_ui3_library_categories.py` (4 tests): the `FILE_BROWSER`/`TOOLS`
+  headerless `PLINTH_PT_library_categories` panel with `is_plinth_asset_browser` poll and
+  `grid_flow` + `expand=True` + `scale_y 1.3` draw; All + six labelled/iconed enum entries;
+  the header keeps search, Display and Import with no category buttons in one row; 30%
+  `LEFT_FRACTION` (432 px) and `display_size: 64`.
+- `tests/blender/scripts/probe_project_tabs.py` extended: panel registered, `FILE_BROWSER`
+  region `TOOLS`, `HIDE_HEADER`, `bl_order < 0`, Studio-only poll (Plinth Asset Browser in
+  Studio True; stock screen and FILES mode False; False after `Open in Blender`, True again
+  after `Back to Studio`), the seven enum items with labels and valid icons, the
+  `grid_flow(columns=2, even_columns=True)` draw of `library_category` (`expand=True`, no
+  `icon_only`), and the header source without category operators.
+- `make test-unit` (venv `PYTHON=.venv/bin/python`): `148 passed, 1 skipped` (OCP absent from
+  that interpreter). `ruff check addon importer_service tools tests`: all checks passed;
+  `mypy addon importer_service`: success; `reuse lint`: compliant; notices check up to date.
+- `PLINTH_BLENDER=/Applications/Blender.app/Contents/MacOS/Blender PLINTH_WORKER_PYTHON=/tmp/plinth-worker-venv/bin/python make test-blender`
+  (Bryn's 5.2.2 + worker): `[plinth-suite] 56 passed, 1 failed` — only
+  `test_01_environment::test_blender_version_matches_tools_pin` (5.2.2 vs pinned 5.2.6,
+  expected); `test_04_startup`, `test_12_screen_contract` and `test_13_project_tabs` pass.
+- 5.2.2 vs 5.2.6: the `FILE_BROWSER` TOOLS region is drawn by `ED_region_panels`; the
+  catalog-tree panel comes first in both versions (same C panel), so the grid is directly
+  under the tree in both. `display_size 64` gives two thumbnail columns at the 30% Library
+  width in both.
+
