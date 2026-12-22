@@ -172,8 +172,12 @@ def _check_defaults_and_inspector(core, defaults, ops, shell) -> None:
     assert scene.unit_settings.system == "METRIC"
     assert scene.unit_settings.scale_length == 1.0
     assert scene.unit_settings.length_unit == "MILLIMETERS"
-    # Stage 05c: the sample opens on the Clean white preset's designed backdrop world.
+    # Stage 05c: the sample opens on the Clean white preset's designed backdrop world, and
+    # Studio defaults keep its camera-ray backdrop nodes (they once flattened it to the HDRI).
     assert scene.world is not None and scene.world.name == "Backdrop – Clean white"
+    assert any(node.type == "LIGHT_PATH" for node in scene.world.node_tree.nodes), [
+        node.type for node in scene.world.node_tree.nodes
+    ]
     image_path = defaults.backdrop_filepath()
     assert image_path.endswith("studiolights/world/studio.exr")
     assert any(node.type == "TEX_ENVIRONMENT" for node in scene.world.node_tree.nodes)
