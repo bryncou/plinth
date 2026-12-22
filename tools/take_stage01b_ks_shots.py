@@ -225,9 +225,14 @@ def take_next(index: int = 0) -> None:
             filename = "KS-environment.png"
         else:
             # Library: back to the Scene tab, Materials category with the catalog tree open.
+            # Set the category property too so the labelled category grid highlights Materials.
             asset_browser = importlib.import_module(MODULE + ".ui.asset_browser")
             contract = importlib.import_module(MODULE + ".ui.screen_contract")
             set_tab("SCENE")
+            try:
+                bpy.context.window_manager.plinth_ui.library_category = "MATERIALS"
+            except Exception:  # noqa: BLE001
+                pass
             asset_browser.apply_category(bpy.context, "MATERIALS")
             contract.apply(studio_screen())
             filename = "KS-library.png"
