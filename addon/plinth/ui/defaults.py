@@ -119,14 +119,16 @@ def backdrop_filepath() -> str:
 def ensure_studio_backdrop(scene):
     """Create/reuse the Studio Backdrop world from Blender's bundled ``studio.exr``.
 
-    Only (re)builds its own simple world, marked ``plinth_backdrop = "studio"``. Any other
-    world is returned untouched: the user's, or a studio preset's designed backdrop.
+    Never clears or replaces a world Plinth did not create: when ``scene.world`` already exists
+    and has no ``plinth_backdrop`` marker, it is returned untouched.
     """
     import bpy
 
     world = scene.world
     if world is not None:
         try:
+            # Only the plain Studio Backdrop ("studio") is rebuilt. Stage 05 preset worlds use
+            # the same key with True and carry the designed backdrop: never flatten them.
             if world.get("plinth_backdrop") != "studio":
                 return world
         except Exception:  # noqa: BLE001
@@ -142,7 +144,7 @@ def ensure_studio_backdrop(scene):
 
     if world is None:
         existing = bpy.data.worlds.get("Studio Backdrop")
-        if existing is not None and existing.get("plinth_backdrop"):
+        if existing is not None and existing.get("plinth_backdrop") == "studio":
             world = existing
         else:
             world = bpy.data.worlds.new("Studio Backdrop")
