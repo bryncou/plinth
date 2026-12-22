@@ -25,6 +25,7 @@ def test_first_job_keeps_every_step_the_user_made() -> None:
         "FIRST_JOB_SHORTCUTS_OK",
         "FIRST_JOB_LEAVE_STUDIO_OK",
         "FIRST_JOB_SAVE_OK",
+        "FIRST_JOB_PRESET_UNDO_OK",
         "FIRST_JOB_SUBSCRIPTIONS_OK",
     ):
         assert marker in output, output

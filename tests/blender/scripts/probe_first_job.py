@@ -200,24 +200,66 @@ def _check_ground_is_not_a_part(scene) -> None:
     print("FIRST_JOB_GROUND_LOCK_OK")
 
 
-def _check_preset_drop_keeps_the_pick(scene) -> None:
-    """Blender's own collection drop deselects everything before Plinth hears about it."""
+def _drop_preset_like_blender(name: str, preset_id: str) -> None:
+    """Blender's half of a preset drop: link the collection and deselect everything else."""
     adapter = _module("ui.drop_adapter")
-    lighting = _module("ui.lighting_builder")
-    _select("Clamp 2", "Clamp 4")
     adapter.sync_snapshot(bpy.context)
-    dropped = bpy.data.collections.new("Dark dramatic")
+    scene = bpy.context.scene
+    dropped = bpy.data.collections.new(name)
     dropped[adapter.KEY_ASSET_KIND] = adapter.KIND_LIGHTING_PRESET
-    dropped[adapter.KEY_PRESET_ID] = "dark_dramatic"
+    dropped[adapter.KEY_PRESET_ID] = preset_id
     scene.collection.children.link(dropped)
     for obj in scene.objects:
         obj.select_set(False)
     bpy.context.view_layer.objects.active = None
 
+
+def _check_preset_drop_keeps_the_pick() -> None:
+    adapter = _module("ui.drop_adapter")
+    lighting = _module("ui.lighting_builder")
+    _select("Clamp 2", "Clamp 4")
+    _drop_preset_like_blender("Dark dramatic", "dark_dramatic")
+
     result = adapter.adopt_native_drops(bpy.context, force=True)
     assert result["presets"] == [{"preset_id": "dark_dramatic", "applied": True}], result
     assert lighting.picked_parts(bpy.context) == ("Clamp 2", ["Clamp 2", "Clamp 4"])
     print("FIRST_JOB_PRESET_DROP_OK")
+
+
+def _check_undo_steps_over_a_preset_drop() -> None:
+    """Undo and redo must not stop at Blender's half of the drop, where both rigs are lit."""
+    adapter = _module("ui.drop_adapter")
+
+    def rigs() -> list[str]:
+        return [
+            collection[adapter.KEY_PRESET_ID]
+            for collection in bpy.data.collections
+            if collection.get(adapter.KEY_ASSET_KIND)
+        ]
+
+    # Plinth pushes no undo steps in headless Blender, so stand in for that one call.
+    original_push = adapter.drops_ui.push_undo
+    adapter.drops_ui.push_undo = lambda _context, message: bpy.ops.ed.undo_push(message=message)
+    try:
+        bpy.ops.ed.undo_push(message="Before the drop")
+        _drop_preset_like_blender("Clean white", "clean_white")
+        bpy.ops.ed.undo_push(message="Add Collection")
+        adapter.adopt_native_drops(bpy.context, force=True)
+    finally:
+        adapter.drops_ui.push_undo = original_push
+    assert rigs() == ["clean_white"]
+
+    for step, carry_on, far_side in (
+        (bpy.ops.ed.undo, adapter._undo_past_drop, ["dark_dramatic"]),
+        (bpy.ops.ed.redo, adapter._redo_past_drop, ["clean_white"]),
+    ):
+        assert step() == {"FINISHED"}
+        assert len(rigs()) == 2, "this check no longer stops at Blender's half of the drop"
+        assert bpy.app.timers.is_registered(carry_on)
+        bpy.app.timers.unregister(carry_on)  # headless Blender runs no timers
+        carry_on()
+        assert rigs() == far_side, rigs()
+    print("FIRST_JOB_PRESET_UNDO_OK")
 
 
 def _check_place_highlight(scene) -> None:
@@ -396,12 +438,13 @@ def main() -> None:
     _check_image_tab(scene)
     _check_cameras(scene)
     _check_ground_is_not_a_part(scene)
-    _check_preset_drop_keeps_the_pick(scene)
+    _check_preset_drop_keeps_the_pick()
     _check_place_highlight(scene)
     _check_highlight_skips_hidden_parts(scene)
     _check_shortcuts()
     _check_leave_studio(scene)
     _check_save(scene)
+    _check_undo_steps_over_a_preset_drop()
     _check_subscriptions_survive_a_load()
 
 
