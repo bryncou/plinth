@@ -43,6 +43,46 @@ def _active_space():
         return None
 
 
+def _shot_camera(override: dict[str, Any] | None):
+    """The scene camera when the Studio viewport looks through it, else ``None``."""
+    try:
+        rv3d = override["area"].spaces.active.region_3d
+        camera = override["window"].scene.camera
+    except Exception:  # noqa: BLE001
+        return None
+    if rv3d is None or rv3d.view_perspective != "CAMERA" or camera is None:
+        return None
+    return camera
+
+
+def _camera_locked(camera) -> bool:
+    return bool(camera.get("plinth_locked", False))
+
+
+def dolly_distance(distance_to_target: float, zoom_delta: float) -> float:
+    """How far to move the camera forward (+) or back (-): 15% of the way, never through."""
+    step = 0.15 * max(distance_to_target, 0.01)
+    return step if zoom_delta > 0 else -step / (1.0 - 0.15)
+
+
+def _parts_centre(scene, view_layer):
+    from mathutils import Vector
+
+    corners = []
+    in_layer = set(view_layer.objects)
+    for obj in scene.objects:
+        if (
+            obj.type == "MESH"
+            and obj in in_layer
+            and not obj.hide_get()
+            and not obj.hide_select
+        ):
+            corners.extend(obj.matrix_world @ Vector(corner) for corner in obj.bound_box)
+    if not corners:
+        return None
+    return sum(corners, Vector()) / len(corners)
+
+
 def _apply_defaults_to_all_scenes(context) -> None:
     from . import defaults
 
@@ -348,8 +388,16 @@ class PLINTH_OT_frame_all(bpy.types.Operator):
                     for obj in targets:
                         obj.select_set(True)
                     view_layer.objects.active = targets[0]
+                    camera = _shot_camera(override)
                     with bpy.context.temp_override(**override):
-                        result = bpy.ops.view3d.view_selected(use_all_regions=False)
+                        if camera is not None:
+                            # Stay in the camera frame: move the shot camera to fit the parts.
+                            if _camera_locked(camera):
+                                self.report({"INFO"}, "Camera is locked")
+                                return {"CANCELLED"}
+                            result = bpy.ops.view3d.camera_to_view_selected()
+                        else:
+                            result = bpy.ops.view3d.view_selected(use_all_regions=False)
                     if result == {"FINISHED"}:
                         return {"FINISHED"}
                 except Exception:  # noqa: BLE001 - fall through to view_all
@@ -404,6 +452,21 @@ class _ZoomBase(bpy.types.Operator):
 
     def execute(self, context):
         override = _view3d_override()
+        camera = _shot_camera(override)
+        if camera is not None:
+            # KeyShot-style: move the shot camera along its view, so the picture changes.
+            from mathutils import Vector
+
+            if _camera_locked(camera):
+                self.report({"INFO"}, "Camera is locked")
+                return {"CANCELLED"}
+            window = override["window"]
+            centre = _parts_centre(window.scene, window.view_layer)
+            origin = camera.matrix_world.translation
+            forward = (camera.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized()
+            distance = (centre - origin).length if centre is not None else 1.0
+            camera.location = camera.location + forward * dolly_distance(distance, self.zoom_delta)
+            return {"FINISHED"}
         if override is not None:
             try:
                 with bpy.context.temp_override(**override):

@@ -130,6 +130,13 @@ def _check_studio_layout(core, shell) -> None:
     assert bpy.types.VIEW3D_HT_tool_header.draw is shell.PLINTH_HT_view3d_header.draw
     assert bpy.types.STATUSBAR_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
     assert shell.PLINTH_GGT_navigation in shell._REGISTERED_STUDIO_CLASSES
+    # Zoom buttons dolly the shot camera: in then out lands back where it started.
+    start = 1.0
+    nav = sys.modules[shell.__name__.rsplit(".", 1)[0] + ".studio_ops"]
+    moved_in = nav.dolly_distance(start, 1.0)
+    moved_out = nav.dolly_distance(start - moved_in, -1.0)
+    assert 0.0 < moved_in < start
+    assert abs(moved_in + moved_out) < 1e-9, (moved_in, moved_out)
     # Navigation buttons never overlap or clip, at 1x and Retina 2x UI scale.
     for ui_scale in (1.0, 2.0):
         x, y, step = shell.button_positions(800.0, ui_scale)
