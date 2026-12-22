@@ -1,5 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
+# macOS runs in mac.yml: GitHub often has no Apple Silicon runner free and cancels the
+# job after 15 minutes, which would mark every run here as failed.
 name: CI
 
 on:
@@ -8,82 +10,21 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# A newer commit on a pull request cancels the older run; every other run is kept.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test:
-    name: ${{ matrix.os }}
+    name: test
     strategy:
       fail-fast: false
       matrix:
-        # GitHub retired the macos-14 image in 2026 ("configuration not supported");
-        # macos-15 is the current standard macOS arm64 (M1) hosted runner.
-        os: [ubuntu-latest, windows-latest, macos-15]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    env:
-      PYTHON: python
-      PIP_DISABLE_PIP_VERSION_CHECK: "1"
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements-dev.txt
-
-      - name: Install Linux runtime libraries for headless Blender
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 \
-            libxkbcommon0 libsm6 libice6 libx11-6 libxext6 libxrandr2 \
-            libxcursor1 libxinerama1
-
-      - name: Install dev tools
-        run: python -m pip install -r requirements-dev.txt
-
-      # The worker venv is the one Python environment used by the OCP unit tests
-      # and by the Blender test suite's out-of-process worker on every OS.
-      - name: Cache worker venv
-        uses: actions/cache@v4
-        with:
-          path: .worker-venv
-          key: ${{ runner.os }}-${{ runner.arch }}-worker-${{ hashFiles('importer_service/requirements.lock', 'requirements-dev.txt') }}
-
-      - name: Install worker environment (CPython 3.12, hash-locked OCP)
-        shell: bash
-        run: |
-          python -m venv .worker-venv
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            PY="$PWD/.worker-venv/Scripts/python.exe"
-          else
-            PY="$PWD/.worker-venv/bin/python"
-          fi
-          "$PY" -m pip install --disable-pip-version-check --require-hashes -r importer_service/requirements.lock
-          "$PY" -m pip install --disable-pip-version-check -r requirements-dev.txt
-          # Export a native, forward-slash path from the venv itself: on Windows
-          # the bash $PWD form (/d/a/...) is not a valid GITHUB_PATH/GITHUB_ENV path.
-          WORKER_PY="$("$PY" -c "import sys; from pathlib import Path; print(Path(sys.executable).as_posix())")"
-          echo "PLINTH_WORKER_PYTHON=$WORKER_PY" >> "$GITHUB_ENV"
-          echo "PLINTH_REQUIRE_OCP=1" >> "$GITHUB_ENV"
-          "$PY" -c "import OCP, numpy; print('worker OCP ready', numpy.__version__)"
-
-      # Cache the verified Blender 5.2.6 build between runs (keyed by OS/arch and pin).
-      - name: Cache Blender download
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/plinth/blender
-          key: ${{ runner.os }}-${{ runner.arch }}-blender-${{ hashFiles('tools/BLENDER_VERSION', 'tools/blender-*.sha256') }}
-
-      - name: Lint (ruff, mypy, reuse, notices)
-        run: make lint
-
-      - name: REUSE lint
-        run: python -m reuse lint
-
-      # CPU rendering only: no GPU is available or requested in CI.
-      - name: Test (unit + headless Blender, CPU rendering only)
-        run: make test
+        os: [ubuntu-latest, windows-latest]
+    uses: ./.github/workflows/tests.yml
+    with:
+      os: ${{ matrix.os }}

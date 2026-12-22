@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Plinth contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Separate from ci.yml so that a shortage of GitHub's Apple Silicon runners ("The job was
+# not acquired by Runner of type hosted") does not turn pull requests red.
+name: Mac
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 2 * * *"  # nightly, 02:17 UTC
+  # Run it on any branch from the Actions tab, for example before a big merge.
+  workflow_dispatch:
+  # Pull requests only when they change how the Mac tests run.
+  pull_request:
+    paths:
+      - .github/workflows/mac.yml
+      - .github/workflows/tests.yml
+
+permissions:
+  contents: read
+
+# One run per branch at a time. A run that has started finishes; of the runs waiting
+# behind it, only the newest is kept, so old commits do not queue for a Mac.
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: test
+    uses: ./.github/workflows/tests.yml
+    with:
+      # GitHub retired the macos-14 image in 2026 ("configuration not supported");
+      # macos-15 is the current standard macOS arm64 (M1) hosted runner.
+      os: macos-15

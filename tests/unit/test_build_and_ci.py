@@ -34,11 +34,17 @@ def test_makefile_has_required_targets_and_commands() -> None:
 
 
 def test_ci_workflow_matrix_cache_and_commands() -> None:
-    workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    workflows = REPO_ROOT / ".github" / "workflows"
+    ci = (workflows / "ci.yml").read_text(encoding="utf-8")
+    mac = (workflows / "mac.yml").read_text(encoding="utf-8")
+    shared = "uses: ./.github/workflows/tests.yml"
+    assert "os: [ubuntu-latest, windows-latest]" in ci and shared in ci
+    # macOS has its own workflow, so a missing GitHub Mac cannot fail pull requests.
+    assert "os: macos-15" in mac and shared in mac
+    for trigger in ("branches: [main]", "schedule:", "workflow_dispatch:"):
+        assert trigger in mac, f"mac.yml missing {trigger!r}"
+    workflow = (workflows / "tests.yml").read_text(encoding="utf-8")
     for needle in (
-        "ubuntu-latest",
-        "windows-latest",
-        "macos-15",
         "actions/cache",
         "~/.cache/plinth/blender",
         "make lint",
@@ -51,7 +57,7 @@ def test_ci_workflow_matrix_cache_and_commands() -> None:
         "PLINTH_WORKER_PYTHON",
         "PLINTH_REQUIRE_OCP",
     ):
-        assert needle in workflow, f"ci.yml missing {needle!r}"
+        assert needle in workflow, f"tests.yml missing {needle!r}"
     makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     assert "PLINTH_WORKER_PYTHON" in makefile
     assert '"$(UNIT_PYTHON)" -m pytest tests/unit' in makefile
