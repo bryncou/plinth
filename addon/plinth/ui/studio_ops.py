@@ -45,6 +45,8 @@ def _active_space():
 
 def _shot_camera(override: dict[str, Any] | None):
     """The scene camera when the Studio viewport looks through it, else ``None``."""
+    if override is None:
+        return None
     try:
         rv3d = override["area"].spaces.active.region_3d
         camera = override["window"].scene.camera
