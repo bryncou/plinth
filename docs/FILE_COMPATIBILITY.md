@@ -21,6 +21,10 @@
 - **Plinth metadata is optional.** Part keys, Shots, Variants and other Plinth data live under
   the `plinth` namespace. Stock Blender keeps that metadata when it re-saves the file, and Plinth
   reads it again when you come back.
+- **Setups travel with the file.** A setup keeps the camera, lighting, image style, model sets and
+  materials together. Choosing one writes them to the scene, so stock Blender renders the setup
+  that showed when you saved. The other setups are Plinth metadata on the scene; the environment
+  and light mix of each one are copies whose names start with a dot, which Blender hides in lists.
 - **Finishes are ordinary materials.** Every Plinth Finish is a normal `bpy.types.Material`:
   Material Output ← a group node using the built-in node group `PL_Type_<Name>` (which travels
   inside the `.blend` with its Basic/Advanced interface panels) plus any texture nodes. Only

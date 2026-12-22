@@ -133,10 +133,17 @@ def _world_changed(world: Any, kept: Any) -> bool:
     return not snapshot_matches(_world_values(world), _world_values(kept))
 
 
+def _forget_copy(item: Any, name: str, blocks: Any) -> None:
+    """Delete a hidden copy ``item`` keeps, unless a duplicate of the scene uses it too."""
+    block = getattr(item, name)
+    setattr(item, name, None)
+    if block is not None and block.users == 0:
+        blocks.remove(block)
+
+
 def _keep_world(scene: Any, item: Any) -> None:
     world = scene.world
-    if item.environment_copy is not None:
-        bpy.data.worlds.remove(item.environment_copy)
+    _forget_copy(item, "environment_copy", bpy.data.worlds)
     item.environment = world
     if world is not None:
         world.use_fake_user = True  # Applying a studio preset deletes one that isn't kept.
@@ -321,8 +328,7 @@ def _mix_values(scene: Any) -> dict[str, Any]:
 
 
 def _keep_mix(scene: Any, item: Any) -> None:
-    if item.light_mix is not None:
-        bpy.data.node_groups.remove(item.light_mix)
+    _forget_copy(item, "light_mix", bpy.data.node_groups)
     tree = _light_mix_tree(scene)
     if tree is not None:
         item.light_mix = tree.copy()
@@ -368,10 +374,8 @@ def keep(scene: Any, item: Any) -> dict[str, Any]:
 
 def forget(item: Any) -> None:
     """Delete the hidden copies ``item`` keeps."""
-    if item.environment_copy is not None:
-        bpy.data.worlds.remove(item.environment_copy)
-    if item.light_mix is not None:
-        bpy.data.node_groups.remove(item.light_mix)
+    _forget_copy(item, "environment_copy", bpy.data.worlds)
+    _forget_copy(item, "light_mix", bpy.data.node_groups)
 
 
 def differs(scene: Any, item: Any, wanted: dict[str, Any]) -> bool:

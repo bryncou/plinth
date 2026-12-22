@@ -22,7 +22,8 @@ ARGS = sys.argv[sys.argv.index("--") + 1 :]
 MODULE, WORK = ARGS[0], Path(ARGS[1])
 SAVED, WANTED, SHOTS = WORK / "setups.blend", WORK / "wanted.json", WORK / "shots.npy"
 FINISHED = {"FINISHED"}
-SWITCH_LIMIT_S = 0.3
+PARTS = 2000
+SWITCH_LIMIT_S, COMPARE_LIMIT_S = 2.0, 0.1  # Of this thread, so other work doesn't count.
 
 
 def _module(name: str) -> Any:
@@ -286,6 +287,39 @@ def check_deleted_things_come_back() -> None:
     print("SETUPS_DELETED_OK")
 
 
+def check_multi_material() -> None:
+    """The alternative a setup uses also goes on parts that were added after saving it."""
+    scene = new_scene()
+    red, blue = bpy.data.materials["Red"], new_material("Blue", (0.05, 0.1, 0.8))
+    group = multi_material.create_set(scene, red)
+    first = setups.add(scene).uid
+    multi_material.add_alternative(scene, group, red, blue)
+    second = setups.add(scene).uid
+    late = new_part("Late", 0.2, bpy.data.collections["Model"])
+    late.data.materials.append(blue)
+    for uid, material in ((first, red), (second, blue)):
+        setups.apply(scene, setups.find(scene, uid))
+        assert late.material_slots[0].material == material, (uid, late.material_slots[0].material)
+        assert setups.changes(scene, setups.active(scene)) == []
+    print("SETUPS_MULTI_MATERIAL_OK")
+
+
+def check_copied_scene() -> None:
+    """A linked copy of the scene has the same setups; saving there doesn't break these."""
+    scene = new_scene()
+    uids, wanted = make_three(scene)
+    assert bpy.ops.scene.new(type="LINK_COPY") == FINISHED
+    copy = bpy.context.scene
+    assert copy != scene and [item.uid for item in setups.saved(copy)] == uids
+    for item in setups.saved(copy):
+        setups.save(copy, item)
+    setups.delete(copy, setups.saved(copy)[0])
+    bpy.context.window.scene = scene
+    for index in (0, 1, 2):
+        expect(scene, uids[index], wanted[index])
+    print("SETUPS_COPIED_SCENE_OK")
+
+
 def check_list() -> None:
     scene = new_scene()
     uids, _wanted = make_three(scene)
@@ -363,7 +397,7 @@ def check_speed() -> None:
     mesh = bpy.data.objects["Body"].data
     red, blue = bpy.data.materials["Red"], new_material("Blue", (0.0, 0.0, 1.0))
     parts = []
-    for index in range(500):
+    for index in range(PARTS):
         part = bpy.data.objects.new(f"Part {index}", mesh.copy())
         model.objects.link(part)
         parts.append(part)
@@ -374,15 +408,15 @@ def check_speed() -> None:
     second = setups.add(scene).uid
     times = []
     for uid in (first, second, first, second):
-        started = time.perf_counter()
+        started = time.thread_time()
         setups.apply(scene, setups.find(scene, uid))
-        times.append(time.perf_counter() - started)
+        times.append(time.thread_time() - started)
         assert parts[-1].material_slots[0].material == (red if uid == first else blue)
-    started = time.perf_counter()
+    started = time.thread_time()
     assert not setups.is_changed(scene, setups.active(scene))
-    compare = time.perf_counter() - started
+    compare = time.thread_time() - started
     print(f"SETUPS_SPEED switch {max(times) * 1000:.0f} ms, compare {compare * 1000:.0f} ms")
-    assert max(times) < SWITCH_LIMIT_S, times
+    assert max(times) < SWITCH_LIMIT_S and compare < COMPARE_LIMIT_S, (times, compare)
     print("SETUPS_SPEED_OK")
 
 
@@ -414,6 +448,8 @@ CHECKS = {
     "round_trip": check_round_trip,
     "independent": check_each_stays_as_saved,
     "deleted": check_deleted_things_come_back,
+    "multi_material": check_multi_material,
+    "copied_scene": check_copied_scene,
     "list": check_list,
     "another_scene": check_another_scene,
     "without_studio_lighting": check_without_studio_lighting,

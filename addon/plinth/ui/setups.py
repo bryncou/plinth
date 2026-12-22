@@ -32,10 +32,12 @@ from . import (
     model_sets,
     multi_material,
     part_slots,
+    plinth_props,
     setup_lighting,
 )
 
 NEW_SETUP_NAME = "Setup"
+READ_ONLY_MESSAGE = "This file was saved by a newer Plinth, so its setups can't be changed"
 
 
 def _studio_poll() -> bool:
@@ -237,9 +239,10 @@ def _save_materials(scene: Any, item: Any) -> None:
 def _slots_to_change(scene: Any, item: Any) -> list[tuple[Any, int, Any]]:
     """Part, slot and material for every slot that has another material now."""
     changes = []
+    in_scene = set(scene.objects)
     for entry in item.slots:
         part, material = entry.part, entry.material
-        if part is None or material is None or scene.objects.get(part.name) != part:
+        if material is None or part not in in_scene:
             continue
         slots = part.material_slots
         if entry.slot < len(slots) and slots[entry.slot].material != material:
@@ -507,16 +510,19 @@ class _SetupOperator:
 
     @classmethod
     def poll(cls, context: Any) -> bool:
-        from . import plinth_props
-
-        scene = context.scene
-        return scene is not None and not plinth_props.scene_is_read_only(scene)
+        if plinth_props.scene_is_read_only(context.scene):
+            cls.poll_message_set(READ_ONLY_MESSAGE)  # type: ignore[attr-defined]
+            return False
+        return True
 
 
 class _ActiveSetupOperator(_SetupOperator):
     @classmethod
     def poll(cls, context: Any) -> bool:
-        return super().poll(context) and active(context.scene) is not None
+        if active(context.scene) is None:
+            cls.poll_message_set("Choose a setup first")  # type: ignore[attr-defined]
+            return False
+        return super().poll(context)
 
 
 class PLINTH_OT_setup_add(_SetupOperator, bpy.types.Operator):
@@ -526,8 +532,6 @@ class PLINTH_OT_setup_add(_SetupOperator, bpy.types.Operator):
     bl_label = "Save Setup"
 
     def execute(self, context: Any):
-        from . import plinth_props
-
         plinth_props.ensure_scene_metadata(context.scene)
         add(context.scene)
         return {"FINISHED"}
@@ -635,6 +639,7 @@ class _SetupsPanel:
         layout = self.layout  # type: ignore[attr-defined]
         scene = context.scene
         settings = scene.plinth_setups
+        layout.enabled = not plinth_props.scene_is_read_only(scene)
         if not settings.items:
             layout.operator(PLINTH_OT_setup_add.bl_idname, icon=icons.ADD)
             return

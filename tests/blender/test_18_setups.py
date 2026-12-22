@@ -38,8 +38,8 @@ def test_setups_bring_back_the_picture() -> None:
     """Switching brings back every setting and the same pixels, whatever changed or was deleted."""
     folder = Path(tempfile.mkdtemp(prefix="plinth-setups-"))
     try:
-        _probe(folder, "round_trip", "independent", "deleted", "list")
-        _probe(folder, "another_scene", "without_studio_lighting", "speed")
+        _probe(folder, "round_trip", "independent", "deleted", "multi_material", "list")
+        _probe(folder, "another_scene", "copied_scene", "without_studio_lighting", "speed")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
