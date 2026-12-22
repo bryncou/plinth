@@ -116,6 +116,11 @@ def test_image_controls_curves_response_and_plinth_image() -> None:
         "Bloom radius",
         "Bloom threshold",
         "Bloom on",
+        "Vignette strength",
+        "Vignette size",
+        "Vignette on",
+        "Chromatic aberration",
+        "Chromatic aberration on",
     ], wiring["group_inputs"]
     assert wiring["group_nodes"] >= 30 and wiring["group_links"] >= 40, wiring
 

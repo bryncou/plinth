@@ -257,7 +257,7 @@ IMAGE_CONTROLS: tuple[ImageControl, ...] = (
     ImageControl("vignette_strength", "Vignette strength", 0.5, 0.0, 1.0, 0.01, "vignette"),
     ImageControl("vignette_size", "Vignette size", 0.5, 0.0, 1.0, 0.01, "vignette"),
     ImageControl("vignette_on", "Vignette on", 0.0, 0.0, 1.0, 1.0, "vignette"),
-    ImageControl("aberration", "Chromatic aberration", 0.1, 0.0, 1.0, 0.01, "aberration"),
+    ImageControl("aberration", "Chromatic aberration", 0.25, 0.0, 1.0, 0.01, "aberration"),
     ImageControl("aberration_on", "Chromatic aberration on", 0.0, 0.0, 1.0, 1.0, "aberration"),
 )
 IMAGE_CONTROL_BY_KEY: dict[str, ImageControl] = {
