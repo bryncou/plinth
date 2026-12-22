@@ -51,6 +51,7 @@ path = [
     "handback/img/STAGE-04/*.png",
     "handback/img/STAGE-05/*.png",
     "handback/img/STAGE-05/*.json",
+    "handback/img/STAGE-05b/*.png",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Plinth contributors"
