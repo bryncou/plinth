@@ -277,7 +277,7 @@ class PLINTH_OT_place_highlight(bpy.types.Operator):
         self._light_name = light.name
         self._before = _placement(light)
         self._illuminate = self.illuminate
-        self._distance = None
+        self._distance: float | None = None
         self._dragging = False
         self._prompt = (
             f"Click the product where {light.name} should reflect.  Drag to slide, Esc to cancel"
