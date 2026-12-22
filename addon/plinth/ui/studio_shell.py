@@ -243,23 +243,12 @@ class PLINTH_GGT_navigation(bpy.types.GizmoGroup):
         region = context.region
         if region is None:
             return
-        # Gizmo size follows the UI scale (2x on Retina), so the layout must too or the
-        # buttons overlap and clip at the edge.
-        scale = float(getattr(context.preferences.system, "ui_scale", 1.0) or 1.0)
-        x, y, step = button_positions(region.width, scale)
+        x = max(28.0, region.width - 28.0)
+        y = 34.0
         for gizmo in (self.zoom_out, self.zoom_in, self.frame_all):
             gizmo.matrix_basis[0][3] = x
             gizmo.matrix_basis[1][3] = y
-            y += step
-
-
-def button_positions(region_width: float, ui_scale: float) -> tuple[float, float, float]:
-    """Centre x, first centre y and vertical step (px) for the three navigation buttons."""
-    radius = GIZMO_SCALE_BASIS * ui_scale
-    gap = 8.0 * ui_scale
-    margin = 12.0 * ui_scale
-    x = max(radius + margin, region_width - radius - margin)
-    return x, radius + margin, 2.0 * radius + gap
+            y += 36.0
 
 
 class PLINTH_MT_app(bpy.types.Menu):
