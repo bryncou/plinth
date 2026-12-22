@@ -819,6 +819,84 @@ def main() -> None:
     (wide_args, wide_kwargs) = wide.row_obj.calls[0]
     assert wide_args[1] == "project_tab" and wide_kwargs.get("expand") is True
     assert "icon_only" not in wide_kwargs
+
+    # --- ui-v3 Library category grid: big labelled buttons in the catalog (TOOLS) region -- #
+    asset_browser = importlib.import_module(f"{module_name}.ui.asset_browser")
+    library_panel = asset_browser.PLINTH_PT_library_categories
+    assert getattr(bpy.types, library_panel.__name__, None) is library_panel
+    assert library_panel.is_registered
+    assert issubclass(library_panel, bpy.types.Panel)
+    assert library_panel.bl_space_type == "FILE_BROWSER"
+    assert library_panel.bl_region_type == "TOOLS"
+    assert "HIDE_HEADER" in library_panel.bl_options
+    assert library_panel.bl_order < 0, library_panel.bl_order
+    # Studio-only poll: a Plinth Asset Browser in Studio draws the grid; a stock Asset
+    # Browser outside Studio and a non-asset File Browser draw nothing from Plinth.
+    studio_asset_ctx = SimpleNamespace(
+        space_data=SimpleNamespace(type="FILE_BROWSER", browse_mode="ASSETS"),
+        screen=screen,
+    )
+    assert library_panel.poll(studio_asset_ctx) is True
+    stock_screen = SimpleNamespace(areas=[SimpleNamespace(type="VIEW_3D")])
+    stock_asset_ctx = SimpleNamespace(
+        space_data=SimpleNamespace(type="FILE_BROWSER", browse_mode="ASSETS"),
+        screen=stock_screen,
+    )
+    assert library_panel.poll(stock_asset_ctx) is False
+    files_ctx = SimpleNamespace(
+        space_data=SimpleNamespace(type="FILE_BROWSER", browse_mode="FILES"),
+        screen=screen,
+    )
+    assert library_panel.poll(files_ctx) is False
+    # The grid is wm.plinth_ui.library_category (All + six categories) as an expanded enum
+    # in a grid_flow of two or three equal buttons per row, taller (scale_y 1.3).
+    category_items = list(wm.plinth_ui.bl_rna.properties["library_category"].enum_items)
+    category_labels = [(item.identifier, item.name, item.icon) for item in category_items]
+    assert [item[0] for item in category_items] == [
+        "ALL",
+        "MATERIALS",
+        "ENVIRONMENTS",
+        "LIGHTING",
+        "BACKPLATES",
+        "MODELS",
+        "FAVOURITES",
+    ], category_items
+    assert [item[1] for item in category_items] == [
+        "All",
+        "Materials",
+        "Environments",
+        "Lighting",
+        "Backplates",
+        "Models",
+        "Favourites",
+    ], category_labels
+    for _identifier, _label, icon in category_labels:
+        assert icon in valid_icons, icon
+    grid_layout = _FakeLayout()
+    asset_browser.draw_category_grid(
+        grid_layout, SimpleNamespace(window_manager=wm)
+    )
+    assert grid_layout.grid_kwargs is not None, "category grid must use grid_flow"
+    assert grid_layout.grid_kwargs.get("columns") in (2, 3), grid_layout.grid_kwargs
+    assert grid_layout.grid_kwargs.get("even_columns") is True, grid_layout.grid_kwargs
+    assert grid_layout.flow_obj.scale_y == asset_browser.CATEGORY_GRID_SCALE_Y > 1.2
+    assert grid_layout.flow_obj.calls, "category grid did not draw library_category"
+    (category_args, category_kwargs) = grid_layout.flow_obj.calls[0]
+    assert category_args[1] == "library_category", category_args
+    assert category_kwargs.get("expand") is True, category_kwargs
+    assert "icon_only" not in category_kwargs, category_kwargs
+    assert not grid_layout.row_obj.calls
+    # The one-row Library header no longer draws the old category buttons; search, Display
+    # and Import stay.
+    header_source = Path(asset_browser.__file__).read_text(encoding="utf-8")
+    header_draw = header_source.split("def draw_asset_header", 1)[1].split(
+        "def draw_display_popover_extra", 1
+    )[0]
+    assert "CATEGORY_OPERATOR_CLASSES" not in header_draw
+    assert "categories.operator" not in header_draw
+    assert 'search.prop(params, "filter_search"' in header_draw
+    assert 'row.popover(panel="FILEBROWSER_PT_display"' in header_draw
+    assert 'row.operator("plinth.import_cad"' in header_draw
     # Studio-only: Open in Blender restores the stock Properties header/nav row and hides
     # the Plinth tab panels; Back to Studio hides them again and brings the tabs back.
     assert bpy.ops.plinth.open_in_blender() == {"FINISHED"}
@@ -826,11 +904,13 @@ def main() -> None:
     assert contract.region_visibility(properties).get("HEADER") is True
     for panel in project_tabs.PROJECT_TAB_PANELS:
         assert panel.poll(bpy.context) is False, panel
+    assert library_panel.poll(studio_asset_ctx) is False
     assert bpy.ops.plinth.back_to_studio() == {"FINISHED"}
     assert properties.spaces.active.show_region_header is False
     assert contract.region_visibility(properties).get("HEADER") is False
     for panel in project_tabs.PROJECT_TAB_PANELS:
         assert panel.poll(bpy.context) is True, panel
+    assert library_panel.poll(studio_asset_ctx) is True
 
     print("PROJECT_TABS_OK", flush=True)
 
