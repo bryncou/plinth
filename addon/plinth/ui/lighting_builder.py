@@ -30,7 +30,7 @@ from mathutils import Vector
 from ..core import highlight as highlight_core
 from ..core import lighting as core
 from ..core import studio as studio_core
-from . import finish_builder, plinth_props, scene_collections
+from . import finish_builder, plinth_props, sample_scene, scene_collections
 
 LIGHTING_FILE = "lighting.blend"
 THUMBNAILS_SUBDIR = ("thumbnails", "lighting")
@@ -64,7 +64,10 @@ LEGACY_GROUND_COLOUR_KEY = "plinth_ground_colour"
 # The sample startup scene ships with a 5 m studio floor mesh. It is scenery, not a
 # product part: framing and rig scaling must never measure it as part of the model.
 BACKDROP_FLOOR_NAME = "Backdrop Floor"
+# How far the model may outgrow or undershoot its rig before an import re-fits the studio.
+REFIT_TOLERANCE = 1.25
 LIGHTMIX_OUTPUT_DIR = "//lightmix/"
+LIGHTMIX_WRITER_NAME = "LightMix passes"
 
 
 def assets_dir() -> Path:
@@ -1078,13 +1081,62 @@ def _warmup_render_layers(scene):
 
 
 
+def lightmix_output_dir() -> str:
+    """Folder for the pass EXRs: beside the project, or a temp folder until it is saved.
+
+    ``//`` means nothing in an unsaved file: Blender would write to its working folder, which
+    on macOS is the read-only ``/``, and every render would report an error.
+    """
+    if bpy.data.filepath:
+        return LIGHTMIX_OUTPUT_DIR
+    return str(Path(bpy.app.tempdir) / "lightmix") + "/"
+
+
+def _lightmix_writer():
+    tree = bpy.data.node_groups.get(LIGHTMIX_TREE_NAME)
+    return tree.nodes.get(LIGHTMIX_WRITER_NAME) if tree is not None else None
+
+
+def use_unsaved_lightmix_dir() -> None:
+    """Point the startup file's pass writer at the temp folder until the project is saved."""
+    writer = _lightmix_writer()
+    if writer is not None and str(writer.directory) == LIGHTMIX_OUTPUT_DIR:
+        writer.directory = lightmix_output_dir()
+
+
+def use_project_lightmix_dir() -> None:
+    """Point the pass writer beside the project file; run when a file is saved."""
+    writer = _lightmix_writer()
+    if writer is not None and str(writer.directory) == lightmix_output_dir():
+        writer.directory = LIGHTMIX_OUTPUT_DIR
+
+
+def _chained_image_controls(scene) -> dict[str, float] | None:
+    """Return the ``Plinth Image`` settings in the scene's compositor, if it has that node."""
+    from . import image_rig
+
+    if not image_rig.has_plinth_image(scene):
+        return None
+    return image_rig.image_controls(scene)
+
+
+def _restore_image_controls(scene, values: dict[str, float] | None) -> None:
+    if values is None:
+        return
+    from . import image_rig
+
+    image_rig.ensure_plinth_image(scene)
+    for key, value in values.items():
+        image_rig.set_image_control(scene, key, value=value)
+
+
 def build_lightmix_tree(
     scene,
     groups: list[str] | tuple[str, ...] | None = None,
     *,
     gains: dict[str, float] | None = None,
     shadow_strength: float = 1.0,
-    output_directory: str = LIGHTMIX_OUTPUT_DIR,
+    output_directory: str | None = None,
 ):
     """Build the compositor tree that re-mixes the Cycles light-group passes.
 
@@ -1092,8 +1144,10 @@ def build_lightmix_tree(
     per-group linear gain (``2 ** EV delta``) and keeps the original alpha. It
     also carries an Output File node that writes every light-group pass as an
     EXR so a later re-mix needs no re-render (Stage 06). The scene's compositor
-    uses this node group, so it works identically in stock Blender.
+    uses this node group, so it works identically in stock Blender. A ``Plinth Image`` node
+    already chained after the mix is chained again with the same settings.
     """
+    image_values = _chained_image_controls(scene)
     if groups is None:
         groups = light_group_names(scene)
     groups = [core.sanitize_group_name(name) for name in groups]
@@ -1210,7 +1264,7 @@ def build_lightmix_tree(
             tree.links.new(accumulator, output.inputs[0])
     # Output File node: write each light-group pass as a linear EXR for re-mixing.
     writer = tree.nodes.new("CompositorNodeOutputFile")
-    writer.name = "LightMix passes"
+    writer.name = LIGHTMIX_WRITER_NAME
     writer.label = "LightMix passes (EXR)"
     writer.location = (280.0, -360.0)
     try:
@@ -1224,7 +1278,7 @@ def build_lightmix_tree(
         pass
     writer.file_name = "lightmix_"
     try:
-        writer.directory = output_directory
+        writer.directory = output_directory or lightmix_output_dir()
     except Exception:  # noqa: BLE001
         pass
     for group in groups:
@@ -1262,6 +1316,7 @@ def build_lightmix_tree(
             scene.render.engine = previous_engine
         except Exception:  # noqa: BLE001
             pass
+    _restore_image_controls(scene, image_values)
     return tree
 
 
@@ -1304,21 +1359,33 @@ def light_group_names(scene) -> list[str]:
     return names
 
 
+def stored_lightmix_gains(tree) -> dict[str, float]:
+    """Return the linear gain per light group recorded on the LightMix tree."""
+    if tree is None:
+        return {}
+    try:
+        stored = json.loads(str(tree.get("plinth_lightmix_gains", "{}")))
+    except ValueError:
+        return {}
+    return {str(group): float(gain) for group, gain in stored.items()}
+
+
 def set_lightmix_gains(scene, gains: dict[str, float]):
     """Update the LightMix gain constants (2 ** EV delta) without re-rendering."""
     tree = bpy.data.node_groups.get(LIGHTMIX_TREE_NAME)
-    if tree is None:
-        return build_lightmix_tree(scene, gains=gains)
-    if any(tree.nodes.get(f"Gain {group}") is None for group in gains):
-        return build_lightmix_tree(scene, groups=light_group_names(scene), gains=gains)
+    if tree is None or any(tree.nodes.get(f"Gain {group}") is None for group in gains):
+        # Rebuild with every group's gain: only non-zero groups have a Gain node.
+        return build_lightmix_tree(
+            scene,
+            groups=light_group_names(scene),
+            gains={**stored_lightmix_gains(tree), **gains},
+            shadow_strength=float(scene.get(core.KEY_SHADOW_STRENGTH_APPLIED, 1.0)),
+        )
     for group, gain in gains.items():
         node = tree.nodes[f"Gain {group}"]
         _factor, _a, b_socket, _out = _rgba_mix_sockets(node)
         b_socket.default_value = (float(gain), float(gain), float(gain), 1.0)
-    try:
-        existing = json.loads(str(tree.get("plinth_lightmix_gains", "{}")))
-    except Exception:  # noqa: BLE001
-        existing = {}
+    existing = stored_lightmix_gains(tree)
     existing.update({group: float(gain) for group, gain in gains.items()})
     tree["plinth_lightmix_gains"] = json.dumps(existing)
     return tree
@@ -1451,6 +1518,25 @@ def apply_tone(scene, preset: core.StudioPreset) -> None:
         pass
 
 
+def _picked_parts(context) -> tuple[str, list[str]]:
+    """Names of the active and selected product parts (names outlive removed rig objects)."""
+    layer = getattr(context, "view_layer", None) or bpy.context.view_layer
+    active = layer.objects.active
+    selected = [obj.name for obj in layer.objects if is_model_mesh(obj) and obj.select_get()]
+    return (active.name if active is not None and is_model_mesh(active) else ""), selected
+
+
+def _restore_picked_parts(context, active: str, selected: list[str]) -> None:
+    """Pick the same parts again: appending the preset's collection clears the selection."""
+    layer = getattr(context, "view_layer", None) or bpy.context.view_layer
+    for name in selected:
+        obj = layer.objects.get(name)
+        if obj is not None:
+            obj.select_set(True)
+    if active and active in layer.objects:
+        layer.objects.active = layer.objects[active]
+
+
 def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
     """Replace the current lighting rig with a studio preset, auto-scaled to the model.
 
@@ -1467,7 +1553,11 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
     centre = bounds["centre"]
     dims = bounds["dims"]
     scale = bounds["scale"]
+    image_values = _chained_image_controls(scene)
+    picked = _picked_parts(context)
     remove_existing_rig(scene)
+    # The preset brings its own ground; the sample floor lies in the same plane.
+    sample_scene.remove_floor(scene)
     collection = _append_preset_collection(preset)
     if collection is None:
         collection = _build_preset_collection_in_scene(scene, preset)
@@ -1513,6 +1603,8 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
         if preset.ground.transparent
         else 1.0,
     )
+    _restore_image_controls(scene, image_values)
+    _restore_picked_parts(context, *picked)
     try:
         plinth_props.ensure_scene_metadata(scene)
     except Exception:  # noqa: BLE001
@@ -1536,6 +1628,29 @@ def apply_studio_preset(context, preset_id: str) -> dict[str, Any]:
         "exposure_ev": preset.exposure_ev,
         "frame": frame,
     }
+
+
+def refit_studio(context, scene) -> bool:
+    """Apply the scene's studio preset again when the model's size no longer fits its rig.
+
+    The view settings (exposure, view transform, look) do not depend on size and are kept.
+    """
+    preset_id = str((scene.world or {}).get(core.KEY_BACKDROP_PRESET, "") or "")
+    softboxes = softbox_objects(scene)
+    if not preset_id or not softboxes:
+        return False
+    rig_scale = float(softboxes[0].get(core.KEY_RIG_SCALE, 1.0) or 1.0)
+    ratio = float(model_bounds(scene)["scale"]) / rig_scale
+    if REFIT_TOLERANCE >= ratio >= 1.0 / REFIT_TOLERANCE:
+        return False
+    view = scene.view_settings
+    tone = (str(view.view_transform), str(view.look), float(view.exposure))
+    try:
+        apply_studio_preset(context, preset_id)
+    except (KeyError, ValueError):
+        return False
+    view.view_transform, view.look, view.exposure = tone
+    return True
 
 
 # ---------------------------------------------------------------------------

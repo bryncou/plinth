@@ -10,9 +10,13 @@ Gap G7:
 * **Tone mapping**: Blender's colour-management widgets on the real ``scene.view_settings``
   (view transform, look, exposure, gamma, white balance).
 * **Curves** (Blender's own colour-management curve widget, collapsed by default): the
-  header ``use_curve_mapping`` checkbox and ``template_curve_mapping`` on ``view_settings``.
+  header ``use_curve_mapping`` checkbox, the response curve, ``template_curve_mapping`` on
+  ``view_settings`` and five sliders that move fixed points on that same curve.
 * **Denoise** (collapsed by default): Cycles ``scene.cycles.use_denoising`` with its header
   checkbox plus the real ``denoiser`` / ``denoising_prefilter`` / ``denoising_quality``.
+* **Look** (Layout-spec §5.4): Contrast, Saturation and Vibrance on the ``Plinth Image``
+  compositor group, with **Bloom** on the same group below it, and the Denoise blend in the
+  Denoise panel. The compositor runs on the final render, not in the live viewport.
 * **Region render**: the real ``scene.render`` border settings with Draw Region / Clear
   and the Left / Top / Width / Height px readout.
 * Blender's own **Format** (``RENDER_PT_format``) and **Output** (``RENDER_PT_output``)
@@ -27,7 +31,8 @@ from typing import Any
 
 import bpy
 
-from . import icons
+from ..core import image_rig as image_core
+from . import icons, image_rig
 
 
 def _studio_poll() -> bool:
@@ -245,6 +250,124 @@ class PLINTH_OT_region_clear(bpy.types.Operator):
 
 
 # ---------------------------------------------------------------------------
+# Image controls: sliders that read and write the curve and the Plinth Image node
+
+
+def _control_get(key: str):
+    return lambda self: image_rig.image_controls(self.id_data)[key]
+
+
+def _control_set(key: str, on_key: str = ""):
+    """Write a control; a slider with ``on_key`` also switches its section on."""
+
+    def setter(self: Any, value: float) -> None:
+        image_rig.set_image_control(self.id_data, key, value=float(value))
+        if on_key:
+            image_rig.set_image_control(self.id_data, on_key, value=1.0)
+
+    return setter
+
+
+def _control(key: str, name: str, description: str, *, on_key: str = "") -> Any:
+    control = image_core.IMAGE_CONTROL_BY_KEY[key]
+    return bpy.props.FloatProperty(
+        name=name,
+        description=description,
+        min=control.minimum,
+        max=control.maximum,
+        default=control.default,
+        step=1,
+        precision=2,
+        get=_control_get(key),
+        set=_control_set(key, on_key),
+    )
+
+
+def _shortcut(key: str) -> Any:
+    def setter(self: Any, value: float) -> None:
+        image_rig.set_curve_shortcut(self.id_data, key, float(value))
+
+    label = image_core.CURVE_SHORTCUT_LABELS[key]
+    return bpy.props.FloatProperty(
+        name=label,
+        description=f"Lift or lower the {label.lower()} by moving one point on the curve",
+        min=image_core.CURVE_SHORTCUT_MIN,
+        max=image_core.CURVE_SHORTCUT_MAX,
+        default=0.0,
+        step=1,
+        precision=2,
+        get=lambda self: image_rig.curve_shortcut_values(self.id_data)[key],
+        set=setter,
+    )
+
+
+_RESPONSE_ITEMS: tuple[tuple[str, str, str], ...] = tuple(
+    (key.upper(), image_core.RESPONSE_LABELS[key], f"{image_core.RESPONSE_LABELS[key]} response")
+    for key in image_core.RESPONSE_CURVES
+)
+
+
+def _response_get(self: Any) -> int:
+    return image_core.RESPONSE_CURVES.index(image_rig.response_curve(self.id_data))
+
+
+def _response_set(self: Any, value: int) -> None:
+    image_rig.set_response_curve(self.id_data, image_core.RESPONSE_CURVES[int(value)])
+
+
+def _bloom_get(self: Any) -> bool:
+    return image_rig.image_controls(self.id_data)["bloom_on"] > 0.5
+
+
+class PLINTH_PG_image(bpy.types.PropertyGroup):
+    """Image tab controls on the scene; every value lives in the curve or the compositor."""
+
+    response: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Response",
+        description="Overall contrast: Blender's look where the view has one, else a curve",
+        items=_RESPONSE_ITEMS,
+        get=_response_get,
+        set=_response_set,
+    )
+    shadows: _shortcut("shadows")  # type: ignore[valid-type]
+    midtones: _shortcut("midtones")  # type: ignore[valid-type]
+    lights: _shortcut("lights")  # type: ignore[valid-type]
+    whites: _shortcut("whites")  # type: ignore[valid-type]
+    highlights: _shortcut("highlights")  # type: ignore[valid-type]
+    contrast: _control(  # type: ignore[valid-type]
+        "contrast", "Contrast", "Contrast of the final render", on_key="contrast_on"
+    )
+    saturation: _control(  # type: ignore[valid-type]
+        "saturation", "Saturation", "Colour strength of the final render", on_key="saturation_on"
+    )
+    vibrance: _control(  # type: ignore[valid-type]
+        "vibrance",
+        "Vibrance",
+        "Colour strength of the duller colours only",
+        on_key="vibrance_on",
+    )
+    denoise_blend: _control(  # type: ignore[valid-type]
+        "denoise_blend",
+        "Noise mix",
+        "Mix some of the noisy image back in to keep fine texture",
+        on_key="denoise_on",
+    )
+    bloom: bpy.props.BoolProperty(  # type: ignore[valid-type]
+        name="Bloom",
+        description="Glow around the bright parts of the final render",
+        get=_bloom_get,
+        set=_control_set("bloom_on"),
+    )
+    bloom_intensity: _control(  # type: ignore[valid-type]
+        "bloom_intensity", "Intensity", "Strength of the glow"
+    )
+    bloom_radius: _control("bloom_radius", "Radius", "Size of the glow")  # type: ignore[valid-type]
+    bloom_threshold: _control(  # type: ignore[valid-type]
+        "bloom_threshold", "Threshold", "Only parts brighter than this glow"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Panels
 
 
@@ -336,8 +459,73 @@ class PLINTH_PT_image_curves(bpy.types.Panel):
         view = context.scene.view_settings
         layout.use_property_split = False
         layout.use_property_decorate = False
-        layout.active = bool(view.use_curve_mapping)
-        layout.template_curve_mapping(view, "curve_mapping", type="COLOR", levels=True)
+        image = context.scene.plinth_image
+        # The response and the sliders switch the curve on themselves, so they stay lit.
+        layout.row(align=True).prop(image, "response", expand=True)
+        curve = layout.column()
+        curve.active = bool(view.use_curve_mapping)
+        curve.template_curve_mapping(view, "curve_mapping", type="COLOR", levels=True)
+        col = layout.column(align=True)
+        col.use_property_split = True
+        for key in image_core.CURVE_SHORTCUT_KEYS:
+            col.prop(image, key, slider=True)
+        layout.operator("plinth.curve_shortcut_reset", icon=icons.CLEAR)
+
+
+class PLINTH_PT_image_look(bpy.types.Panel):
+    """Look: contrast, saturation and vibrance of the final render."""
+
+    bl_idname = "PLINTH_PT_image_look"
+    bl_label = "Look"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "output"
+    bl_order = 22
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _studio_poll()
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        image = context.scene.plinth_image
+        col = layout.column(align=True)
+        for key in ("contrast", "saturation", "vibrance"):
+            col.prop(image, key, slider=True)
+        layout.operator("plinth.image_reset", text="Reset Look and Bloom", icon=icons.CLEAR)
+        layout.label(text="Look and Bloom show in the final render", icon=icons.INFO)
+
+
+class PLINTH_PT_image_bloom(bpy.types.Panel):
+    """Bloom: glow around bright parts of the final render."""
+
+    bl_idname = "PLINTH_PT_image_bloom"
+    bl_label = "Bloom"
+    bl_space_type = "PROPERTIES"
+    bl_region_type = "WINDOW"
+    bl_context = "output"
+    bl_options = {"DEFAULT_CLOSED"}
+    bl_order = 24
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _studio_poll()
+
+    def draw_header(self, context: Any) -> None:
+        self.layout.use_property_decorate = False
+        self.layout.prop(context.scene.plinth_image, "bloom", text="")
+
+    def draw(self, context: Any) -> None:
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        image = context.scene.plinth_image
+        col = layout.column(align=True)
+        col.active = bool(image.bloom)
+        for key in ("bloom_intensity", "bloom_radius", "bloom_threshold"):
+            col.prop(image, key, slider=key != "bloom_threshold")
 
 
 class PLINTH_PT_image_denoise(bpy.types.Panel):
@@ -374,6 +562,7 @@ class PLINTH_PT_image_denoise(bpy.types.Panel):
         col.prop(cycles, "denoiser", text="Denoiser")
         col.prop(cycles, "denoising_prefilter", text="Prefilter")
         col.prop(cycles, "denoising_quality", text="Quality")
+        col.prop(context.scene.plinth_image, "denoise_blend", slider=True)
 
 
 class PLINTH_PT_region_render(bpy.types.Panel):
@@ -427,11 +616,14 @@ class PLINTH_PT_region_render(bpy.types.Panel):
 
 
 _CLASSES: tuple[type[Any], ...] = (
+    PLINTH_PG_image,
     PLINTH_OT_region_draw,
     PLINTH_OT_region_clear,
     PLINTH_PT_image_resolution,
     PLINTH_PT_image_tone,
     PLINTH_PT_image_curves,
+    PLINTH_PT_image_look,
+    PLINTH_PT_image_bloom,
     PLINTH_PT_image_denoise,
     PLINTH_PT_region_render,
 )
@@ -444,10 +636,16 @@ def register() -> None:
                 bpy.utils.register_class(cls)
             except Exception:  # noqa: BLE001
                 pass
+    if not hasattr(bpy.types.Scene, "plinth_image"):
+        bpy.types.Scene.plinth_image = bpy.props.PointerProperty(  # type: ignore[attr-defined]
+            type=PLINTH_PG_image
+        )
 
 
 def unregister() -> None:
     restore_panel_options()
+    if hasattr(bpy.types.Scene, "plinth_image"):
+        del bpy.types.Scene.plinth_image
     for cls in reversed(_CLASSES):
         if cls.is_registered:
             try:

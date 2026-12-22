@@ -113,9 +113,22 @@ def reset_curve_shortcuts(scene) -> dict[str, float]:
 
 
 def response_curve(scene) -> str:
-    """Return the stored response-curve choice (Linear by default)."""
-    raw = str(scene.get(core.KEY_RESPONSE_CURVE, core.RESPONSE_LINEAR) or "").lower()
-    return raw if raw in core.RESPONSE_CURVES else core.RESPONSE_LINEAR
+    """Return the response curve in effect, read from the look and the curve themselves.
+
+    Reading the real settings keeps the choice right after the user changes Look or the curve.
+    """
+    view = scene.view_settings
+    look = str(view.look)
+    contrast_choices = (core.RESPONSE_LOW_CONTRAST, core.RESPONSE_HIGH_CONTRAST)
+    for response in contrast_choices:
+        if look in core.look_candidates(response):
+            return response
+    if view.use_curve_mapping:
+        _mapping, curve = _composite_curve(view)
+        preset = core.response_curve_preset_of(_curve_points(curve))
+        if preset in contrast_choices:
+            return str(preset)
+    return core.RESPONSE_LINEAR
 
 
 def set_response_curve(scene, choice: str) -> dict[str, Any]:
@@ -461,6 +474,12 @@ def _fallback_tree(scene):
     output.location = (520.0, 0.0)
     tree.links.new(render_layers.outputs["Image"], _output_image_socket(output))
     return tree
+
+
+def has_plinth_image(scene) -> bool:
+    """Whether the scene's compositor already contains the ``Plinth Image`` node."""
+    tree = scene.compositing_node_group
+    return tree is not None and _find_image_node(tree) is not None
 
 
 def ensure_plinth_image(scene, *, rebuild_group: bool = False):

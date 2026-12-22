@@ -19,6 +19,7 @@ from typing import Any
 
 import bpy
 
+from ..core import camera as camera_core
 from ..core import studio as studio_core
 from . import icons, scene_collections
 
@@ -155,28 +156,6 @@ def apply_lock(locked: bool, context: Any) -> None:
         _SYNCING = False
 
 
-def _new_camera_name() -> str:
-    index = 1
-    while True:
-        name = f"Camera {index}"
-        if name not in bpy.data.objects and name not in bpy.data.cameras:
-            return name
-        index += 1
-
-
-def _link_camera_object(scene: Any, obj: Any) -> None:
-    """Link a new camera into the **Cameras** collection (created on first camera add)."""
-    collection = scene_collections.cameras_collection(scene)
-    if obj.name not in collection.objects:
-        collection.objects.link(obj)
-    for other in list(obj.users_collection):
-        if other != collection and other == scene.collection:
-            try:
-                other.objects.unlink(obj)
-            except Exception:  # noqa: BLE001
-                pass
-
-
 def _view3d_region_3d(context: Any) -> Any:
     region_data = getattr(context, "region_data", None)
     if region_data is not None:
@@ -216,31 +195,21 @@ def is_free_view() -> bool:
     return region_3d.view_perspective != "CAMERA"
 
 
-def _create_camera(context: Any, *, from_view: bool) -> Any:
-    """Create a real camera object, make it ``scene.camera`` and select its row."""
-    scene = context.scene
-    active = scene.camera
-    name = _new_camera_name()
-    has_active = active is not None and active.type == "CAMERA"
-    if not from_view and has_active:
-        data = active.data.copy()
-        data.name = name
-        obj = bpy.data.objects.new(name, data)
-    else:
-        data = bpy.data.cameras.new(name)
-        obj = bpy.data.objects.new(name, data)
-    _link_camera_object(scene, obj)
-    if from_view:
-        region_3d = _view3d_region_3d(context)
-        if region_3d is not None:
-            obj.matrix_world = region_3d.view_matrix.inverted()
-        elif has_active:
-            obj.matrix_world = active.matrix_world.copy()
-    elif has_active:
-        obj.matrix_world = active.matrix_world.copy()
-    scene.camera = obj
+def _add_camera_from_view(context: Any) -> Any:
+    """Add a camera like Add Camera does, then put it where the 3D View looks from."""
+    from . import camera_builder
+
+    region_3d = _view3d_region_3d(context) or _studio_centre_region_3d()
+    view = region_3d.view_matrix.inverted() if region_3d is not None else None
+    distance = float(region_3d.view_distance) if region_3d is not None else 0.0
+    camera = camera_builder.add_camera(context.scene, context=context)
+    if camera is None:
+        return None
+    if view is not None:
+        camera.matrix_world = view
+        camera[camera_core.KEY_TARGET_DISTANCE] = distance
     sync_camera_index(context)
-    return obj
+    return camera
 
 
 class PLINTH_UL_cameras(bpy.types.UIList):
@@ -278,19 +247,6 @@ class PLINTH_UL_cameras(bpy.types.UIList):
             row.label(text="", icon=icons.LOCK)
 
 
-class PLINTH_OT_cam_add(bpy.types.Operator):
-    """Add Camera: copy the active camera and make the copy the active camera."""
-
-    bl_idname = "plinth.cam_add"
-    bl_label = "Add Camera"
-    bl_description = "Add a camera that copies the active camera and make it active"
-    bl_options = {"REGISTER", "UNDO"}
-
-    def execute(self, context: Any):
-        _create_camera(context, from_view=False)
-        return {"FINISHED"}
-
-
 class PLINTH_OT_cam_add_from_view(bpy.types.Operator):
     """Add a camera at the 3D View's current view and make it active."""
 
@@ -300,7 +256,9 @@ class PLINTH_OT_cam_add_from_view(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context: Any):
-        _create_camera(context, from_view=True)
+        if _add_camera_from_view(context) is None:
+            self.report({"ERROR"}, "No camera to copy the lens settings from")
+            return {"CANCELLED"}
         return {"FINISHED"}
 
 
@@ -537,7 +495,6 @@ def restore_panel_options() -> None:
 
 _CLASSES: tuple[type[Any], ...] = (
     PLINTH_UL_cameras,
-    PLINTH_OT_cam_add,
     PLINTH_OT_cam_add_from_view,
     PLINTH_OT_camera_free_view,
     PLINTH_PT_cameras,

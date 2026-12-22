@@ -37,7 +37,12 @@ WHITELIST: dict[str, tuple[str, ...]] = {
         "CYCLES_RENDER_PT_light_paths_clamping",
         "CYCLES_RENDER_PT_light_paths_caustics",
         "CYCLES_RENDER_PT_light_paths_fast_gi",
+        # The Sampling panel itself draws nothing: its settings live in these sub-panels.
         "CYCLES_RENDER_PT_sampling",
+        "CYCLES_RENDER_PT_sampling_viewport",
+        "CYCLES_RENDER_PT_sampling_viewport_denoise",
+        "CYCLES_RENDER_PT_sampling_render",
+        "CYCLES_RENDER_PT_sampling_render_denoise",
     ),
     "output": ("RENDER_PT_format", "RENDER_PT_output"),
 }

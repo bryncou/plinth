@@ -168,7 +168,8 @@ def _check_defaults_and_inspector(core, defaults, ops, shell) -> None:
     assert scene.cycles.use_preview_adaptive_sampling is True
     assert scene.cycles.preview_samples == 1024
     assert scene.view_settings.view_transform == "Khronos PBR Neutral"
-    assert scene.view_settings.exposure == 0.0
+    # Clean white's own exposure, as saved in the startup file.
+    assert abs(scene.view_settings.exposure + 0.25) < 1.0e-6
     assert scene.unit_settings.system == "METRIC"
     assert scene.unit_settings.scale_length == 1.0
     assert scene.unit_settings.length_unit == "MILLIMETERS"
@@ -294,18 +295,27 @@ def _check_fresh_launch_defaults(core, defaults, shell) -> None:
     assert shell.is_template_active() and shell.is_studio_mode()
     assert shell._is_template_startup_file() is True
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_EEVEE"
-    scene.cycles.device = "CPU"
-    scene.cycles.samples = 7
-    scene.view_settings.view_transform = "Standard"
-    scene.unit_settings.system = "IMPERIAL"
-    shell.activate_active_window()
     assert scene.render.engine == core.ENGINE
     assert scene.cycles.samples == core.PREVIEW_SAMPLES
     assert scene.view_settings.view_transform == core.VIEW_TRANSFORM
     assert scene.unit_settings.system == core.UNIT_SYSTEM
-    assert scene.cycles.device == defaults.detect_cycles_device(bpy.context)
     assert scene.world is not None and scene.world.name == "Backdrop – Clean white"
+    assert scene.world.node_tree.nodes.get("Camera Backdrop Mix") is not None
+
+    # Entering the Studio again with unsaved work picks the device and keeps the rest.
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 7
+    scene.view_settings.exposure = 1.5
+    scene.view_settings.view_transform = "Standard"
+    scene.world.node_tree.nodes["Backdrop Rotation"].inputs["Rotation"].default_value[2] = 0.5
+    assert bpy.ops.plinth.open_in_blender() == {"FINISHED"}
+    assert bpy.ops.plinth.back_to_studio() == {"FINISHED"}
+    assert scene.cycles.device == defaults.detect_cycles_device(bpy.context)
+    assert scene.cycles.samples == 7
+    assert scene.view_settings.exposure == 1.5
+    assert scene.view_settings.view_transform == "Standard"
+    rotation = scene.world.node_tree.nodes["Backdrop Rotation"].inputs["Rotation"]
+    assert abs(rotation.default_value[2] - 0.5) < 1.0e-6
 
 
 def _check_mode_cycles(module_name: str, shell) -> None:

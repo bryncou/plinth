@@ -45,6 +45,8 @@ def _active_space():
 
 def _shot_camera(override: dict[str, Any] | None):
     """The scene camera when the Studio viewport looks through it, else ``None``."""
+    if override is None:
+        return None
     try:
         rv3d = override["area"].spaces.active.region_3d
         camera = override["window"].scene.camera
@@ -208,6 +210,39 @@ class PLINTH_OT_switch_to_cycles(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _load_studio_startup(startup_path: str) -> bool:
+    """Load the installed template startup as an untitled file and activate the Studio.
+
+    This is the ``filepath=`` form of ``wm.read_homefile``: ``bpy.data.filepath`` stays empty,
+    so Ctrl+S can never overwrite the installed ``startup.blend``.
+    """
+    import bl_app_template_utils
+
+    from . import studio_shell
+
+    studio_shell.release_stock_ui()
+    try:
+        # No context override here: the load frees the window it would put back.
+        result = bpy.ops.wm.read_homefile(filepath=startup_path, load_ui=True)
+        if result != {"FINISHED"}:
+            raise RuntimeError(f"Blender returned {result}")
+        bpy.context.preferences.app_template = studio_core.TEMPLATE_ID
+        bl_app_template_utils.activate(template_id=studio_core.TEMPLATE_ID, reload_scripts=False)
+        # Already running this template: Blender does not register it a second time.
+        studio_shell.register_template_ui()
+    except Exception as exc:  # noqa: BLE001 - keep Blender usable and say what happened
+        print(f"Could not open Plinth Studio: {exc}", flush=True)
+        return False
+    if bpy.app.background:
+        # In a GUI the deferred template timer applies viewport state after load; headless
+        # runs have no timer loop, so apply it now.
+        try:
+            studio_shell.activate_active_window()
+        except Exception:  # noqa: BLE001
+            pass
+    return True
+
+
 class PLINTH_OT_open_studio(bpy.types.Operator):
     """Install (if needed) and open the Plinth Studio application template."""
 
@@ -215,6 +250,19 @@ class PLINTH_OT_open_studio(bpy.types.Operator):
     bl_label = "Open Plinth Studio"
     bl_description = "Switch to the Plinth Studio application template"
     bl_options = {"REGISTER", "UNDO"}
+
+    def invoke(self, context, event):
+        """This opens a new file, and Blender's own save prompt does not run for scripts."""
+        if not bpy.data.is_dirty:
+            return self.execute(context)
+        return context.window_manager.invoke_confirm(
+            self,
+            event,
+            title="Open a new Plinth Studio file?",
+            message="Changes you have not saved will be lost.",
+            confirm_text="Open New File",
+            icon="WARNING",
+        )
 
     def execute(self, context):
         from .. import template_installer
@@ -227,34 +275,12 @@ class PLINTH_OT_open_studio(bpy.types.Operator):
         if not startup_path.is_file():
             self.report({"ERROR"}, "Plinth Studio template is missing startup.blend")
             return {"CANCELLED"}
-        try:
-            # Load the installed template startup as an untitled file (filepath == ""), then
-            # activate the template UI. This is the filepath= form of wm.read_homefile; it
-            # avoids Blender's read_homefile(app_template=...) operator-report crash and Ctrl+S
-            # can never overwrite the installed startup.blend.
-            result = bpy.ops.wm.read_homefile(filepath=str(startup_path), load_ui=True)
-            if result == {"FINISHED"}:
-                import bl_app_template_utils
-
-                context.preferences.app_template = studio_core.TEMPLATE_ID
-                bl_app_template_utils.activate(
-                    template_id=studio_core.TEMPLATE_ID, reload_scripts=False
-                )
-        except Exception as exc:  # noqa: BLE001 - surface a useful operator error
-            self.report({"ERROR"}, f"Could not open Plinth Studio: {exc}")
-            return {"CANCELLED"}
-        if result != {"FINISHED"}:
-            self.report({"ERROR"}, "Could not open Plinth Studio")
-            return {"CANCELLED"}
         if bpy.app.background:
-            # In a GUI the deferred template timer applies viewport state after load; headless
-            # runs have no timer loop, so apply defaults and viewport state now.
-            try:
-                from . import studio_shell
-
-                studio_shell.activate_active_window()
-            except Exception:  # noqa: BLE001
-                pass
+            return {"FINISHED"} if _load_studio_startup(str(startup_path)) else {"CANCELLED"}
+        # Loading a home file turns every add-on off and on, which frees this operator while
+        # it runs and crashes Blender. Load it once the operator has finished.
+        path = str(startup_path)
+        bpy.app.timers.register(lambda: _load_studio_startup(path) and None, first_interval=0.01)
         return {"FINISHED"}
 
 

@@ -21,6 +21,7 @@ import bpy
 
 from ..core import drops as drops_core
 from ..core import rules as rules_core
+from . import part_slots
 
 PRESET_SUBDIR = rules_core.PRESET_FOLDER
 SCENE_RULE_SET_KEY = "plinth_rules_set"
@@ -202,7 +203,7 @@ def record_cad_colours(objects) -> int:
             continue
         colours: list[str] = []
         any_cad = False
-        for material in obj.data.materials:
+        for material in part_slots.slot_materials(obj):
             name = str(getattr(material, "name", "") or "") if material is not None else ""
             match = _CAD_COLOUR_RE.match(name)
             if match:
@@ -277,7 +278,7 @@ def parts_from_objects(scene, objects) -> list[rules_core.RulePart]:
         if getattr(obj, "type", "") != "MESH" or getattr(obj, "data", None) is None:
             continue
         try:
-            materials = list(obj.data.materials)
+            materials = part_slots.slot_materials(obj)
         except Exception:  # noqa: BLE001
             materials = []
         if not materials:
@@ -350,7 +351,7 @@ def apply_rules_to_objects(
             warnings.append(f"Finish Rules: part {assignment.name!r} is gone; skipped")
             continue
         slot = int(assignment.slot_index)
-        if slot < 0 or slot >= len(obj.data.materials):
+        if slot < 0 or slot >= len(obj.material_slots):
             warnings.append(
                 f"Finish Rules: part {assignment.name!r} has no material slot {slot}; skipped"
             )
@@ -365,7 +366,7 @@ def apply_rules_to_objects(
         except Exception as exc:  # noqa: BLE001 - a bad target never fails the import
             warnings.append(f"Finish Rules: {assignment.name}: {exc}")
             continue
-        obj.data.materials[slot] = material
+        part_slots.assign(obj, slot, material)
         if force and is_part_locked(obj):
             # A forced rule assignment makes the part rule-managed again.
             set_part_locked(obj, False)

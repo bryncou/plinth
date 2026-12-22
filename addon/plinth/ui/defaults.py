@@ -116,23 +116,36 @@ def backdrop_filepath() -> str:
     return os.path.join(str(root), studio_core.BACKDROP_FILE)
 
 
+def _studio_backdrop_is_broken(world) -> bool:
+    """Whether ``world`` is the plain Studio Backdrop with an HDRI that cannot be read."""
+    import bpy
+
+    if world.get("plinth_backdrop") != "studio":
+        return False
+    images = [
+        node.image
+        for node in (world.node_tree.nodes if world.node_tree is not None else ())
+        if node.bl_idname == "ShaderNodeTexEnvironment" and node.image is not None
+    ]
+    return not any(
+        image.packed_file is not None or os.path.isfile(bpy.path.abspath(image.filepath))
+        for image in images
+    )
+
+
 def ensure_studio_backdrop(scene):
     """Create/reuse the Studio Backdrop world from Blender's bundled ``studio.exr``.
 
-    Never clears or replaces a world Plinth did not create: when ``scene.world`` already exists
-    and has no ``plinth_backdrop`` marker, it is returned untouched.
+    An existing world is returned untouched, whether it is the user's own or one a studio
+    preset built (both kinds of Plinth world carry a ``plinth_backdrop`` marker). The one
+    exception is this function's own ``"studio"`` world when its HDRI file is missing on this
+    machine, which is built again from the local copy.
     """
     import bpy
 
     world = scene.world
-    if world is not None:
-        try:
-            # Only the plain Studio Backdrop ("studio") is rebuilt. Stage 05 preset worlds use
-            # the same key with True and carry the designed backdrop: never flatten them.
-            if world.get("plinth_backdrop") != "studio":
-                return world
-        except Exception:  # noqa: BLE001
-            return world
+    if world is not None and not _studio_backdrop_is_broken(world):
+        return world
 
     path = backdrop_filepath()
     if not path or not os.path.isfile(path):
@@ -201,6 +214,17 @@ def apply_loaded_file_device(scene, *, context=None) -> str:
     return current
 
 
+def apply_device_defaults(scene, *, context, detect_gpu: bool = True) -> str:
+    """Render and denoise on this computer's GPU when it has one; returns the device."""
+    device = detect_cycles_device(context) if detect_gpu and context is not None else "CPU"
+    denoise_on_gpu = oidn_gpu_supported(context, device) if context is not None else False
+    cycles = scene.cycles
+    cycles.device = device
+    cycles.denoising_use_gpu = denoise_on_gpu
+    cycles.preview_denoising_use_gpu = denoise_on_gpu
+    return device
+
+
 def apply_studio_defaults(
     scene,
     *,
@@ -212,7 +236,7 @@ def apply_studio_defaults(
 
     ``detect_gpu=False`` forces CPU, which ``tools/make_startup.py`` uses so the committed
     ``startup.blend`` stays deterministic across operating systems; the template runtime
-    re-runs this function with ``detect_gpu=True`` to enable an available GPU.
+    enables an available GPU with ``apply_device_defaults``.
     """
     if context is None:
         try:
@@ -228,15 +252,11 @@ def apply_studio_defaults(
     scene.render.engine = studio_core.ENGINE
 
     cycles = scene.cycles
-    device = detect_cycles_device(context) if detect_gpu and context is not None else "CPU"
-    cycles.device = device
+    device = apply_device_defaults(scene, context=context, detect_gpu=detect_gpu)
     cycles.use_denoising = True
     cycles.denoiser = studio_core.DENOISER
     cycles.use_preview_denoising = True
     cycles.preview_denoiser = studio_core.DENOISER
-    denoise_on_gpu = oidn_gpu_supported(context, device) if context is not None else False
-    cycles.denoising_use_gpu = denoise_on_gpu
-    cycles.preview_denoising_use_gpu = denoise_on_gpu
     cycles.use_adaptive_sampling = True
     cycles.use_preview_adaptive_sampling = True
     cycles.samples = studio_core.PREVIEW_SAMPLES
