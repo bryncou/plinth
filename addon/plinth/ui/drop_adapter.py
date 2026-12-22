@@ -34,7 +34,9 @@ Two entry points share that code:
   ``force=True``.
 
 Undo: a native drop is Blender's own undo step and the adapter's finish step is a second one
-(one Ctrl-Z undoes the adapter, a second undoes the drop). A scripted drop never runs
+(one Ctrl-Z undoes the adapter, a second undoes the drop). For a colour, environment, backplate
+or model the state in between is no use to anyone, so undo and redo go straight past it
+(:func:`_skip_half_a_drop`). A scripted drop never runs
 Blender's drop operator, so :func:`perform_drop` pushes a single step for the whole thing.
 Undo and redo updates never count as a native drop: the ``undo_pre``/``undo_post`` (and redo)
 handlers make the adapter re-read its snapshot instead of finishing the restored material.
@@ -67,6 +69,7 @@ _SLOT_MATERIALS: dict[str, tuple[int, ...]] = {}
 _WORLDS: dict[str, int] = {}
 _BUSY = False
 _IN_UNDO = False
+_UNFINISHED_BEFORE: set[tuple[str, str]] = set()
 
 
 def drop_mode(context=None) -> str:
@@ -434,8 +437,10 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
             obj = bpy.data.objects.get(part)
             if obj is None or obj.data is None or slot >= len(obj.material_slots):
                 continue
+            if part not in before:
+                continue  # a new part brought its materials along
             material = obj.material_slots[slot].material
-            if part in before and library_drops.is_swatch(material):
+            if library_drops.is_swatch(material):
                 uids = materials_before.get(part, ())
                 previous = _by_uid(bpy.data.materials, uids[slot] if slot < len(uids) else 0)
                 summary["colours"].append(
@@ -466,16 +471,49 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
             if library_drops.asset_kind(world):
                 previous_world = _by_uid(bpy.data.worlds, world_before)
                 summary["worlds"].append(library_drops.adopt_world(scene, world, previous_world))
-        for obj in [item for item in scene.objects if item.name not in before]:
-            if library_drops.asset_kind(obj) == library_drops.catalog_core.KIND_MODEL:
-                library_drops.adopt_model(ctx, obj)
-                summary["models"].append(obj.name)
-        if summary["colours"] or summary["worlds"] or summary["models"]:
+        models = [
+            obj.name
+            for obj in scene.objects
+            if obj.name not in before and library_drops.is_model(obj)
+        ]
+        summary["models"] = models
+        if models and bpy.app.background:
+            adopt_models(models)
+        elif models:
+            # Blender adds the object first and moves it under the mouse after this handler.
+            _soon(lambda: adopt_models(models))
+        if summary["colours"] or summary["worlds"]:
             drops_ui.push_undo(ctx, "Drop from Library")
         _sync_snapshot(scene)
     finally:
         _BUSY = False
     return summary
+
+
+def adopt_models(names: list[str]) -> None:
+    """Finish the drop of the models called ``names``, now that they are in their place."""
+    from . import library_drops
+
+    context = bpy.context
+    previous = begin_internal_drop()
+    try:
+        for name in names:
+            obj = context.scene.objects.get(name)
+            if library_drops.is_model(obj):
+                library_drops.adopt_model(context, obj)
+        drops_ui.push_undo(context, "Drop from Library")
+    finally:
+        end_internal_drop(context, previous)
+
+
+def _soon(work: Any) -> None:
+    """Run ``work`` once Blender has finished what it is doing now."""
+
+    def run() -> None:
+        with bpy.context.temp_override(window=bpy.context.window_manager.windows[0]):
+            work()
+
+    bpy.app.timers.register(run, first_interval=0.0)
 
 
 @bpy.app.handlers.persistent
@@ -493,36 +531,53 @@ def _on_depsgraph_update(scene, *_args) -> None:
     adopt_native_drops(bpy.context)
 
 
+def _unfinished(scene: Any) -> set[tuple[str, str]]:
+    from . import library_drops
+
+    return library_drops.unfinished(scene) if scene is not None else set()
+
+
+def _skip_half_a_drop(step: str) -> None:
+    """Undo or redo once more when this one stopped between Blender's drop and Plinth's part."""
+    if bpy.app.background or not _studio_active():
+        return
+    if _unfinished(bpy.context.scene) - _UNFINISHED_BEFORE:
+        _soon(lambda: getattr(bpy.ops.ed, step)())
+
+
+def _begin_undo() -> None:
+    global _IN_UNDO, _UNFINISHED_BEFORE
+    _IN_UNDO = True
+    _UNFINISHED_BEFORE = _unfinished(bpy.context.scene)
+
+
+def _end_undo(step: str) -> None:
+    global _IN_UNDO
+    try:
+        sync_snapshot(bpy.context)
+        _skip_half_a_drop(step)
+    finally:
+        _IN_UNDO = False
+
+
 @bpy.app.handlers.persistent
 def _on_undo_pre(*_args) -> None:
-    global _IN_UNDO
-    _IN_UNDO = True
+    _begin_undo()
 
 
 @bpy.app.handlers.persistent
 def _on_undo_post(*_args) -> None:
-    global _IN_UNDO
-    try:
-        sync_snapshot(bpy.context)
-    except Exception:  # noqa: BLE001
-        pass
-    _IN_UNDO = False
+    _end_undo("undo")
 
 
 @bpy.app.handlers.persistent
 def _on_redo_pre(*_args) -> None:
-    global _IN_UNDO
-    _IN_UNDO = True
+    _begin_undo()
 
 
 @bpy.app.handlers.persistent
 def _on_redo_post(*_args) -> None:
-    global _IN_UNDO
-    try:
-        sync_snapshot(bpy.context)
-    except Exception:  # noqa: BLE001
-        pass
-    _IN_UNDO = False
+    _end_undo("redo")
 
 
 def _forget_snapshot() -> None:

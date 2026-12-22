@@ -62,16 +62,20 @@ def is_favourite(asset: Any) -> bool:
 
 
 def _add_catalog(asset: Any) -> None:
-    """List the asset's catalog in the Favourites library, so its folders match."""
-    catalog_id = str(asset.metadata.catalog_id)
+    """List the asset's catalog, and the ones above it, so the Favourites folders match."""
     source = library.read_catalogs(asset.full_library_path) if asset.full_library_path else {}
-    path = source.get(catalog_id, "")
-    target = folder() / library.CATALOG_FILE
-    if not path or catalog_id in library.read_catalogs(folder()):
+    path = source.get(str(asset.metadata.catalog_id), "")
+    known = library.read_catalogs(folder())
+    wanted = [
+        f"{key}:{above}:{above.replace('/', '-')}\n"
+        for key, above in sorted(source.items(), key=lambda item: item[1])
+        if key not in known and f"{path}/".startswith(f"{above}/")
+    ]
+    if not wanted:
         return
+    target = folder() / library.CATALOG_FILE
     text = target.read_text(encoding="utf-8") if target.is_file() else "VERSION 1\n\n"
-    name = asset.metadata.catalog_simple_name or path.replace("/", "-")
-    target.write_text(f"{text}{catalog_id}:{path}:{name}\n", encoding="utf-8")
+    target.write_text(text + "".join(wanted), encoding="utf-8")
 
 
 def add(asset: Any) -> Path:

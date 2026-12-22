@@ -48,6 +48,22 @@ def clear_kind(block: Any) -> None:
         del block[catalog_core.KEY_ASSET_KIND]
 
 
+def unfinished(scene: Any) -> set[tuple[str, str]]:
+    """What Blender has dropped into ``scene`` and the Studio has not dealt with yet.
+
+    Blender records its own half of a drop as an undo step, so an undo can land here.
+    """
+    found = {("object", obj.name) for obj in scene.objects if asset_kind(obj)}
+    if asset_kind(scene.world):
+        found.add(("world", scene.world.name))
+    for obj in scene.objects:
+        if obj.type == "MESH":
+            for index, material in enumerate(part_slots.slot_materials(obj)):
+                if is_swatch(material):
+                    found.add((f"{obj.name}:{index}", material.name))
+    return found
+
+
 # ---------------------------------------------------------------------------
 # Colours
 
@@ -66,7 +82,7 @@ def _colour_control(material: Any) -> str:
     node = finish_builder.finish_group_node(material)
     if finish is None or node is None:
         return ""
-    for control in (*finish.inspector_controls, *finish.advanced):
+    for control in (*finish.basic, *finish.advanced):
         if control.kind == finishes_core.KIND_COLOUR and control.is_socket:
             socket = node.inputs.get(control.socket)
             return control.key if socket is not None and not socket.is_linked else ""
@@ -141,7 +157,9 @@ def recolour(
     if mode == drops_core.MODE_LINKED and previous is not None:
         multi_material.replace_in_scene(context.scene, previous, changed)
     part_slots.assign(obj, slot, changed)
-    finish_rules.set_part_locked(obj, True)
+    for part in context.scene.objects:
+        if changed in part_slots.slot_materials(part):
+            finish_rules.set_part_locked(part, True)
     _drop_unused(swatch)
     result.update(applied=True, material=changed.name)
     return result
@@ -246,6 +264,10 @@ def share_finishes(obj: Any) -> None:
             _drop_unused(material)
 
 
+def is_model(obj: Any) -> bool:
+    return asset_kind(obj) == catalog_core.KIND_MODEL
+
+
 def adopt_model(context: Any, obj: Any) -> None:
     clear_kind(obj)
     if obj.asset_data is not None:
@@ -253,3 +275,6 @@ def adopt_model(context: Any, obj: Any) -> None:
     share_finishes(obj)
     scene_collections.place_imported(context.scene, [obj])
     stand_on_ground(context, obj)
+    # Changing collections drops the selection; the new model stays picked, ready to move.
+    obj.select_set(True)
+    context.view_layer.objects.active = obj

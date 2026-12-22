@@ -727,12 +727,17 @@ def _name_has_suffix(name: str) -> bool:
 
 
 def find_material_by_finish_id(finish_id: str):
-    """Return the existing material with ``plinth_finish_id == finish_id``, else ``None``."""
+    """Return the existing material with ``plinth_finish_id == finish_id``, else ``None``.
+
+    A part's own copy (another colour, or "New copy") is not the finish from the Library.
+    """
     if not finish_id:
         return None
     matches = []
     for material in bpy.data.materials:
         try:
+            if material.get(KEY_UNIQUE_COPY, False):
+                continue
             if str(material.get(finishes_core.KEY_FINISH_ID, "") or "") == finish_id:
                 matches.append(material)
         except Exception:  # noqa: BLE001
