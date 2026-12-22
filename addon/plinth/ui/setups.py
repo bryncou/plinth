@@ -658,7 +658,7 @@ class _SetupsPanel:
         layout.label(text=f"Changed: {', '.join(changed)}", icon=icons.INFO)
         row = layout.row(align=True)
         row.operator(PLINTH_OT_setup_save.bl_idname, icon=icons.SAVE)
-        if len(settings.items) > 1:
+        if len(settings.items) > 1 and changed != [CAMERA.label]:
             row.operator(PLINTH_OT_setup_save_all.bl_idname, icon=icons.SAVE_ALL)
         row.operator(PLINTH_OT_setup_reset.bl_idname, icon=icons.RESET)
 

@@ -248,14 +248,27 @@ def _apply_lights(scene: Any, wanted: dict[str, Any], rig: Any) -> None:
 # Ground
 
 
+def _contact_reach(planes: dict[str, Any]) -> Any:
+    """The setting for how far the contact shadow reaches, or ``None``.
+
+    It isn't in the ground's settings: it was set from the height the model had then.
+    """
+    plane = planes.get(core.GROUND_ROLE_OCCLUSION)
+    material = plane.active_material if plane is not None else None
+    node = material.node_tree.nodes.get(builder.GROUND_AO_NODE) if material is not None else None
+    return node.inputs["Distance"] if node is not None else None
+
+
 def _ground_values(scene: Any) -> dict[str, Any] | None:
     planes = builder.ground_objects(scene)
     ground = planes.get(core.GROUND_ROLE_SHADOW)
     if ground is None:
         return None
+    reach = _contact_reach(planes)
     return {
         "spec": asdict(builder.ground_spec_from_object(ground)),
         "bounce": bool(ground.visible_diffuse),
+        "contact_reach": reach.default_value if reach is not None else None,
         "places": {role: _plain(obj.matrix_basis) for role, obj in planes.items()},
     }
 
@@ -271,6 +284,9 @@ def _apply_ground(scene: Any, wanted: dict[str, Any] | None, rig: Any) -> None:
     )
     planes = builder.ground_objects(scene)
     planes[core.GROUND_ROLE_SHADOW].visible_diffuse = wanted["bounce"]
+    reach = _contact_reach(planes)
+    if reach is not None and wanted["contact_reach"] is not None:
+        reach.default_value = wanted["contact_reach"]
     for role, matrix in wanted["places"].items():
         planes[role].matrix_basis = Matrix(matrix)
 
