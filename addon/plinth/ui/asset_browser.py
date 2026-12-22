@@ -1,32 +1,33 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Plinth Library header for Blender's real Asset Browser (Stage 01b Step B).
+"""The Plinth Library header and category grid for Blender's real Asset Browser (Step B).
 
 The Library area is a real Asset Browser (``browse_mode='ASSETS'``) browsing the bundled
-Plinth asset library. Plinth adds one header row (layout-spec §2.1):
+Plinth asset library. Plinth adds:
 
 * Blender's own **library dropdown** (Plinth Finishes / All / My Finishes / user libraries);
-* the **category row** — Materials, Environments, Lighting, Backplates, Models and the
-  ★ Favourites toggle, one aligned row of buttons (labelled, or icon-only in a narrow
-  Library). Each button sets ``params.catalog_id`` to that category's root catalog and
-  ``params.filter_asset_id`` to its ID type;
 * Blender's own **search** field and **Display** popover, and the catalog-tree toggle;
 * the **Drop applies to** setting (This part / All parts with the same finish / A new
-  copy), drawn inside the Display popover so the header row has room for every icon-only
-  button at full size;
+  copy), drawn inside the Display popover;
 * the **Import** button (``plinth.import_cad``).
 
-The row never wraps. When the Library area is narrow every button is icon-only
-(``text=""`` / ``icon_only=True``) with its name in the tooltip: the category buttons are
-one aligned row of icon-only operators (``prop_enum`` has no ``icon_only`` and draws the
-enum label even when ``text=""``), and each is at least one full icon wide (the row is not
-scaled down, so the icon never overlaps its neighbour). "Drop applies to" lives in
-Blender's Display popover (the stock ``FILEBROWSER_PT_display`` panel is wrapped to append
-it in Studio) so the header row has room for the full-size category icons. The stock Asset
-Browser header is replaced (Stage 01 mechanism, the same way the Studio top bar and
-viewport header are) because an *appended* row would be clipped off the right edge of a
-300 px Library; the replacement still uses only Blender's own widgets and Blender's own
-dropdowns.
+The **category buttons** — All, Materials, Environments, Lighting, Backplates, Models and
+Favourites — are the same kind of big, labelled (icon AND name) grid as the six Project tabs
+on the right (ui-v3 KeyShot pass): ``wm.plinth_ui.library_category`` drawn with Blender's
+expanded-enum ``grid_flow`` (two per row, ``scale_y`` 1.3) by the Studio-only headerless
+``PLINTH_PT_library_categories`` panel in the Library's catalog (left ``TOOLS``) region. Each
+category sets ``params.catalog_id`` to that category's root catalog and
+``params.filter_asset_id`` to its ID type. The panel polls :func:`is_plinth_asset_browser`, so
+the stock Asset Browser (and plain Blender) draws no Plinth grid. Blender draws its own
+catalog-tree panel first in the TOOLS region whatever ``bl_order`` a Python panel asks for;
+the grid is the first Plinth panel and sits directly under the tree.
+
+The header stays one row and never wraps. When the Library area is narrow the header buttons
+drop their word labels (``text=""`` / ``icon_only=True``) with their names in the tooltip.
+The stock Asset Browser header is replaced in Studio only (Stage 01 mechanism, the same way
+the Studio top bar and viewport header are); the replacement still uses only Blender's own
+widgets and Blender's own dropdowns, and the stock header returns in plain Blender and
+outside Studio.
 """
 
 from __future__ import annotations
@@ -42,16 +43,16 @@ from ..core import drops as drops_core
 FAVOURITE_TAG = "Favourite"
 
 # Width (in pixels of the rendered header, i.e. 2x points on a Retina display) below which
-# the header row drops the word labels and uses icon-only buttons. The default 300 px
-# Library area is 593 px wide here and a 400 px Library is ~793 px; the icon row is ~560 px,
-# the labelled row needs ~1290 px (measured on 5.2.2).
-NARROW_WIDTH = 1300
+# the header row drops the word labels and uses icon-only buttons. The 30% Studio Library is
+# 857 px wide here (432 pt) and has no category buttons in the header any more, so the wide
+# header (library name + search + Display + tree toggle + Import) fits; a narrow Library
+# (<= 400 px) keeps the compact icon buttons.
+NARROW_WIDTH = 800
 
-# ``scale_x`` of the category icon row in narrow mode. Every icon-only button must be at
-# least one full icon wide (the icon is not scaled with the row): shrinking the row to 0.85
-# (26 px buttons) or 0.7 (17 px) drew the icons on top of their neighbours. With the Drop
-# applies to setting moved into the Display popover the row fits at 1.0 (38 px buttons).
-NARROW_CATEGORY_SCALE = 1.0
+# The Library category grid in the catalog (TOOLS) region: the same big labelled buttons as
+# the Project tabs (two per row at the 240 pt catalog tree width, never truncated).
+CATEGORY_GRID_COLUMNS = 2
+CATEGORY_GRID_SCALE_Y = 1.3
 
 # Blender's own search field width in the header, in UI units (20 pt = 40 px each at 2x).
 # 3.1 units (124 px) fits the magnifier icon and the full "Search" placeholder; 2.8 clipped
@@ -352,16 +353,59 @@ def select_catalog(context, catalog_path: str) -> bool:
         return False
 
 
-def draw_asset_header(layout, context) -> None:
-    """Draw the one-row Plinth Library header (spec §2.1) with Blender's own widgets.
+def draw_category_grid(layout, context) -> None:
+    """Draw the Library categories as a grid of big buttons with icon AND name.
 
-    Left to right: the library dropdown, the category toggle row (Materials ... Favourites),
-    Blender's search field, its Display popover (which also holds "Drop applies to") and
-    catalog tree toggle, and the Import button. In a narrow Library (the default 300 px area)
-    the word labels drop away and every button is an icon with a tooltip; each icon-only
-    button is at least one full icon wide (``NARROW_CATEGORY_SCALE = 1.0``) and the search
-    field has a fixed ``ui_units_x`` so nothing expands and pushes the Import button off the
-    right edge.
+    ``wm.plinth_ui.library_category`` is an expanded enum of All, Materials, Environments,
+    Lighting, Backplates, Models and Favourites; Blender's ``grid_flow`` sizes two equal
+    buttons per row at the 240 pt catalog tree width and highlights the active one (the same
+    mechanism as the six Project tabs on the right). Never icon-only, never truncated.
+    """
+    wm = getattr(context, "window_manager", None)
+    if wm is None:
+        wm = getattr(bpy.context, "window_manager", None)
+    ui = getattr(wm, "plinth_ui", None) if wm is not None else None
+    if ui is None:
+        return
+    flow = layout.grid_flow(
+        row_major=True,
+        columns=CATEGORY_GRID_COLUMNS,
+        even_columns=True,
+        even_rows=True,
+    )
+    flow.scale_y = CATEGORY_GRID_SCALE_Y
+    flow.prop(ui, "library_category", expand=True)
+
+
+class PLINTH_PT_library_categories(bpy.types.Panel):
+    """Headerless first Plinth panel of the Library catalog: the category button grid."""
+
+    bl_idname = "PLINTH_PT_library_categories"
+    bl_label = "Categories"
+    bl_space_type = "FILE_BROWSER"
+    bl_region_type = "TOOLS"
+    bl_options = {"HIDE_HEADER"}
+    # Above every other Plinth panel in the region (Stock Asset Browser / plain Blender draw
+    # nothing from Plinth: poll is Studio-only).
+    bl_order = -100
+
+    @classmethod
+    def poll(cls, context) -> bool:
+        return is_plinth_asset_browser(context)
+
+    def draw(self, context) -> None:
+        draw_category_grid(self.layout, context)
+
+
+def draw_asset_header(layout, context) -> None:
+    """Draw the one-row Plinth Library header with Blender's own widgets.
+
+    Left to right: the library dropdown, Blender's search field, its Display popover (which
+    also holds "Drop applies to") and catalog tree toggle, and the Import button. The category
+    buttons live in the catalog (TOOLS) region grid, not in the header, so the row has room
+    for its widgets at the 30% Library width; in a narrow Library the labels drop away and
+    every button is an icon with a tooltip, and the search field has a fixed ``ui_units_x``
+    so nothing expands and pushes the Import button off the right edge.
     """
     params = getattr(getattr(context, "space_data", None), "params", None)
     if params is None:
@@ -369,32 +413,13 @@ def draw_asset_header(layout, context) -> None:
     region = getattr(context, "region", None)
     width = int(getattr(region, "width", 0) or 0)
     narrow = 0 < width < NARROW_WIDTH
-    wm = getattr(context, "window_manager", None)
-    ui = getattr(wm, "plinth_ui", None) if wm is not None else None
-    current = str(getattr(ui, "library_category", "ALL")) if ui is not None else "ALL"
     row = layout.row(align=True)
     # Blender's own library dropdown: Plinth Finishes, All, My Finishes and user libraries.
     if narrow:
         row.prop(params, "asset_library_reference", text="", icon="ASSET_MANAGER", icon_only=True)
     else:
         row.prop(params, "asset_library_reference", text="")
-    # The category row. Narrow: one aligned row of icon-only buttons (operators, names in
-    # the tooltips); wide: labelled buttons. Blender's own toggle-row look either way. Each
-    # icon-only button is at least one full icon wide (scale_x 1.0: never narrower than the
-    # icon it draws).
-    categories = row.row(align=True)
-    if narrow:
-        categories.scale_x = NARROW_CATEGORY_SCALE
-    for button, operator_class in zip(CATEGORY_BUTTONS, CATEGORY_OPERATOR_CLASSES, strict=True):
-        categories.operator(
-            operator_class.bl_idname,
-            text="" if narrow else button["label"],
-            icon=button["icon"],
-            depress=current == button["id"],
-        )
-    # "Drop applies to" is not in the header row: it lives in the Display popover
-    # (``draw_display_popover_extra``) so the category icon-only buttons have room for a
-    # full icon each.
+    # "Drop applies to" lives in the Display popover (``draw_display_popover_extra``).
     # Blender's own search field (fixed width), Display popover and catalog-tree toggle.
     search = row.row(align=True)
     search.ui_units_x = NARROW_SEARCH_UNITS if narrow else WIDE_SEARCH_UNITS
@@ -505,3 +530,6 @@ asset_browser_operator_classes: tuple[type[Any], ...] = (
     PLINTH_OT_library_category,
     *CATEGORY_OPERATOR_CLASSES,
 )
+
+# The Studio-only Library category grid panel (catalog / TOOLS region of the Asset Browser).
+asset_browser_panel_classes: tuple[type[Any], ...] = (PLINTH_PT_library_categories,)
