@@ -56,6 +56,9 @@ class PLINTH_OT_apply_studio_preset(bpy.types.Operator):
         except (KeyError, ValueError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
+        from . import studio_shell
+
+        studio_shell.pivot_studio_views(context)
         redraw_areas(context)
         self.report(
             {"INFO"},
@@ -252,6 +255,21 @@ class PLINTH_OT_place_highlight(bpy.types.Operator):
         return {"CANCELLED"}
 
 
+def _picked_softbox(context):
+    """The active or selected Softbox, never the rig's fallback Softbox."""
+    try:
+        obj = context.view_layer.objects.active
+    except Exception:  # noqa: BLE001
+        obj = None
+    if obj is not None and obj.get(core.KEY_SOFTBOX) and obj.select_get():
+        return obj
+    try:
+        selected = [item for item in context.selected_objects if item.get(core.KEY_SOFTBOX)]
+    except Exception:  # noqa: BLE001
+        selected = []
+    return selected[0] if selected else None
+
+
 class _LightScrollBase:
     """Shared execute for the scroll-wheel Softbox adjusters."""
 
@@ -260,10 +278,12 @@ class _LightScrollBase:
 
     @classmethod
     def poll(cls, context):
-        return not _scene_read_only(context) and builder.active_softbox(context) is not None
+        # Only a Softbox the user picked takes the wheel; otherwise the wheel stays Blender's
+        # zoom (active_softbox falls back to the rig's first Softbox, which hijacked zoom).
+        return not _scene_read_only(context) and _picked_softbox(context) is not None
 
     def execute(self, context):
-        obj = builder.active_softbox(context)
+        obj = _picked_softbox(context)
         if obj is None:
             return {"CANCELLED"}
         step = 1.0 if self._direction >= 0 else -1.0

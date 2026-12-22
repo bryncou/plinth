@@ -132,12 +132,16 @@ def test_committed_startup_has_studio_shell_sample_scene_and_defaults() -> None:
     assert objects["Speaker Body"] == "MESH"
     assert objects["Speaker Driver"] == "MESH"
     assert objects["Speaker Tweeter"] == "MESH"
-    assert objects["Backdrop Floor"] == "MESH"
-    assert objects["Shot Camera"] == "CAMERA"
-    assert len(objects) == 5
+    # Stage 05c: the sample opens on the Clean white studio (three flat ground planes, three
+    # Softboxes) seen through the Free Camera.
+    for name in ("Plinth Ground", "Plinth Ground Reflection", "Plinth Ground Occlusion"):
+        assert objects[name] == "MESH", name
+    for name in ("Softbox Key", "Softbox Fill", "Softbox Top"):
+        assert objects[name] == "LIGHT", name
+    assert objects["Free Camera"] == "CAMERA"
+    assert len(objects) == 10
     assert snapshot["active_object"] is None
     assert snapshot["selected_objects"] == []
-    assert "Backdrop Floor" in snapshot["hide_select_objects"]
     assert "Speaker Body" not in snapshot["hide_select_objects"]
 
     scene = snapshot["scene"]
@@ -155,12 +159,13 @@ def test_committed_startup_has_studio_shell_sample_scene_and_defaults() -> None:
     assert scene["use_adaptive_sampling"] is True
     assert scene["use_preview_adaptive_sampling"] is True
     assert scene["view_transform"] == "Khronos PBR Neutral"
-    assert scene["exposure"] == 0.0
-    assert scene["world"] == "Studio Backdrop"
+    # Stage 05c: the Clean white preset's exposure and designed backdrop world.
+    assert scene["exposure"] == -0.25
+    assert scene["world"] == "Backdrop – Clean white"
     assert scene["world_image"] and scene["world_image"].endswith(
         os.path.join("studiolights", "world", "studio.exr")
     )
-    assert scene["camera"] == "Shot Camera"
+    assert scene["camera"] == "Free Camera"
 
     workspaces = {workspace["name"]: workspace["screens"] for workspace in snapshot["workspaces"]}
     assert workspaces == {"Layout": ["Layout"], "Studio": ["Studio"]}
