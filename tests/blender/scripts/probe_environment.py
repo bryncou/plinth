@@ -383,13 +383,155 @@ def check_worlds_and_preview() -> None:
     rig.set_hdri(scene, image)
     assert scene.world != custom and custom.use_fake_user
     assert scene.world.lightgroup == core.BACKDROP_GROUP
-    tab.build_preview(image)  # Icon ids are 0 without a window, so look at the pixels.
+    tab.build_preview(scene.world)  # Icon ids are 0 without a window, so look at the pixels.
     preview = tab._PREVIEWS[tab._preview_name(image)]
     assert tuple(preview.image_size) == rig.THUMB_SIZE
     assert np.ptp(np.array(preview.image_pixels_float[:4000])) > 0.1
     pixels = rig.thumbnail(image)
     assert pixels.shape == (128, 256, 4) and pixels[..., :3].std() > 0.1
     print("ENVIRONMENT_WORLDS_OK")
+
+
+def check_lock() -> None:
+    """A locked environment is not changed, replaced or removed."""
+    scene = reset()
+    rig, tab, builder, _core = modules()
+    tab._studio_poll = lambda: True  # The operators only run in the Studio.
+    builder.apply_studio_preset(bpy.context, "clean_white")
+    world = scene.world
+    name, image = world.name, rig.hdri_image(world)
+    assert bpy.ops.plinth.env_lock(world_name=name) == {"FINISHED"}
+    assert rig.is_locked(world)
+    bpy.data.worlds.new("Another environment")
+    assert not bpy.ops.plinth.env_remove.poll()
+    assert not bpy.ops.plinth.env_open_backplate.poll()
+    # A new HDRI gets its own environment.
+    other = image_from("Lock HDRI", directions(64, 32) * 0.5 + 0.5)
+    assert rig.set_hdri(scene, other) != world and rig.hdri_image(world) == image
+    # Applying a preset, the same one included, makes a new world and keeps the locked one.
+    for preset in ("clean_white", "soft_grey"):
+        scene.world = world
+        builder.apply_studio_preset(bpy.context, preset)
+        assert scene.world != world and not rig.is_locked(scene.world)
+        assert bpy.data.worlds.get(name) == world and rig.hdri_image(world) == image
+    # A copy can be edited.
+    scene.world = world
+    assert bpy.ops.plinth.env_duplicate() == {"FINISHED"}
+    assert scene.world != world and not rig.is_locked(scene.world) and rig.is_locked(world)
+    assert bpy.ops.plinth.env_lock(world_name=name) == {"FINISHED"}
+    assert not rig.is_locked(world)
+    print("ENVIRONMENT_LOCK_OK")
+
+
+def pin_radiance(world, vectors: np.ndarray) -> np.ndarray:
+    """What the pins of ``world`` add in each HDRI direction, worked out independently."""
+    rig = modules()[0]
+    total = np.zeros(vectors.shape)
+    for node in rig.light_pins(world):
+        if node.mute:
+            continue
+        azimuth, elevation, size, softness, brightness = (
+            node.inputs[name].default_value
+            for name in ("Azimuth", "Elevation", "Size", "Softness", "Brightness")
+        )
+        centre = np.array(
+            (
+                math.cos(elevation) * math.cos(azimuth),
+                math.cos(elevation) * math.sin(azimuth),
+                math.sin(elevation),
+            )
+        )
+        angle = np.arccos((vectors @ centre).clip(-1.0, 1.0))
+        step = ((size / 2.0 - angle) / (size / 2.0 * max(softness, 0.01))).clip(0.0, 1.0)
+        colour = np.array(node.inputs["Light Colour"].default_value[:3])
+        total += (step * step * (3.0 - 2.0 * step) * brightness)[..., None] * colour
+    return total
+
+
+def check_light_pins() -> None:
+    """Pins add the light their settings say, turn with the HDRI and leave no trace."""
+    scene = reset()
+    rig, tab, _builder, core = modules()
+    tab._studio_poll = lambda: True
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Pin HDRI", directions(256, 128) * 0.2 + 0.3))
+    world = scene.world
+    env.contrast = 1.5
+    before = sorted(node.name for node in world.node_tree.nodes)
+    assert bpy.ops.plinth.env_pin_add() == {"FINISHED"}
+    pin = tab.active_pin(world)
+    # A new pin is on the camera's side, above it and to its left.
+    direction = Vector(
+        rig.core.pin_direction(*(pin.inputs[n].default_value for n in rig.PIN_FLOATS[:2]))
+    )
+    seen = scene.camera.matrix_world.to_3x3().transposed() @ direction
+    assert seen.x < -0.3 and seen.y > 0.3 and seen.z > 0.3, seen
+    pin.inputs["Azimuth"].default_value = 0.9
+    pin.inputs["Elevation"].default_value = 0.5
+    pin.inputs["Size"].default_value = 0.8
+    pin.inputs["Light Colour"].default_value = (1.0, 0.5, 0.2, 1.0)
+    assert bpy.ops.plinth.env_pin_duplicate() == {"FINISHED"}
+    second = tab.active_pin(world)
+    assert second != pin and second.label == "Pin 2"
+    assert abs(second.inputs["Size"].default_value - 0.8) < 1.0e-6
+    second.inputs["Azimuth"].default_value = -2.0
+    second.inputs["Elevation"].default_value = -0.4
+    second.inputs["Softness"].default_value = 0.0
+    # Pins stay when Contrast changes, and the HDRI is still found behind them.
+    env.contrast = 1.0
+    assert rig.hdri_image(world).name == "Pin HDRI"
+
+    # Look at the whole world from inside, through a panoramic camera.
+    for obj in [obj for obj in scene.objects if obj.type == "MESH"]:
+        bpy.data.objects.remove(obj)
+    camera = scene.camera
+    camera.data.type = "PANO"
+    camera.data.panorama_type = "EQUIRECTANGULAR"
+    scene.render.resolution_x, scene.render.resolution_y = 256, 128
+    camera.location = (0.0, 0.0, 0.0)
+    camera.rotation_euler = (math.pi / 2.0, 0.0, -math.pi / 2.0)  # Centre looks along +X.
+    vectors = directions(256, 128)
+    plain = vectors * 0.2 + 0.3
+    for turn in (0.0, 0.7):
+        env.rotation = turn
+        cos, sin = math.cos(turn), math.sin(turn)
+        turned = vectors @ np.array(((cos, sin, 0.0), (-sin, cos, 0.0), (0.0, 0.0, 1.0)))
+        wanted = turned * 0.2 + 0.3 + pin_radiance(world, turned)
+        got = render(scene, f"pins_{turn}")[:, :, :3]
+        error = float(np.abs(got - wanted).mean() / wanted.mean())
+        assert error < 0.02, (turn, error)
+    env.rotation = 0.0
+    # The preview draws them where they are: the pin's centre is brighter than without it.
+    with_pins = rig.thumbnail_with_pins(world, pin)
+    column = int((0.5 - 0.9 / (2.0 * math.pi)) * 256)
+    row = int((0.5 + 0.5 / math.pi) * 128)
+    gain = with_pins[row, column] - rig.thumbnail(rig.hdri_image(world))[row, column]
+    assert gain[0] > 0.05, gain
+    # Switched off, a pin does nothing; removed, the world is as it was.
+    pin.mute = second.mute = True
+    muted = render(scene, "pins_muted")[:, :, :3]
+    assert np.abs(muted - plain).mean() < 0.005
+    pin.mute = second.mute = False
+    assert bpy.ops.plinth.env_pin_remove() == {"FINISHED"}
+    assert tab.active_pin(world) == pin
+    assert bpy.ops.plinth.env_pin_remove() == {"FINISHED"}
+    assert sorted(node.name for node in world.node_tree.nodes) == before
+    removed = render(scene, "pins_removed")[:, :, :3]
+    assert np.abs(removed - plain).mean() < 0.005
+
+    # Without an HDRI the pins light a plain colour, and an HDRI goes in behind them.
+    bare = bpy.data.worlds.new("Bare")
+    rig.background_node(bare).inputs["Color"].default_value = (0.1, 0.1, 0.1, 1.0)
+    scene.world = bare
+    assert bpy.ops.plinth.env_pin_add() == {"FINISHED"}
+    wanted = 0.1 + pin_radiance(bare, vectors)
+    got = render(scene, "pins_bare")[:, :, :3]
+    assert np.abs(got - wanted).mean() / wanted.mean() < 0.02
+    rig.set_hdri(scene, bpy.data.images["Pin HDRI"])
+    wanted = plain + pin_radiance(bare, vectors)
+    got = render(scene, "pins_then_hdri")[:, :, :3]
+    assert scene.world == bare and np.abs(got - wanted).mean() / wanted.mean() < 0.02
+    print("ENVIRONMENT_PINS_OK")
 
 
 def check_studio_defaults_keep_preset_world() -> None:
@@ -415,6 +557,8 @@ def save_fixture() -> None:
     env.rotation = 1.0
     env.flatten_ground = True
     env.height = 0.5
+    pin = rig.add_pin(scene, scene.world)
+    pin.inputs["Light Colour"].default_value = (1.0, 0.6, 0.3, 1.0)
     settings = scene.render.image_settings
     settings.media_type = "IMAGE"
     settings.file_format = "PNG"
@@ -432,6 +576,8 @@ check_background_modes()
 check_flatten_ground()
 check_ground()
 check_worlds_and_preview()
+check_lock()
+check_light_pins()
 check_studio_defaults_keep_preset_world()
 save_fixture()
 print("ENVIRONMENT_PROBE_OK")

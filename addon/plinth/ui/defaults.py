@@ -145,7 +145,9 @@ def ensure_studio_backdrop(scene):
     import bpy
 
     world = scene.world
-    if world is not None and not _studio_backdrop_is_broken(world):
+    if world is not None and (
+        world.get("plinth_locked") or not _studio_backdrop_is_broken(world)
+    ):
         return world
 
     path = backdrop_filepath()

@@ -30,6 +30,7 @@ from mathutils import Vector
 from ..core import highlight as highlight_core
 from ..core import lighting as core
 from ..core import studio as studio_core
+from ..core.environment import KEY_LOCKED
 from . import finish_builder, plinth_props, sample_scene, scene_collections
 
 LIGHTING_FILE = "lighting.blend"
@@ -334,7 +335,7 @@ def ensure_preset_world(preset: core.StudioPreset, *, pack: bool = True):
     """
     name = _backdrop_world_name(preset)
     world = bpy.data.worlds.get(name)
-    if world is None:
+    if world is None or world.get(KEY_LOCKED):
         world = bpy.data.worlds.new(name)
     world.use_nodes = True
     tree = world.node_tree
@@ -1462,7 +1463,7 @@ def remove_existing_rig(scene) -> None:
     if old_world is not None and old_world.get(core.KEY_BACKDROP):
         try:
             scene.world = None
-            if old_world.users <= 1:
+            if old_world.users <= 1 and not old_world.get(KEY_LOCKED):
                 bpy.data.worlds.remove(old_world)
         except Exception:  # noqa: BLE001
             pass
