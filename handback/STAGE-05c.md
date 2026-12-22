@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 Plinth contributors -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
 # Stage 05c Part B handback (backdrop & camera — camera)
 Commit: 113b6a18378ce7691d338633641952813a59ddb6   Branch: stage-05c-camera   CI run: https://github.com/bryncou/plinth/actions/runs/51110992981
 
