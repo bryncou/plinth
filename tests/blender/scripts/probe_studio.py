@@ -130,6 +130,12 @@ def _check_studio_layout(core, shell) -> None:
     assert bpy.types.VIEW3D_HT_tool_header.draw is shell.PLINTH_HT_view3d_header.draw
     assert bpy.types.STATUSBAR_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
     assert shell.PLINTH_GGT_navigation in shell._REGISTERED_STUDIO_CLASSES
+    # Navigation buttons never overlap or clip, at 1x and Retina 2x UI scale.
+    for ui_scale in (1.0, 2.0):
+        x, y, step = shell.button_positions(800.0, ui_scale)
+        radius = shell.GIZMO_SCALE_BASIS * ui_scale
+        assert step > 2.0 * radius, (ui_scale, step, radius)
+        assert x + radius < 800.0 and y - radius > 0.0, (ui_scale, x, y, radius)
     assert shell._DRAW_HANDLE is None
     assert bpy.context.preferences.view.show_view_name is False
     assert bpy.context.preferences.view.show_object_info is False
