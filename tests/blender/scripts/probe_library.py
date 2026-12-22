@@ -122,14 +122,25 @@ def _node_signature(material) -> list[list[str]]:
 # Checks
 
 
+def _set_drop_mode(mode: str) -> None:
+    """Set the Library header's Drop applies to setting (Stage 01b Step B)."""
+    wm = bpy.context.window_manager
+    wm.plinth_ui.drop_mode = mode
+    assert wm.plinth_ui.drop_mode == mode, (wm.plinth_ui.drop_mode, mode)
+
+
 def check_registration(module: str) -> None:
     library = _sub(module, "ui.library")
     finishes = _sub(module, "core.finishes")
     prefs = bpy.context.preferences.filepaths.asset_libraries
     entries = {entry.name: entry.path for entry in prefs}
     assert "Plinth Finishes" in entries, sorted(entries)
-    plinth_path = entries["Plinth Finishes"].replace("\\", "/")
-    assert plinth_path.endswith("assets/finishes.blend"), entries["Plinth Finishes"]
+    plinth_path = entries["Plinth Finishes"].replace("\\", "/").rstrip("/")
+    assets_dir = str(library.plinth_library_dir()).replace("\\", "/").rstrip("/")
+    assert plinth_path == assets_dir, (entries["Plinth Finishes"], assets_dir)
+    assert Path(plinth_path).is_dir(), entries["Plinth Finishes"]
+    assert (Path(plinth_path) / "finishes.blend").is_file(), plinth_path
+    assert (Path(plinth_path) / "blender_assets.cats.txt").is_file(), plinth_path
     assert entries["My Finishes"] == str(library.my_finishes_dir()), entries["My Finishes"]
     count = len(prefs)
     assert library.register_asset_libraries() == [], "registering twice must not duplicate"
@@ -147,7 +158,7 @@ def check_registration(module: str) -> None:
     for asset in plinth:
         spec = finishes.FINISH_LIBRARY_BY_ID.get(asset.finish_id)
         assert spec is not None and spec.name == asset.name, (asset.name, asset.finish_id)
-        assert asset.catalog.startswith("Finishes/"), asset.catalog
+        assert asset.catalog.startswith("Materials/"), asset.catalog
         assert asset.kind == library.library_core.KIND_PLINTH
         preview = library.preview_for(asset.key)
         assert preview.valid, f"no preview for {asset.name}"
@@ -187,10 +198,27 @@ def check_registration(module: str) -> None:
     assert time.perf_counter() - started < 1.0
     folders = library.folders_for_tab()
     assert any(
-        folder.library == "Plinth Finishes" and folder.catalog == "Finishes/Plastics"
+        folder.library == "Plinth Finishes" and folder.catalog == "Materials/Plastics"
         for folder in folders
     )
-    print("LIBRARY_REGISTERED", len(plinth), "finishes;", "search", round(elapsed_ms, 2), "ms")
+    # Stage 01b Step B: the Asset Browser lists 66 finishes once - never 132 tiles.
+    assert len({asset.key for asset in plinth}) == 66, len(plinth)
+    assert len({asset.name for asset in plinth}) == 66, len(plinth)
+    assert len({(asset.library, asset.name) for asset in plinth}) == 66, len(plinth)
+    plinth_folders = [folder for folder in folders if folder.library == "Plinth Finishes"]
+    folder_keys = [(folder.library, folder.catalog) for folder in plinth_folders]
+    assert len(set(folder_keys)) == len(folder_keys), folder_keys
+    assert len({folder.catalog for folder in plinth_folders}) == len(plinth_folders), folder_keys
+    print(
+        "LIBRARY_REGISTERED",
+        len(plinth),
+        "finishes;",
+        len(plinth_folders),
+        "folders;",
+        "search",
+        round(elapsed_ms, 2),
+        "ms",
+    )
 
 
 def check_drops(module: str) -> None:
@@ -244,19 +272,24 @@ def check_drops(module: str) -> None:
     ]
     assert duplicates == ["White Gloss Plastic"], duplicates
 
-    # Criterion 2: Shift-drop (linked) replaces the finish on every part using it.
+    # Criterion 2: linked (Drop applies to: Same finish) replaces the finish on every part
+    # using it. Stage 01b Step B takes the mode from the header setting, not modifiers.
     bpy.ops.plinth.drop_finish(asset="plastic_white_gloss", object_name="Part B")
-    assert bpy.ops.plinth.drop_finish(
-        asset="plastic_black_matte", object_name="Part A", mode="linked"
-    ) == {"FINISHED"}
+    _set_drop_mode("linked")
+    assert bpy.ops.plinth.drop_finish(asset="plastic_black_matte", object_name="Part A") == {
+        "FINISHED"
+    }
+    _set_drop_mode("replace")
     assert part_a.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
     assert part_b.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
     assert part_c.data.materials[0].name == "Slot0"
 
-    # Criterion 2: Alt-drop (unique) makes one private copy for that part only.
-    assert bpy.ops.plinth.drop_finish(
-        asset="plastic_red_gloss", object_name="Part B", mode="unique"
-    ) == {"FINISHED"}
+    # Criterion 2: unique (Drop applies to: New copy) makes one private copy for that part.
+    _set_drop_mode("unique")
+    assert bpy.ops.plinth.drop_finish(asset="plastic_red_gloss", object_name="Part B") == {
+        "FINISHED"
+    }
+    _set_drop_mode("replace")
     unique = part_b.data.materials[0]
     assert unique.get("plinth_finish_id") == "plastic_red_gloss"
     assert unique.get("plinth_unique_copy") is True and unique.name != "Red Gloss Plastic"
@@ -307,14 +340,18 @@ def check_asset_shelf_drag(module: str) -> None:
     assert bad_asset is None and bad_source is None, (bad_asset, bad_source)
 
     def shelf_drop(part: str, material: str, mode: str = "replace") -> None:
-        result = bpy.ops.plinth.asset_drag(
-            "EXEC_DEFAULT",
-            asset_library_type="CUSTOM",
-            asset_library_identifier="Plinth Finishes",
-            relative_asset_identifier=f"Material/{material}",
-            object_name=part,
-            mode=mode,
-        )
+        # Stage 01b Step B: the mode is the Library header's Drop applies to setting.
+        _set_drop_mode(mode)
+        try:
+            result = bpy.ops.plinth.asset_drag(
+                "EXEC_DEFAULT",
+                asset_library_type="CUSTOM",
+                asset_library_identifier="Plinth Finishes",
+                relative_asset_identifier=f"Material/{material}",
+                object_name=part,
+            )
+        finally:
+            _set_drop_mode("replace")
         assert result == {"FINISHED"}, (part, material, mode, result)
 
     shelf_drop("Shelf Part A", "White Gloss Plastic")
@@ -328,20 +365,16 @@ def check_asset_shelf_drag(module: str) -> None:
         if material.get("plinth_finish_id") == "plastic_white_gloss"
     ]
     assert repeated == ["White Gloss Plastic"], repeated
-    # Shift (linked) through the Asset Shelf path changes every part sharing the finish.
+    # Linked (Same finish) through the asset-drop path changes every part sharing the finish.
     shelf_drop("Shelf Part A", "Black Matte Plastic", mode="linked")
     assert part_a.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
     assert part_b.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
     depsgraph = bpy.context.evaluated_depsgraph_get()
     evaluated_a = part_a.evaluated_get(depsgraph)
-    assert evaluated_a.material_slots[0].material.get("plinth_finish_id") == (
-        "plastic_black_matte"
-    )
+    assert evaluated_a.material_slots[0].material.get("plinth_finish_id") == ("plastic_black_matte")
     evaluated_b = part_b.evaluated_get(depsgraph)
-    assert evaluated_b.material_slots[0].material.get("plinth_finish_id") == (
-        "plastic_black_matte"
-    )
-    # Alt (unique) through the same path makes a private copy for that part only.
+    assert evaluated_b.material_slots[0].material.get("plinth_finish_id") == ("plastic_black_matte")
+    # Unique (New copy) through the same path makes a private copy for that part only.
     shelf_drop("Shelf Part A", "Red Gloss Plastic", mode="unique")
     unique = part_a.data.materials[0]
     assert unique.get("plinth_finish_id") == "plastic_red_gloss"
@@ -358,7 +391,143 @@ def check_asset_shelf_drag(module: str) -> None:
     assert part_b.data.materials[0].get("plinth_finish_id") == "plastic_red_gloss"
     print(
         "LIBRARY_SHELF_DRAG_OK",
-        "replace/linked/unique via plinth.asset_drag",
+        "replace/linked/unique via wm.plinth_ui.drop_mode + plinth.asset_drag",
+        unique.name,
+    )
+
+
+def check_native_drops(module: str) -> None:
+    """Stage 01b Step B: Blender's native drop is finished by the drop adapter.
+
+    A native material drop appends the asset and puts it on the slot; the adapter then applies
+    the Library header's Drop applies to setting (replace / linked / unique) and locks the
+    part. A native Lighting preset collection drop becomes ``apply_studio_preset``.
+    """
+    adapter = _sub(module, "ui.drop_adapter")
+    library = _sub(module, "ui.library")
+    lighting_builder = _sub(module, "ui.lighting_builder")
+    lighting_core = _sub(module, "core.lighting")
+    _set_drop_mode("replace")
+    _clean_scene()
+    base = bpy.data.materials.new("Native Base")
+    part_a = _cube("Native Part A", (0.0, 0.0, 0.0), [base])
+    part_b = _cube("Native Part B", (3.0, 0.0, 0.0), [base])
+    adapter.sync_snapshot(bpy.context)
+    assert adapter.adopt_native_drops(bpy.context, force=True) == {
+        "materials": [],
+        "presets": [],
+    }
+
+    def native_material_drop(part, material_name: str) -> None:
+        material = library.ensure_asset_material("Plinth Finishes", material_name)
+        assert material is not None
+        part.data.materials[0] = material
+        part.data.update_tag()
+        part.update_tag()
+        bpy.context.view_layer.update()
+
+    # replace: the finish lands on the dropped-on part only and locks it.
+    native_material_drop(part_a, "White Gloss Plastic")
+    summary = adapter.adopt_native_drops(bpy.context, force=True)
+    assert len(summary["materials"]) == 1 and summary["presets"] == [], summary
+    entry = summary["materials"][0]
+    assert entry["mode"] == "replace" and entry["drop_mode"] == "replace", entry
+    assert entry["native"] is True and entry["target_part"] == "Native Part A", entry
+    assert part_a.data.materials[0].get("plinth_finish_id") == "plastic_white_gloss"
+    assert part_b.data.materials[0] == base
+    assert part_a.get("plinth_finish_locked") is True
+    assert not part_b.get("plinth_finish_locked")
+    # The adapter finished the drop once; the next depsgraph tick has nothing left to do.
+    assert adapter.adopt_native_drops(bpy.context, force=True) == {
+        "materials": [],
+        "presets": [],
+    }
+
+    # linked (Drop applies to: Same finish): a native drop of Black Matte on Part A replaces
+    # the finish on every part that used White Gloss Plastic (Part A and Part B).
+    native_material_drop(part_b, "White Gloss Plastic")
+    plain = adapter.adopt_native_drops(bpy.context, force=True)
+    assert len(plain["materials"]) == 1, plain
+    assert part_a.data.materials[0].get("plinth_finish_id") == "plastic_white_gloss"
+    assert part_b.data.materials[0].get("plinth_finish_id") == "plastic_white_gloss"
+    _set_drop_mode("linked")
+    try:
+        native_material_drop(part_a, "Black Matte Plastic")
+        summary = adapter.adopt_native_drops(bpy.context, force=True)
+    finally:
+        _set_drop_mode("replace")
+    assert len(summary["materials"]) == 1, summary
+    entry = summary["materials"][0]
+    assert entry["mode"] == "linked" and entry["drop_mode"] == "linked", entry
+    assert sorted(item["part"] for item in entry["changed"]) == [
+        "Native Part A",
+        "Native Part B",
+    ], entry
+    for part in (part_a, part_b):
+        assert part.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
+        assert part.get("plinth_finish_locked") is True, part.name
+
+    # unique (Drop applies to: New copy): a private copy for the dropped-on part only.
+    _set_drop_mode("unique")
+    try:
+        native_material_drop(part_b, "Red Gloss Plastic")
+        summary = adapter.adopt_native_drops(bpy.context, force=True)
+    finally:
+        _set_drop_mode("replace")
+    assert len(summary["materials"]) == 1, summary
+    entry = summary["materials"][0]
+    assert entry["mode"] == "unique" and entry["drop_mode"] == "unique", entry
+    unique = part_b.data.materials[0]
+    assert unique.get("plinth_finish_id") == "plastic_red_gloss"
+    assert unique.get("plinth_unique_copy") is True and unique.name != "Red Gloss Plastic"
+    assert part_a.data.materials[0].get("plinth_finish_id") == "plastic_black_matte"
+    copies = [m.name for m in bpy.data.materials if m.get("plinth_unique_copy")]
+    assert copies == [unique.name], copies
+
+    # A native Lighting preset collection drop becomes apply_studio_preset: the appended
+    # collection is removed and the rig, ground and world of that preset are built.
+    scene = bpy.context.scene
+    lighting_blend = Path(library.plinth_library_dir()) / "lighting.blend"
+    preset = lighting_core.preset("soft_grey")
+    with bpy.data.libraries.load(str(lighting_blend), assets_only=True) as (src, dst):
+        names = [name for name in src.collections if name == "Soft grey"]
+        assert names == ["Soft grey"], list(src.collections)
+        dst.collections = list(names)
+    dropped_collection = dst.collections[0]
+    assert dropped_collection is not None
+    scene.collection.children.link(dropped_collection)
+    bpy.context.view_layer.update()
+    summary = adapter.adopt_native_drops(bpy.context, force=True)
+    assert summary["presets"] == [{"preset_id": "soft_grey", "applied": True}], summary
+    assert summary["materials"] == [], summary
+    # The raw appended collection was thrown away: its unconfigured ground is gone, the scene
+    # holds exactly one preset rig collection and the objects were re-made by the preset.
+    assert bpy.data.objects.get("Ground – Soft grey") is None, sorted(
+        obj.name for obj in bpy.data.objects
+    )
+    rigs = [c for c in bpy.data.collections if c.get("plinth_preset_id") == "soft_grey"]
+    assert [c.name for c in rigs] == ["Soft grey"], [c.name for c in bpy.data.collections]
+    studio = bpy.data.collections.get("Studio")
+    assert studio is not None, [c.name for c in bpy.data.collections]
+    assert studio.name in scene.collection.children, list(scene.collection.children.keys())
+    assert rigs[0].name in studio.children, list(studio.children.keys())
+    softboxes = lighting_builder.softbox_objects(scene)
+    assert len(softboxes) == len(preset.softboxes), [obj.name for obj in softboxes]
+    assert sorted(obj.name for obj in softboxes) == sorted(
+        f"Softbox {spec.label}" for spec in preset.softboxes
+    ), [obj.name for obj in softboxes]
+    for obj in softboxes:
+        assert str(obj.get("plinth_preset_id", "")) == "soft_grey", (obj.name, obj.keys())
+    ground = bpy.data.objects.get(lighting_builder.GROUND_OBJECT_NAME)
+    assert ground is not None and ground.get("plinth_preset_id") == "soft_grey"
+    assert scene.world is not None and f" {preset.name}" in scene.world.name, scene.world.name
+    assert adapter.adopt_native_drops(bpy.context, force=True) == {
+        "materials": [],
+        "presets": [],
+    }
+    print(
+        "LIBRARY_NATIVE_DROPS_OK",
+        "replace/linked/unique material drops + soft_grey preset collection",
         unique.name,
     )
 
@@ -673,6 +842,7 @@ def main() -> int:
     check_registration(module)
     check_drops(module)
     check_asset_shelf_drag(module)
+    check_native_drops(module)
     check_rules(module)
     check_foreign_library(module)
     check_my_finishes(module)

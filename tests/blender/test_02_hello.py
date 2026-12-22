@@ -23,12 +23,7 @@ def test_hello_operator_is_undoable_and_registered() -> None:
     assert rna.identifier == "PLINTH_OT_hello"
 
 
-def test_hello_panel_is_an_n_panel_in_plinth_category() -> None:
-    panel = bpy.types.PLINTH_PT_hello
-    assert issubclass(panel, bpy.types.Panel)
-    assert panel.bl_idname == "PLINTH_PT_hello"
-    assert panel.bl_space_type == "VIEW_3D"
-    assert panel.bl_region_type == "UI"
-    assert panel.bl_category == "Plinth"
-    assert "Plinth" in panel.bl_label
-    assert callable(panel.draw)
+def test_placeholder_n_panel_is_removed() -> None:
+    """Stage 01b Step A: PLINTH_PT_hello (the "Plinth" sidebar tab) is gone."""
+    assert not hasattr(bpy.types, "PLINTH_PT_hello")
+    assert "PLINTH_PT_hello" not in dir(bpy.types)

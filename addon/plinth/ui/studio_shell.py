@@ -13,7 +13,17 @@ import bpy
 
 from ..core import compat as compat_core
 from ..core import studio as studio_core
-from . import defaults, finish_inspector, studio_draw, theme
+from . import (
+    defaults,
+    draw_hooks,
+    finish_inspector,
+    panel_whitelist,
+    screen_contract,
+    studio_draw,
+    surround,
+)
+
+# Colours for the Stage 01 navigation Gizmo (kept until Step D replaces it with Blender's).
 
 _OVERRIDE = None
 _TEMPLATE_ACTIVE = False
@@ -28,25 +38,36 @@ _PREF_SNAPSHOT: list[tuple[Any, str, Any]] = []
 _EXIT_HANDLER = None
 
 
+def _layout_pref_overrides() -> list[tuple[str, str, Any]]:
+    """Preferences kept inside Studio only: (group, attribute, Studio value)."""
+    return [
+        ("view", "show_view_name", False),
+        ("view", "show_object_info", False),
+        ("apps", "show_regions_visibility_toggle", False),
+        ("apps", "show_corner_split", False),
+        ("system", "use_region_overlap", True),
+    ]
+
+
 def _suppress_viewport_info() -> None:
-    """Temporarily hide viewport name and selected-object text; the sample line stays."""
+    """Apply Studio-only viewport and layout preferences; snapshot originals once."""
     global _EXIT_HANDLER
     if _PREF_SNAPSHOT:
         return
-    try:
-        view = bpy.context.preferences.view
-    except Exception:  # noqa: BLE001
-        return
-    for attr in ("show_view_name", "show_object_info"):
-        if hasattr(view, attr):
-            try:
-                _PREF_SNAPSHOT.append((view, attr, getattr(view, attr)))
-                setattr(view, attr, False)
-            except Exception:  # noqa: BLE001
-                pass
+    prefs = bpy.context.preferences
+    for group, attr, value in _layout_pref_overrides():
+        owner = getattr(prefs, group, None)
+        if owner is None or not hasattr(owner, attr):
+            continue
+        try:
+            _PREF_SNAPSHOT.append((owner, attr, getattr(owner, attr)))
+            setattr(owner, attr, value)
+        except Exception:  # noqa: BLE001
+            pass
     if _PREF_SNAPSHOT and _EXIT_HANDLER is None:
         try:
-            bpy.app.handlers.exit_pre.append(_exit_pre_handler)
+            if _exit_pre_handler not in bpy.app.handlers.exit_pre:
+                bpy.app.handlers.exit_pre.append(_exit_pre_handler)
             _EXIT_HANDLER = _exit_pre_handler
         except Exception:  # noqa: BLE001
             _EXIT_HANDLER = None
@@ -72,6 +93,24 @@ def _restore_viewport_info() -> None:
 @bpy.app.handlers.persistent
 def _exit_pre_handler(_dummy) -> None:
     _restore_viewport_info()
+    surround.restore()
+
+
+@bpy.app.handlers.persistent
+def _exit_teardown_handler(_dummy) -> None:
+    """Restore Blender's stock panels/headers on exit before bundled add-ons unregister.
+
+    While Studio is active ``bl_app_override`` unregisters the stock Properties panels (the
+    whitelist filter) and the studio classes are unregistered. Blender does not call an app
+    template's unregister() on quit in headless runs, so the bundled Cycles add-on's
+    ``unregister`` would fail on its own missing ``RENDER_PT_context`` class. Tearing the
+    Studio override down at ``exit_pre`` puts every class back first.
+    """
+    try:
+        _teardown_studio_ui()
+    except Exception:  # noqa: BLE001 - never block Blender exit
+        pass
+
 
 
 def is_studio_mode() -> bool:
@@ -153,55 +192,6 @@ def _ensure_studio_workspace() -> bool:
     except Exception:  # noqa: BLE001
         pass
     return bpy.data.workspaces.get(studio_core.STUDIO_NAME) is not None
-
-
-class PLINTH_GGT_navigation(bpy.types.GizmoGroup):
-    """Bottom-right viewport zoom in/out and frame-all buttons."""
-
-    bl_idname = "PLINTH_GGT_navigation"
-    bl_label = "Plinth Navigation"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "WINDOW"
-    bl_options = {"PERSISTENT", "SCALE"}
-
-    @classmethod
-    def poll(cls, context):
-        try:
-            role = studio_draw.area_role(context.screen, context.area)
-        except Exception:  # noqa: BLE001
-            return False
-        return role == studio_core.ROLE_CENTER
-
-    def _make_button(self, operator_id: str, icon: str):
-        gizmo = self.gizmos.new("GIZMO_GT_button_2d")
-        gizmo.target_set_operator(operator_id)
-        gizmo.icon = icon
-        gizmo.draw_options = {"BACKDROP", "OUTLINE"}
-        gizmo.color = theme.GIZMO_COLOR[:3]
-        gizmo.alpha = theme.GIZMO_ALPHA
-        gizmo.backdrop_fill_alpha = theme.GIZMO_BACKDROP_FILL_ALPHA
-        gizmo.color_highlight = theme.GIZMO_COLOR_HIGHLIGHT[:3]
-        gizmo.alpha_highlight = theme.GIZMO_ALPHA_HIGHLIGHT
-        gizmo.use_tooltip = True
-        gizmo.line_width = theme.GIZMO_LINE_WIDTH
-        gizmo.scale_basis = theme.GIZMO_SCALE_BASIS
-        return gizmo
-
-    def setup(self, context):
-        self.zoom_in = self._make_button("plinth.zoom_in", "ZOOM_IN")
-        self.zoom_out = self._make_button("plinth.zoom_out", "ZOOM_OUT")
-        self.frame_all = self._make_button("plinth.frame_all", "HOME")
-
-    def draw_prepare(self, context):
-        region = context.region
-        if region is None:
-            return
-        x = max(28.0, region.width - 28.0)
-        y = 34.0
-        for gizmo in (self.zoom_out, self.zoom_in, self.frame_all):
-            gizmo.matrix_basis[0][3] = x
-            gizmo.matrix_basis[1][3] = y
-            y += 36.0
 
 
 class PLINTH_MT_app(bpy.types.Menu):
@@ -327,10 +317,148 @@ class PLINTH_HT_view3d_header(bpy.types.Header):
 _UISTUDIO_CLASSES: tuple[type[Any], ...] = (
     PLINTH_MT_app,
     PLINTH_MT_project,
-    PLINTH_GGT_navigation,
 )
 
 _PATCHED_HEADERS: list[tuple[type, Any]] = []
+
+
+# Blender's own whitelisted Properties panels, relabelled / ordered while Studio is active.
+# Blender copies ``bl_label`` and ``bl_order`` into the C panel type when a class is
+# registered, so an already-registered stock panel is unregistered and registered again with
+# the Studio values (and restored the same way on teardown). ``bl_order``: Plinth's own
+# panels are 0, the Scene tab's Blender panels are 10 (Position) and 20 (Visibility), the
+# Camera tab's are 10..50 (Lens, DOF + Aperture, Camera, Safe areas, Stereoscopy) and the
+# Camera tab's "Position and orientation" is 100.
+_STOCK_PANEL_TUNING: tuple[tuple[str, str | None, int], ...] = (
+    ("OBJECT_PT_transform", "Position", 10),
+    ("OBJECT_PT_visibility", None, 20),
+    ("DATA_PT_lens", None, 10),
+    ("DATA_PT_camera_dof", None, 20),
+    ("DATA_PT_camera_dof_aperture", None, 21),
+    ("CYCLES_CAMERA_PT_dof", None, 20),
+    ("CYCLES_CAMERA_PT_dof_aperture", None, 21),
+    ("DATA_PT_camera", None, 30),
+    ("DATA_PT_camera_safe_areas", None, 40),
+    ("DATA_PT_camera_stereoscopy", None, 50),
+    # Environment tab: Plinth Environments (0) and Settings (10), then Blender's World
+    # Surface (20) and Settings (30).
+    ("CYCLES_WORLD_PT_surface", None, 20),
+    ("CYCLES_WORLD_PT_settings", None, 30),
+    # Lighting tab: Plinth Studio (0), Lights (10) and LightMix (20), then Blender's Light
+    # Paths (30) and sub-panels (31-34), then Sampling (40).
+    ("CYCLES_RENDER_PT_light_paths", None, 30),
+    ("CYCLES_RENDER_PT_light_paths_max_bounces", None, 31),
+    ("CYCLES_RENDER_PT_light_paths_clamping", None, 32),
+    ("CYCLES_RENDER_PT_light_paths_caustics", None, 33),
+    ("CYCLES_RENDER_PT_light_paths_fast_gi", None, 34),
+    ("CYCLES_RENDER_PT_sampling", None, 40),
+    # Image tab: Blender's Format (10), Plinth Tone mapping (20) and Region render (30),
+    # then Blender's Output (40).
+    ("RENDER_PT_format", None, 10),
+    ("RENDER_PT_output", None, 40),
+)
+
+# (original registration index, class, original bl_label, had bl_order, original bl_order)
+_RETUNED_PANELS: list[tuple[int, Any, str, bool, Any]] = []
+
+
+def _registered_panel_order() -> dict[Any, int]:
+    """Registration order of the registered Panel classes (the Properties draw order tie)."""
+    try:
+        import bl_app_override
+    except Exception:  # noqa: BLE001
+        return {}
+    order: dict[Any, int] = {}
+    try:
+        for index, cls in enumerate(bl_app_override.class_filter(bpy.types.Panel)):
+            order.setdefault(cls, index)
+    except Exception:  # noqa: BLE001
+        return {}
+    return order
+
+
+def _retune_stock_panels() -> None:
+    """Show ``OBJECT_PT_transform`` as "Position" and order Blender's panels in Studio."""
+    if _RETUNED_PANELS:
+        return
+    order = _registered_panel_order()
+    entries: list[tuple[int, Any, str | None, int, str, bool, Any, bool]] = []
+    for name, label, panel_order in _STOCK_PANEL_TUNING:
+        cls = getattr(bpy.types, name, None)
+        if cls is None or not getattr(cls, "is_registered", False):
+            continue
+        entries.append(
+            (
+                order.get(cls, 1 << 30),
+                cls,
+                label,
+                panel_order,
+                str(getattr(cls, "bl_label", "") or ""),
+                "bl_order" in cls.__dict__,
+                cls.__dict__.get("bl_order"),
+                True,
+            )
+        )
+    if not entries:
+        return
+    entries.sort(key=lambda item: item[0])
+    # Unregister children before parents, then register parents before children.
+    for entry in reversed(entries):
+        try:
+            bpy.utils.unregister_class(entry[1])
+        except Exception:  # noqa: BLE001
+            pass
+    for index, cls, label, panel_order, original_label, had_order, original_order, _was in entries:
+        try:
+            if label is not None:
+                cls.bl_label = label
+            cls.bl_order = int(panel_order)
+            bpy.utils.register_class(cls)
+            _RETUNED_PANELS.append((index, cls, original_label, had_order, original_order))
+        except Exception:  # noqa: BLE001
+            # Never leave a stock panel unregistered: put the original back.
+            try:
+                cls.bl_label = original_label
+                if had_order:
+                    cls.bl_order = original_order
+                else:
+                    try:
+                        delattr(cls, "bl_order")
+                    except AttributeError:
+                        pass
+                bpy.utils.register_class(cls)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _restore_stock_panels() -> None:
+    """Put Blender's stock panel labels and orders back, in their original order."""
+    if not _RETUNED_PANELS:
+        return
+    entries = sorted(_RETUNED_PANELS, key=lambda item: item[0])
+    _RETUNED_PANELS.clear()
+    for _index, cls, _label, _had, _order in reversed(entries):
+        try:
+            if getattr(cls, "is_registered", False):
+                bpy.utils.unregister_class(cls)
+        except Exception:  # noqa: BLE001
+            pass
+    for _index, cls, original_label, had_order, original_order in entries:
+        try:
+            cls.bl_label = original_label
+            if had_order:
+                cls.bl_order = original_order
+            else:
+                try:
+                    delattr(cls, "bl_order")
+                except AttributeError:
+                    pass
+            bpy.utils.register_class(cls)
+        except Exception:  # noqa: BLE001
+            try:
+                bpy.utils.register_class(cls)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def _patch_stock_headers() -> None:
@@ -359,6 +487,21 @@ def _patch_stock_headers() -> None:
             continue
         _PATCHED_HEADERS.append((cls, cls.draw))
         cls.draw = PLINTH_HT_view3d_header.draw
+    # The Library (Asset Browser) header: the one-row Plinth Library header while Studio is
+    # active and the space browses assets, the stock header everywhere else (spec §2.1).
+    from . import asset_browser
+
+    for cls in bl_app_override.class_filter(bpy.types.Header, bl_space_type="FILE_BROWSER"):
+        if cls.__name__.startswith("PLINTH_"):
+            continue
+        _PATCHED_HEADERS.append((cls, cls.draw))
+        cls.draw = asset_browser.make_filebrowser_header_draw(cls.draw)
+    # The Asset Browser's Display popover holds the "Drop applies to" setting in Studio
+    # (the stock panel draws everywhere else, and in plain Blender).
+    display_panel = getattr(bpy.types, "FILEBROWSER_PT_display", None)
+    if display_panel is not None:
+        _PATCHED_HEADERS.append((display_panel, display_panel.draw))
+        display_panel.draw = asset_browser.make_filebrowser_display_draw(display_panel.draw)
 
 
 def _restore_stock_headers() -> None:
@@ -386,19 +529,9 @@ def _apply_space_studio(space, *, rendered: bool) -> None:
                 region_3d.view_perspective = "CAMERA"
         except (AttributeError, TypeError):
             pass
-    for flag in (
-        "show_region_header",
-        "show_region_tool_header",
-        "show_region_toolbar",
-        "show_region_ui",
-        "show_region_asset_shelf",
-        "show_region_hud",
-    ):
-        if hasattr(space, flag):
-            try:
-                setattr(space, flag, False)
-            except (AttributeError, TypeError):
-                pass
+    # Region visibility flags (header, HUD, tool shelf, sidebar, asset shelf) are owned by
+    # screen_contract.apply: show_region_hud crashes without a window context in headless
+    # runs and show_region_asset_shelf is only safely toggled by Blender's region operator.
     overlay = getattr(space, "overlay", None)
     if overlay is not None:
         overlay.show_overlays = bool(rendered)
@@ -418,7 +551,6 @@ def _apply_space_studio(space, *, rendered: bool) -> None:
                 "show_relationship_lines",
                 "show_cursor",
                 "show_camera_guides",
-                "show_camera_passepartout",
                 "show_extras",
                 "show_light_colors",
                 "show_bones",
@@ -441,7 +573,6 @@ def _apply_space_studio(space, *, rendered: bool) -> None:
     space.show_gizmo = bool(rendered)
     if rendered:
         for flag in (
-            "show_gizmo_navigate",
             "show_gizmo_context",
             "show_gizmo_tool",
             "show_gizmo_modifier",
@@ -489,6 +620,8 @@ def _apply_space_blender(space) -> None:
 
 def _role_for_areas(screen) -> list[str | None]:
     areas = studio_draw.viewport_areas(screen)
+    if len(areas) == 1:
+        return [studio_core.ROLE_CENTER]
     rects = [(area.x, area.y, area.width, area.height) for area in areas]
     roles = studio_core.assign_viewport_roles(rects)
     if len(areas) == 4 and any(rect[2] <= 0 or rect[3] <= 0 for rect in rects):
@@ -514,6 +647,61 @@ def _studio_screens() -> list:
     except Exception:  # noqa: BLE001
         pass
     return []
+
+
+# Layout-spec §2.4 / §3 rule 5: other add-ons stay out of Plinth workspaces.
+PLINTH_WORKSPACE_NAMES: tuple[str, ...] = (studio_core.STUDIO_NAME,)
+# Real owner ids in Blender 5.2.2: the extension module id (bl_ext.user_default.plinth)
+# and the bundled Cycles add-on ('cycles').
+CYCLES_OWNER_ID = "cycles"
+
+
+def plinth_owner_id() -> str:
+    """Plinth's own add-on module id as used by workspace owner filtering in Blender 5.2."""
+    try:
+        for name in bpy.context.preferences.addons.keys():
+            if name == "plinth" or name.endswith(".plinth"):
+                return str(name)
+    except Exception:  # noqa: BLE001
+        pass
+    package = str(__package__ or "plinth.ui")
+    return package.rsplit(".", 1)[0] if "." in package else "plinth"
+
+
+def workspace_owner_ids() -> tuple[str, ...]:
+    """Owner ids a Plinth workspace allows: Plinth itself and Cycles."""
+    return (plinth_owner_id(), CYCLES_OWNER_ID)
+
+
+def _plinth_workspaces() -> list:
+    """Existing Plinth workspaces; empty during template activation's restricted context."""
+    try:
+        data = bpy.data.workspaces
+    except Exception:  # noqa: BLE001
+        return []
+    workspaces: list = []
+    for name in PLINTH_WORKSPACE_NAMES:
+        try:
+            item = data.get(name)
+        except Exception:  # noqa: BLE001
+            item = None
+        if item is not None:
+            workspaces.append(item)
+    return workspaces
+
+
+def apply_workspace_owner_filter(workspace=None) -> None:
+    """Set ``use_filter_by_owner`` and the Plinth/Cycles owner ids (idempotent)."""
+    workspaces = [workspace] if workspace is not None else _plinth_workspaces()
+    for item in workspaces:
+        try:
+            existing = {str(owner.name) for owner in item.owner_ids}
+            for owner_id in workspace_owner_ids():
+                if owner_id not in existing:
+                    item.owner_ids.new(owner_id)
+            item.use_filter_by_owner = True
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _window_screens() -> list[tuple[Any, Any]]:
@@ -594,6 +782,7 @@ def apply_studio_viewports(context=None) -> None:
 def apply_blender_viewports(context=None) -> None:
     """Restore stock Blender viewport chrome for the Open in Blender session mode."""
     _restore_viewport_info()
+    surround.restore()
     studio_screens = _studio_screens()
     for window, screen in _window_screens():
         if studio_screens and screen not in studio_screens:
@@ -643,7 +832,7 @@ def _setup_override() -> None:
     from bl_app_override.helpers import AppOverrideState
 
     class _StudioOverrideState(AppOverrideState):
-        class_ignore = None
+        class_ignore = staticmethod(panel_whitelist.ignored_panel_classes)
         ui_ignore_classes = staticmethod(_ui_classes_to_filter)
         ui_ignore_operator = staticmethod(_ignore_any)
         ui_ignore_menu = staticmethod(_ignore_any)
@@ -696,24 +885,6 @@ def _unregister_studio_classes() -> None:
         _REGISTERED_STUDIO_CLASSES.discard(cls)
 
 
-def _register_draw() -> None:
-    global _DRAW_HANDLE
-    if _DRAW_HANDLE is None:
-        _DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(
-            studio_draw.draw_studio_overlay, (), "WINDOW", "POST_PIXEL"
-        )
-
-
-def _unregister_draw() -> None:
-    global _DRAW_HANDLE
-    if _DRAW_HANDLE is not None:
-        try:
-            bpy.types.SpaceView3D.draw_handler_remove(_DRAW_HANDLE, "WINDOW")
-        except Exception:  # noqa: BLE001
-            pass
-        _DRAW_HANDLE = None
-
-
 def _register_keymaps() -> None:
     global _KEYMAP, _KEYMAP_ITEMS
     if _KEYMAP is not None:
@@ -737,10 +908,17 @@ def _register_keymaps() -> None:
             keymap.keymap_items.new(
                 "plinth.light_scroll_size_down", "WHEELDOWNMOUSE", "PRESS", ctrl=True
             ),
-            # Keep mode switching, the toolbar and the N-panel hidden while in Studio.
+            # Keep mode switching, the toolbar, the N-panel and the region toggles hidden
+            # while in Studio. Ctrl-Space (maximise area) stays available.
             keymap.keymap_items.new("plinth.studio_locked", "TAB", "PRESS"),
             keymap.keymap_items.new("plinth.studio_locked", "N", "PRESS"),
             keymap.keymap_items.new("plinth.studio_locked", "T", "PRESS"),
+            keymap.keymap_items.new(
+                "plinth.studio_locked", "RIGHT_BRACKET", "PRESS", ctrl=True
+            ),
+            keymap.keymap_items.new(
+                "plinth.studio_locked", "SPACE", "PRESS", ctrl=True, alt=True
+            ),
         ]
         _KEYMAP = keymap
         _KEYMAP_ITEMS = items
@@ -779,24 +957,20 @@ def _menu_back_to_studio(self, context) -> None:
 
 def _append_stock_menu() -> None:
     global _MENU_FUNC
-    if _MENU_FUNC is not None:
+    if _MENU_FUNC is not None and draw_hooks.is_attached(
+        bpy.types.TOPBAR_MT_window, _MENU_FUNC
+    ):
         return
-    try:
-        bpy.types.TOPBAR_MT_window.append(_menu_back_to_studio)
+    if draw_hooks.append_draw(bpy.types.TOPBAR_MT_window, _menu_back_to_studio):
         _MENU_FUNC = _menu_back_to_studio
-    except Exception:  # noqa: BLE001
-        _MENU_FUNC = None
 
 
 def _remove_stock_menu() -> None:
     global _MENU_FUNC
-    if _MENU_FUNC is None:
-        return
-    try:
-        bpy.types.TOPBAR_MT_window.remove(_MENU_FUNC)
-    except Exception:  # noqa: BLE001
-        pass
+    func = _MENU_FUNC
     _MENU_FUNC = None
+    if func is not None:
+        draw_hooks.remove_draw(bpy.types.TOPBAR_MT_window, func)
 
 
 @bpy.app.handlers.persistent
@@ -838,16 +1012,32 @@ def apply_active_scene_defaults() -> None:
             pass
 
 
+def _ensure_exit_teardown_handler() -> None:
+    try:
+        if _exit_teardown_handler not in bpy.app.handlers.exit_pre:
+            bpy.app.handlers.exit_pre.append(_exit_teardown_handler)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _setup_studio_ui() -> None:
     _setup_override()
     _patch_stock_headers()
+    _retune_stock_panels()
     _register_studio_classes()
-    _register_draw()
     _register_keymaps()
+    _ensure_exit_teardown_handler()
+    # Step C item 2: the finish right-click entries live only while Studio is active.
+    from . import finish_menus
+
+    finish_menus.attach()
 
 
 def _teardown_studio_ui() -> None:
-    _unregister_draw()
+    from . import finish_menus
+
+    finish_menus.detach()
+    _restore_stock_panels()
     _unregister_keymaps()
     _unregister_studio_classes()
     _restore_stock_headers()
@@ -901,6 +1091,7 @@ def _activate_active_window() -> None:
         return
     _ensure_load_handler()
     _register_keymaps()
+    apply_workspace_owner_filter()
     if _is_template_startup_file():
         # Only the generated Studio startup gets the Stage 01 live-render defaults applied at
         # load time. Opened stock and Plinth projects keep their own render/world settings.
@@ -911,13 +1102,14 @@ def _activate_active_window() -> None:
     # A Shader Editor dock opened by Open graph turns back into its Studio viewport.
     finish_inspector.restore_studio_areas()
     apply_studio_viewports()
+    for studio_screen in _studio_screens():
+        screen_contract.apply(studio_screen)
     try:
         for screen in _all_screens():
             for area in screen.areas:
                 area.tag_redraw()
     except Exception:  # noqa: BLE001
         pass
-    finish_inspector.register_studio_input()
 
 
 def activate_active_window() -> None:
@@ -957,6 +1149,7 @@ def register_template_ui() -> None:
     _setup_studio_ui()
     _append_stock_menu()
     _ensure_load_handler()
+    apply_workspace_owner_filter()
     _schedule_activation()
 
 
@@ -966,6 +1159,7 @@ def unregister_template_ui() -> None:
     _TEMPLATE_ACTIVE = False
     _STUDIO_MODE = False
     _TIMER_PENDING = False
+    surround.restore()
     _remove_stock_menu()
     try:
         if _LOAD_HANDLER is not None and _LOAD_HANDLER in bpy.app.handlers.load_post:
@@ -973,6 +1167,10 @@ def unregister_template_ui() -> None:
     except Exception:  # noqa: BLE001
         pass
     _restore_viewport_info()
+    try:
+        screen_contract.restore_stock_region_flags()
+    except Exception:  # noqa: BLE001
+        pass
     try:
         _teardown_studio_ui()
     finally:
@@ -995,11 +1193,16 @@ def set_studio_mode(active: bool, context=None) -> None:
         _STUDIO_MODE = True
         _setup_studio_ui()
         _append_stock_menu()
+        apply_workspace_owner_filter()
         _activate_active_window()
     else:
         if not _TEMPLATE_ACTIVE or not _STUDIO_MODE:
             return
         _STUDIO_MODE = False
+        try:
+            screen_contract.restore_stock_region_flags()
+        except Exception:  # noqa: BLE001
+            pass
         _teardown_studio_ui()
         apply_blender_viewports(context)
         try:

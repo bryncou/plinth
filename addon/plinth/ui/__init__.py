@@ -15,19 +15,31 @@ import bpy
 from . import (
     camera_inspector,
     camera_ops,
+    asset_browser,
+    camera_tab,
+    drop_adapter,
     drops,
+    environment_tab,
     file_compat,
     file_ops,
     finish_inspector,
+    finish_menus,
     finish_rules,
     image_rig,
+    image_tab,
     import_ops,
     library,
     lighting_inspector,
     lighting_ops,
+    lighting_tab,
+    material_tab,
     plinth_props,
     preferences,
     rounded_edges,
+    project_tabs,
+    scene_tab,
+    screen_contract,
+    surround,
 )
 from .studio_ops import studio_operator_classes
 
@@ -45,34 +57,24 @@ class PLINTH_OT_hello(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class PLINTH_PT_hello(bpy.types.Panel):
-    """Placeholder N-panel proving that a panel registers."""
-
-    bl_label = "Plinth"
-    bl_idname = "PLINTH_PT_hello"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Plinth"
-
-    def draw(self, context):
-        self.layout.operator(PLINTH_OT_hello.bl_idname)
-
-
 classes: tuple[type[Any], ...] = (
     PLINTH_OT_hello,
-    PLINTH_PT_hello,
+    *asset_browser.asset_browser_operator_classes,
+    *asset_browser.asset_browser_panel_classes,
     *studio_operator_classes,
     *lighting_ops.lighting_operator_classes,
     *image_rig.image_operator_classes,
     *rounded_edges.rounded_edges_operator_classes,
     *camera_ops.camera_operator_classes,
     *finish_inspector.inspector_operator_classes,
+    *finish_menus.finish_menu_operator_classes,
     *finish_rules.finish_rules_operator_classes,
     *drops.drops_operator_classes,
     *library.asset_shelf_classes,
     *file_ops.file_operator_classes,
     *import_ops.import_operator_classes,
     *preferences.preferences_classes,
+    *surround.surround_classes,
 )
 
 
@@ -89,16 +91,35 @@ def register() -> None:
     library.register_asset_libraries()
     library.invalidate_index()
     drops.register_keymaps()
+    drop_adapter.register()
     lighting_ops.register()
     lighting_inspector.register()
     camera_ops.register()
     camera_inspector.register()
+    material_tab.register()
+    camera_tab.register()
+    scene_tab.register()
+    environment_tab.register()
+    lighting_tab.register()
+    image_tab.register()
+    project_tabs.register()
+    screen_contract.register()
 
 
 def unregister() -> None:
     """Unregister UI classes and restore stock Blender UI if Studio is active."""
     import sys
 
+    screen_contract.unregister()
+    finish_menus.detach()
+    drop_adapter.unregister()
+    project_tabs.unregister()
+    scene_tab.unregister()
+    camera_tab.unregister()
+    material_tab.unregister()
+    environment_tab.unregister()
+    lighting_tab.unregister()
+    image_tab.unregister()
     drops.unregister_keymaps()
     library.unregister_asset_libraries()
     library.invalidate_index()

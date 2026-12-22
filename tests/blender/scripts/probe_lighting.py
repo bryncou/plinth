@@ -207,7 +207,15 @@ def check_assets(module_name: str, core, builder) -> None:
         width, height = _png_size(thumb)
         assert width >= 128 and height >= 128, (preset.id, width, height)
     libraries = [lib.name for lib in bpy.context.preferences.filepaths.asset_libraries]
-    assert builder.ASSET_LIBRARY_NAME in libraries, libraries
+    library_dirs = {
+        Path(bpy.path.abspath(lib.path)).resolve()
+        for lib in bpy.context.preferences.filepaths.asset_libraries
+    }
+    # Stage 01b Step B: one Plinth asset library (the bundled assets/ folder, shown as
+    # "Plinth Finishes") holds the finishes and the Lighting presets. A separate
+    # "Plinth Lighting" entry would list the same folder twice in the Asset Browser.
+    assert library.parent.resolve() in library_dirs, (libraries, sorted(map(str, library_dirs)))
+    assert builder.ASSET_LIBRARY_NAME not in libraries, libraries
     METRICS["assets"] = {
         "presets": len(core.PRESETS),
         "collection_assets": len(core.PRESETS),
@@ -358,6 +366,41 @@ def check_apply_scale_undo(core, builder) -> None:
         assert ids == {"clean_white"} and len(snap["boxes"]) == 3, ids
         undo = "restored-clean-white"
     METRICS["undo"] = undo
+
+
+def check_preset_ground_once(core, builder) -> None:
+    """Applying a studio preset twice never leaves a second Ground in the Outliner.
+
+    The appended preset collection already holds its Ground; linking that same Ground into
+    the scene root as well showed it twice (rig collection + scene root). Each apply must
+    leave exactly one Ground object, linked into one scene collection (the rig collection).
+    """
+    scene = _reset()
+    _box(scene, 0.2)
+    for _attempt in range(2):
+        assert bpy.ops.plinth.apply_studio_preset(preset_id="clean_white") == {"FINISHED"}
+        grounds = [obj for obj in bpy.data.objects if obj.name.split(".")[0] == "Ground"]
+        assert len(grounds) == 1, [obj.name for obj in grounds]
+        ground = grounds[0]
+        assert ground.get(core.KEY_GROUND) and ground.get(core.KEY_RIG_OBJECT)
+        links = [collection.name for collection in ground.users_collection]
+        scene_collections = [scene.collection, *scene.collection.children_recursive]
+        in_scene = [name for name in links if name in {c.name for c in scene_collections}]
+        assert in_scene == ["Clean white"], links
+        assert ground.name not in scene.collection.objects, links
+    # Switching preset replaces the rig: still one Ground, now only in the new collection.
+    assert bpy.ops.plinth.apply_studio_preset(preset_id="soft_grey") == {"FINISHED"}
+    grounds = [obj for obj in bpy.data.objects if obj.get(core.KEY_GROUND)]
+    assert len(grounds) == 1, [obj.name for obj in grounds]
+    links = [collection.name for collection in grounds[0].users_collection]
+    assert links == ["Soft grey"], links
+    assert grounds[0].name not in scene.collection.objects, links
+    METRICS["preset_ground_once"] = {
+        "ground_objects": 1,
+        "clean_white_links": ["Clean white"],
+        "soft_grey_links": ["Soft grey"],
+    }
+    print("LIGHTING_GROUND_ONCE_OK", flush=True)
     print("LIGHTING_APPLY_OK", flush=True)
 
 def check_ground_alpha(core, builder) -> None:
@@ -1676,7 +1719,6 @@ def check_library_lighting_tab(module_name: str, core, builder) -> None:
     """Review item 7: Library -> Lighting lists the six presets, thumbnails and click/drop apply."""
     library_core = importlib.import_module(f"{module_name}.core.library")
     ui_library = importlib.import_module(f"{module_name}.ui.library")
-    panel = importlib.import_module(f"{module_name}.ui.library_panel")
     scene = _reset()
     _sphere(scene)
     ui_library.invalidate_index()
@@ -1697,10 +1739,10 @@ def check_library_lighting_tab(module_name: str, core, builder) -> None:
         # The preview is the thumbnail PNG's pixels, not a flat swatch or linearised copy.
         assert len(set(preview.rgba)) > 16, (asset.name, "flat preview")
         assert ui_library.lighting_thumbnail_path(asset.preset_id).is_file(), asset.preset_id
-    # Drag/drop of a preset onto the viewport runs plinth.apply_studio_preset and frames the
-    # model; headless there is no window, so framing is a safe no-op.
+    # Applying a preset from the Library runs plinth.apply_studio_preset; headless there is
+    # no window, so framing is a safe no-op.
     preset = next(asset for asset in presets if asset.preset_id == "clean_white")
-    panel._drop_from_panel(bpy.context, object(), preset.key)
+    assert bpy.ops.plinth.apply_studio_preset(preset_id=preset.preset_id) == {"FINISHED"}
     assert len(builder.softbox_objects(scene)) == 3, builder.softbox_objects(scene)
     assert scene.get(core.KEY_PRESET_ID) or scene.world is not None
     frame = builder.frame_model_in_viewports(bpy.context)
@@ -1730,6 +1772,7 @@ def main() -> None:
     check_assets(module_name, core, builder)
     check_library_lighting_tab(module_name, core, builder)
     check_apply_scale_undo(core, builder)
+    check_preset_ground_once(core, builder)
     check_ground_alpha(core, builder)
     check_lightmix(core, builder)
     check_tone_and_inspector(core, builder, inspector)

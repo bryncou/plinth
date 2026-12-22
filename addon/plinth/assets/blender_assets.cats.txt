@@ -10,13 +10,24 @@
 
 VERSION 1
 
-5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e01:Finishes/Plastics:Plastics
-5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e02:Finishes/Metals:Metals
-5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e03:Finishes/Rubber & TPU:Rubber & TPU
-5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e04:Finishes/Paint:Paint
-5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e05:Finishes/Glass:Glass
-5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e06:Finishes/Emissive:Emissive
-5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e07:Finishes/Textured:Textured
+5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e00:Materials:Materials
+5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e01:Materials/Plastics:Plastics
+5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e02:Materials/Metals:Metals
+5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e03:Materials/Rubber & TPU:Rubber & TPU
+5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e04:Materials/Paint:Paint
+5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e05:Materials/Glass:Glass
+5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e06:Materials/Emissive:Emissive
+5c3d7a1e-6f0b-4d2a-9c41-1a2b3c4d5e07:Materials/Textured:Textured
+b1a4e7c2-5d8f-4a3b-9e6c-2f7d1a8b4c01:Environments:Environments
+b1a4e7c2-5d8f-4a3b-9e6c-2f7d1a8b4c02:Environments/Studio:Studio
+b1a4e7c2-5d8f-4a3b-9e6c-2f7d1a8b4c03:Environments/Interior:Interior
+b1a4e7c2-5d8f-4a3b-9e6c-2f7d1a8b4c04:Environments/Outdoor:Outdoor
+b1a4e7c2-5d8f-4a3b-9e6c-2f7d1a8b4c05:Environments/Sun & sky:Sun & sky
+7f3a1c20-5b6d-4e8a-9c01-2d4e6f8a0000:Lighting:Lighting
 7f3a1c20-5b6d-4e8a-9c01-2d4e6f8a0001:Lighting/Bright:Bright
 7f3a1c20-5b6d-4e8a-9c01-2d4e6f8a0002:Lighting/Studio:Studio
 7f3a1c20-5b6d-4e8a-9c01-2d4e6f8a0003:Lighting/Moody:Moody
+c2b5f8d3-6e9a-4b4c-8f7d-3a8e2b9c5d01:Backplates:Backplates
+d3c6a9e4-7f0b-4c5d-9a8e-4b9f3c0d6e01:Models:Models
+d3c6a9e4-7f0b-4c5d-9a8e-4b9f3c0d6e02:Models/Props:Props
+d3c6a9e4-7f0b-4c5d-9a8e-4b9f3c0d6e03:Models/Fixtures:Fixtures

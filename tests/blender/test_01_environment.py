@@ -42,28 +42,29 @@ def test_extension_registers_operator_and_panel() -> None:
     module_name = extension_module()
     assert module_name in bpy.context.preferences.addons
     assert hasattr(bpy.types, "PLINTH_OT_hello")
-    assert hasattr(bpy.types, "PLINTH_PT_hello")
     assert hasattr(bpy.ops.plinth, "hello")
+    # Stage 01b removed the placeholder "Plinth" N-panel tab.
+    assert not hasattr(bpy.types, "PLINTH_PT_hello")
 
 
 def test_register_and_unregister_are_idempotent() -> None:
     import bpy
 
     module = importlib.import_module(extension_module())
-    assert hasattr(bpy.types, "PLINTH_PT_hello")
+    assert hasattr(bpy.types, "PLINTH_OT_hello")
+    assert hasattr(bpy.ops.plinth, "hello")
 
     module.register()
     module.register()
-    assert hasattr(bpy.types, "PLINTH_PT_hello") and hasattr(bpy.ops.plinth, "hello")
+    assert hasattr(bpy.types, "PLINTH_OT_hello") and hasattr(bpy.ops.plinth, "hello")
 
     module.unregister()
     module.unregister()
-    assert not hasattr(bpy.types, "PLINTH_PT_hello")
     assert not hasattr(bpy.types, "PLINTH_OT_hello")
 
     # Restore the enabled state for the remaining tests in this process.
     module.register()
-    assert hasattr(bpy.types, "PLINTH_PT_hello") and hasattr(bpy.ops.plinth, "hello")
+    assert hasattr(bpy.types, "PLINTH_OT_hello") and hasattr(bpy.ops.plinth, "hello")
     assert extension_module() in bpy.context.preferences.addons
 
 

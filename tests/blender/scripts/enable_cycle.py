@@ -37,8 +37,10 @@ def main() -> None:
     _phase(PHASES[0], result)
     if module not in bpy.context.preferences.addons:
         raise RuntimeError("extension not enabled after first enable")
-    if not hasattr(bpy.types, "PLINTH_PT_hello"):
-        raise RuntimeError("panel class missing after first enable")
+    if not hasattr(bpy.types, "PLINTH_OT_hello"):
+        raise RuntimeError("operator class missing after first enable")
+    if hasattr(bpy.types, "PLINTH_PT_hello"):
+        raise RuntimeError("removed placeholder panel is still registered")
 
     result = bpy.ops.preferences.addon_disable(module=module)
     if result != {"FINISHED"}:
@@ -46,8 +48,8 @@ def main() -> None:
     _phase(PHASES[1], result)
     if module in bpy.context.preferences.addons:
         raise RuntimeError("extension still enabled after disable")
-    if hasattr(bpy.types, "PLINTH_PT_hello"):
-        raise RuntimeError("panel class still registered after disable")
+    if hasattr(bpy.types, "PLINTH_OT_hello"):
+        raise RuntimeError("operator class still registered after disable")
 
     result = bpy.ops.preferences.addon_enable(module=module)
     if result != {"FINISHED"}:
@@ -55,8 +57,8 @@ def main() -> None:
     _phase(PHASES[2], result)
     if module not in bpy.context.preferences.addons:
         raise RuntimeError("extension not enabled after second enable")
-    if not hasattr(bpy.types, "PLINTH_PT_hello"):
-        raise RuntimeError("panel class missing after second enable")
+    if not hasattr(bpy.types, "PLINTH_OT_hello"):
+        raise RuntimeError("operator class missing after second enable")
     if "hello" not in dir(bpy.ops.plinth):
         raise RuntimeError("operator missing after second enable")
     print("CYCLE_OK", flush=True)

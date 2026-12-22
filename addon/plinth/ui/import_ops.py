@@ -21,6 +21,7 @@ from ..importers import bootstrap
 from ..importers import cache as cache_core
 from ..importers import client as import_client
 from ..importers import errors as error_core
+from . import draw_hooks, scene_collections
 
 IMPORT_LABEL = "STEP / IGES CAD…"
 IMPORT_EXTENSIONS = (".step", ".stp", ".iges", ".igs")
@@ -30,7 +31,6 @@ QUALITY_LABELS = ("Draft", "Standard", "High", "Ultra")
 SHARP_ANGLE_DEG = 30.0
 
 _IMPORT_MENU_FUNC: Any = None
-_PROGRESS_DRAW_HANDLE: Any = None
 _IMPORT_PROGRESS: dict[str, Any] = {
     "active": False,
     "stage": "",
@@ -89,89 +89,6 @@ def _redraw_all() -> None:
         for window in bpy.context.window_manager.windows:
             for area in window.screen.areas:
                 area.tag_redraw()
-    except Exception:  # noqa: BLE001
-        pass
-
-
-def _draw_progress_overlay() -> None:
-    if not _IMPORT_PROGRESS.get("active"):
-        return
-    try:
-        import blf
-        import gpu
-        from gpu_extras.batch import batch_for_shader
-
-        x = 24.0
-        y = 56.0
-        box_w = 560.0
-        box_h = 88.0
-        shader = gpu.shader.from_builtin("UNIFORM_COLOR")
-        batch = batch_for_shader(
-            shader,
-            "TRIS",
-            {
-                "pos": [
-                    (x, y),
-                    (x + box_w, y),
-                    (x + box_w, y + box_h),
-                    (x, y),
-                    (x + box_w, y + box_h),
-                    (x, y + box_h),
-                ]
-            },
-        )
-        gpu.state.blend_set("ALPHA")
-        shader.bind()
-        shader.uniform_float("color", (0.04, 0.05, 0.06, 0.88))
-        batch.draw(shader)
-        fraction = float(_IMPORT_PROGRESS.get("fraction", 0.0))
-        bar_w = (box_w - 32.0) * fraction
-        bar = batch_for_shader(
-            shader,
-            "TRIS",
-            {
-                "pos": [
-                    (x + 16.0, y + 18.0),
-                    (x + 16.0 + bar_w, y + 18.0),
-                    (x + 16.0 + bar_w, y + 38.0),
-                    (x + 16.0, y + 18.0),
-                    (x + 16.0 + bar_w, y + 38.0),
-                    (x + 16.0, y + 38.0),
-                ]
-            },
-        )
-        shader.uniform_float("color", (0.95, 0.55, 0.2, 1.0))
-        bar.draw(shader)
-        gpu.state.blend_set("NONE")
-        blf.position(0, x + 16.0, y + 56.0, 0.0)
-        blf.size(0, 20.0)
-        blf.color(0, 0.95, 0.95, 0.95, 1.0)
-        text = str(_IMPORT_PROGRESS.get("message") or "Importing CAD…")
-        blf.draw(0, f"Plinth CAD import — {text}")
-    except Exception as exc:  # noqa: BLE001
-        print(f"[plinth] progress overlay error: {exc}", flush=True)
-
-
-def _start_progress_draw() -> None:
-    global _PROGRESS_DRAW_HANDLE
-    if _PROGRESS_DRAW_HANDLE is not None:
-        return
-    try:
-        _PROGRESS_DRAW_HANDLE = bpy.types.SpaceView3D.draw_handler_add(
-            _draw_progress_overlay, (), "WINDOW", "POST_PIXEL"
-        )
-    except Exception:  # noqa: BLE001
-        _PROGRESS_DRAW_HANDLE = None
-
-
-def _stop_progress_draw() -> None:
-    global _PROGRESS_DRAW_HANDLE
-    handle = _PROGRESS_DRAW_HANDLE
-    _PROGRESS_DRAW_HANDLE = None
-    if handle is None:
-        return
-    try:
-        bpy.types.SpaceView3D.draw_handler_remove(handle, "WINDOW")
     except Exception:  # noqa: BLE001
         pass
 
@@ -644,6 +561,12 @@ def _import_glb_and_finalize(
         imported = [obj for obj in list(scene.objects) if obj not in before_objects]
     except Exception:  # noqa: BLE001
         imported = [obj for obj in bpy.data.objects if obj not in before_objects]
+    try:
+        # Layout-spec §2.3: imported parts go into the Model collection (first import
+        # creates it; opening a file never does).
+        scene_collections.place_imported(scene, imported)
+    except Exception:  # noqa: BLE001 - never fail an import over collection placement
+        pass
     _apply_sidecar_fallback(response, imported)
     _mark_and_reuse_materials(imported, before_materials)
     _weld_imported_meshes(imported)
@@ -831,7 +754,6 @@ class ModalImportSession:
         self.before_objects = set(list(scene.objects))
         self.before_materials = list(bpy.data.materials)
         _reset_progress()
-        _start_progress_draw()
         try:
             wm = getattr(context, "window_manager", None) or bpy.context.window_manager
             if wm is not None:
@@ -884,7 +806,6 @@ class ModalImportSession:
                 wm.progress_end()
         except Exception:  # noqa: BLE001
             pass
-        _stop_progress_draw()
         _redraw_all()
 
     def _handle_progress_event(self, event: dict[str, Any]) -> None:
@@ -1019,7 +940,6 @@ class ModalImportSession:
                 wm.progress_end()
         except Exception:  # noqa: BLE001
             pass
-        _stop_progress_draw()
         _redraw_all()
         return pid
 
@@ -1189,7 +1109,6 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
             context.window_manager.progress_end()
         except Exception:  # noqa: BLE001
             pass
-        _stop_progress_draw()
 
 
     def execute(self, context):
@@ -1332,25 +1251,20 @@ def _import_menu_callback(self, _context) -> None:
 
 def register_menu() -> None:
     global _IMPORT_MENU_FUNC
-    if _IMPORT_MENU_FUNC is not None:
+    if _IMPORT_MENU_FUNC is not None and draw_hooks.is_attached(
+        bpy.types.TOPBAR_MT_file_import, _IMPORT_MENU_FUNC
+    ):
         return
-    try:
-        bpy.types.TOPBAR_MT_file_import.append(_import_menu_callback)
+    if draw_hooks.append_draw(bpy.types.TOPBAR_MT_file_import, _import_menu_callback):
         _IMPORT_MENU_FUNC = _import_menu_callback
-    except Exception:  # noqa: BLE001
-        _IMPORT_MENU_FUNC = None
 
 
 def unregister_menu() -> None:
     global _IMPORT_MENU_FUNC
     func = _IMPORT_MENU_FUNC
     _IMPORT_MENU_FUNC = None
-    if func is None:
-        return
-    try:
-        bpy.types.TOPBAR_MT_file_import.remove(func)
-    except Exception:  # noqa: BLE001
-        pass
+    if func is not None:
+        draw_hooks.remove_draw(bpy.types.TOPBAR_MT_file_import, func)
 
 
 def import_menu_labels() -> tuple[str, ...]:

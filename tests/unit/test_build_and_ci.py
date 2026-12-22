@@ -122,9 +122,9 @@ def test_studio_shell_tests_are_wired() -> None:
     shell = (EXTENSION_DIR / "ui" / "studio_shell.py").read_text(encoding="utf-8")
     assert "from bl_app_override.helpers import AppOverrideState" in shell
     assert "class_filter" in shell
-    assert "GIZMO_GT_button_2d" in shell
+    # Step D: Blender's own navigation gizmo, not Plinth's painted buttons.
+    assert "GIZMO_GT_button_2d" not in shell
     draw = (EXTENSION_DIR / "ui" / "studio_draw.py").read_text(encoding="utf-8")
-    assert "gpu" in draw and "blf" in draw
-    assert "GIZMO_GT_button_2d" in shell
-    theme = (EXTENSION_DIR / "ui" / "theme.py").read_text(encoding="utf-8")
-    assert "Stage 01b" in theme and "ui/tokens.py" in theme
+    assert "blf" not in draw and "gpu" not in draw
+    assert not (EXTENSION_DIR / "ui" / "theme.py").exists()
+    assert not (EXTENSION_DIR / "ui" / "library_panel.py").exists()

@@ -918,6 +918,17 @@ class PLINTH_PT_finish_rules(bpy.types.Panel):
     bl_region_type = "WINDOW"
     bl_context = "scene"
 
+    @classmethod
+    def poll(cls, context):
+        # In the Studio the Scene tab shows the Part panel (or Scene info), not the legacy
+        # Finish Rules panel; it stays available in "Open in Blender" and other workspaces.
+        try:
+            from . import studio_shell
+
+            return not studio_shell.is_studio_mode()
+        except Exception:  # noqa: BLE001
+            return True
+
     def draw(self, context):
         layout = self.layout
         scene = context.scene

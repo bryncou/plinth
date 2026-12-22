@@ -27,24 +27,38 @@ def _world_image_path(scene: bpy.types.Scene) -> str | None:
 
 
 def _area_snapshot(area) -> dict:
+    space = area.spaces.active
     data = {
         "type": area.type,
+        "ui_type": area.ui_type,
         "x": area.x,
         "y": area.y,
         "width": area.width,
         "height": area.height,
     }
+    for flag in (
+        "show_region_header",
+        "show_region_tool_header",
+        "show_region_toolbar",
+        "show_region_ui",
+        "show_region_tool_props",
+        "show_region_asset_shelf",
+        "show_region_hud",
+    ):
+        if space is not None and hasattr(space, flag):
+            data[flag] = bool(getattr(space, flag))
+    if space is not None and hasattr(space, "display_mode"):
+        data["display_mode"] = space.display_mode
+    if space is not None and hasattr(space, "context"):
+        data["context"] = space.context
+        data["use_pin_id"] = bool(getattr(space, "use_pin_id", False))
     if area.type == "VIEW_3D":
-        space = area.spaces.active
         data.update(
             {
                 "shading": space.shading.type,
-                "show_region_header": space.show_region_header,
-                "show_region_tool_header": space.show_region_tool_header,
-                "show_region_toolbar": space.show_region_toolbar,
-                "show_region_ui": space.show_region_ui,
                 "show_overlays": space.overlay.show_overlays,
                 "show_gizmo": space.show_gizmo,
+                "view_perspective": space.region_3d.view_perspective,
             }
         )
     return data

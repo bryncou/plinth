@@ -50,6 +50,7 @@ def _check_template_installation(module_name: str, installer) -> None:
 
 
 def _check_studio_layout(core, shell) -> None:
+    contract = shell.screen_contract
     window = bpy.context.window_manager.windows[0]
     screen = window.screen
     assert screen.name == core.STUDIO_NAME
@@ -69,23 +70,52 @@ def _check_studio_layout(core, shell) -> None:
     assert screen.show_statusbar is False
     areas = list(screen.areas)
     assert len(areas) == 4
-    assert {area.type for area in areas} == {"VIEW_3D"}
-    assert all(
-        area.type not in {"PROPERTIES", "OUTLINER", "DOPESHEET_EDITOR"} for area in areas
-    )
+    roles = [contract.area_role(screen, area) for area in areas]
+    assert sorted(role for role in roles if role) == sorted(
+        [
+            contract.ROLE_LIBRARY,
+            contract.ROLE_CENTRE,
+            contract.ROLE_SCENE,
+            contract.ROLE_PROJECT,
+        ]
+    ), roles
+    assert sum(1 for area in areas if area.type == "VIEW_3D") == 1
+    assert sum(1 for area in areas if area.ui_type == "ASSETS") == 1
+    assert all(area.type != "DOPESHEET_EDITOR" for area in areas)
+    centre = next(area for area in areas if area.type == "VIEW_3D")
+    library = contract.library_area(screen)
+    assert library is not None and library.ui_type == "ASSETS"
+    assert library.type == "FILE_BROWSER"
+    library_space = library.spaces.active
+    assert library_space.browse_mode == "ASSETS"
+    assert library_space.show_region_header is True
+    # KeyShot gap G4: the catalog tree is shown so asset families are browsable.
+    assert library_space.show_region_toolbar is True
+    assert library_space.show_region_ui is False
+    assert library_space.show_region_tool_props is False
     for area in areas:
-        space = area.spaces.active
-        assert space.show_region_header is False
-        assert space.show_region_tool_header is False
-        assert space.show_region_toolbar is False
-        assert space.show_region_ui is False
-    # Area order from tools/make_startup.py: centre, bottom, left, right.
-    center_space = areas[0].spaces.active
-    assert center_space.shading.type == "RENDERED"
-    assert center_space.overlay.show_overlays is True
-    assert center_space.overlay.show_text is True
-    for area in areas[1:]:
-        assert area.spaces.active.shading.type == "SOLID"
+        assert area.ui_type == contract.expected_area_type(contract.area_role(screen, area))
+        visibility = contract.region_visibility(area)
+        expected = contract.AREA_TABLE[contract.area_role(screen, area)]["regions"]
+        for region_type, visible in visibility.items():
+            if region_type in expected:
+                assert visible is bool(expected[region_type]), (area.ui_type, region_type)
+    centre_space = centre.spaces.active
+    assert centre_space.shading.type == "RENDERED"
+    assert centre_space.region_3d.view_perspective == "CAMERA"
+    assert centre_space.show_region_header is True
+    assert centre_space.show_region_hud is True
+    assert centre_space.show_region_tool_header is False
+    assert centre_space.show_region_toolbar is False
+    assert centre_space.show_region_ui is False
+    assert centre_space.show_region_asset_shelf is False
+    assert centre_space.overlay.show_overlays is True
+    assert centre_space.overlay.show_text is True
+    assert centre_space.overlay.show_ortho_grid is False
+    assert centre_space.overlay.show_floor is False
+    assert centre_space.overlay.show_cursor is False
+    assert centre_space.overlay.show_outline_selected is False
+    assert centre_space.show_gizmo is True
 
     # Stock header draw methods are replaced while Studio is active; classes stay registered.
     for cls in (
@@ -99,8 +129,16 @@ def _check_studio_layout(core, shell) -> None:
     assert bpy.types.VIEW3D_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
     assert bpy.types.VIEW3D_HT_tool_header.draw is shell.PLINTH_HT_view3d_header.draw
     assert bpy.types.STATUSBAR_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
-    assert shell.PLINTH_GGT_navigation in shell._REGISTERED_STUDIO_CLASSES
-    assert shell._DRAW_HANDLE is not None
+    # Zoom buttons dolly the shot camera: in then out lands back where it started.
+    start = 1.0
+    nav = sys.modules[shell.__name__.rsplit(".", 1)[0] + ".studio_ops"]
+    moved_in = nav.dolly_distance(start, 1.0)
+    moved_out = nav.dolly_distance(start - moved_in, -1.0)
+    assert 0.0 < moved_in < start
+    assert abs(moved_in + moved_out) < 1e-9, (moved_in, moved_out)
+    # Blender's own navigation gizmo replaces Plinth's painted buttons (Step D item 3).
+    assert not hasattr(shell, "PLINTH_GGT_navigation")
+    assert shell._DRAW_HANDLE is None
     assert bpy.context.preferences.view.show_view_name is False
     assert bpy.context.preferences.view.show_object_info is False
 
@@ -263,26 +301,57 @@ def _check_fresh_launch_defaults(core, defaults, shell) -> None:
 
 
 def _check_mode_cycles(module_name: str, shell) -> None:
+    import importlib
+
+    file_ops = importlib.import_module(f"{module_name}.ui.file_ops")
+    import_ops = importlib.import_module(f"{module_name}.ui.import_ops")
+    studio_shell = importlib.import_module(f"{module_name}.ui.studio_shell")
+
+    def _draw_count(owner, func) -> int:
+        funcs = getattr(owner.draw, "_draw_funcs", None) or []
+        return list(funcs).count(func)
+
+    def _assert_one_plinth_draw() -> None:
+        assert _draw_count(bpy.types.TOPBAR_MT_window, studio_shell._menu_back_to_studio) == 1
+        assert _draw_count(bpy.types.TOPBAR_MT_file, file_ops._file_menu_callback) == 1
+        assert (
+            _draw_count(bpy.types.TOPBAR_MT_file_import, import_ops._import_menu_callback) == 1
+        )
+
     screen = bpy.context.window_manager.windows[0].screen
+    _assert_one_plinth_draw()
     for _ in range(3):
         assert bpy.ops.plinth.open_in_blender() == {"FINISHED"}
         assert shell.is_studio_mode() is False
         assert shell.is_override_active() is False
         assert shell._DRAW_HANDLE is None
-        assert shell.PLINTH_GGT_navigation not in shell._REGISTERED_STUDIO_CLASSES
         assert bpy.types.TOPBAR_HT_upper_bar.draw is not shell.PLINTH_HT_topbar.draw
+        assert bpy.types.VIEW3D_HT_header.draw is not shell.PLINTH_HT_view3d_header.draw
+        assert bpy.types.STATUSBAR_HT_header.draw is not shell.PLINTH_HT_view3d_header.draw
         assert bpy.context.preferences.view.show_view_name is True
         assert bpy.context.preferences.view.show_object_info is True
         assert screen.show_statusbar is True
+        _assert_one_plinth_draw()
         assert bpy.ops.plinth.back_to_studio() == {"FINISHED"}
         assert shell.is_studio_mode() is True
         assert shell.is_override_active() is True
-        assert shell._DRAW_HANDLE is not None
-        assert shell.PLINTH_GGT_navigation in shell._REGISTERED_STUDIO_CLASSES
+        assert shell._DRAW_HANDLE is None
         assert bpy.types.TOPBAR_HT_upper_bar.draw is shell.PLINTH_HT_topbar.draw
+        assert bpy.types.VIEW3D_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
+        assert bpy.types.STATUSBAR_HT_header.draw is shell.PLINTH_HT_view3d_header.draw
         assert bpy.context.preferences.view.show_view_name is False
         assert bpy.context.preferences.view.show_object_info is False
         assert screen.show_statusbar is False
+        _assert_one_plinth_draw()
+
+    # Re-registering every menu/draw hook is idempotent: still one Plinth callback each.
+    studio_shell._append_stock_menu()
+    studio_shell._append_stock_menu()
+    file_ops.register_menu()
+    file_ops.register_menu()
+    import_ops.register_menu()
+    import_ops.register_menu()
+    _assert_one_plinth_draw()
 
     # Disabling the add-on restores stock Blender UI and preferences.
     assert bpy.ops.preferences.addon_disable(module=module_name) == {"FINISHED"}
@@ -293,6 +362,11 @@ def _check_mode_cycles(module_name: str, shell) -> None:
     assert bpy.context.preferences.view.show_view_name is True
     assert bpy.context.preferences.view.show_object_info is True
     assert screen.show_statusbar is True
+    assert _draw_count(bpy.types.TOPBAR_MT_window, studio_shell._menu_back_to_studio) == 0
+    assert _draw_count(bpy.types.TOPBAR_MT_file, file_ops._file_menu_callback) == 0
+    assert (
+        _draw_count(bpy.types.TOPBAR_MT_file_import, import_ops._import_menu_callback) == 0
+    )
 
 
 def main() -> None:

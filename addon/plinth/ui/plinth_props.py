@@ -15,6 +15,15 @@ import bpy
 
 from ..core import compat as compat_core
 from ..core import migrations
+from . import surround
+
+
+def _surround_updated(_self, context) -> None:
+    """Push the Surround choice to the Studio viewport surround (Studio workspace only)."""
+    try:
+        surround.sync(getattr(context, "scene", None))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 class PLINTH_PG_scene(bpy.types.PropertyGroup):
@@ -31,6 +40,13 @@ class PLINTH_PG_scene(bpy.types.PropertyGroup):
         description="Plinth metadata is read-only because the file uses a newer schema",
         default=False,
         options={"SKIP_SAVE", "HIDDEN"},
+    )
+    surround: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Surround",
+        description="Flat colour around the camera frame in the Studio viewport",
+        items=surround.SURROUND_ITEMS,
+        default=surround.DEFAULT_SURROUND,
+        update=_surround_updated,
     )
 
 
@@ -57,7 +73,10 @@ class PLINTH_PG_object(bpy.types.PropertyGroup):
     )
 
 
-plinth_property_classes: tuple[type[Any], ...] = (PLINTH_PG_scene, PLINTH_PG_object)
+plinth_property_classes: tuple[type[Any], ...] = (
+    PLINTH_PG_scene,
+    PLINTH_PG_object,
+)
 
 _SCENE_PROPERTY = "plinth"
 _OBJECT_PROPERTY = "plinth"
@@ -76,7 +95,10 @@ def register() -> None:
 
 def unregister() -> None:
     """Detach the properties and unregister the property groups (idempotent)."""
-    for owner, attr in ((bpy.types.Scene, _SCENE_PROPERTY), (bpy.types.Object, _OBJECT_PROPERTY)):
+    for owner, attr in (
+        (bpy.types.Scene, _SCENE_PROPERTY),
+        (bpy.types.Object, _OBJECT_PROPERTY),
+    ):
         if hasattr(owner, attr):
             try:
                 delattr(owner, attr)
