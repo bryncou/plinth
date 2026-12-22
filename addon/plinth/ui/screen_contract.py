@@ -147,8 +147,9 @@ AREA_TABLE: dict[str, dict] = {
         "ui_type": "ASSETS",
         "space_type": "FILE_BROWSER",
         # KeyShot gap G4: the catalog tree (TOOLS) is shown so asset families are browsable
-        # (Materials > Architectural, Glass, Metal, Plastic ...); the 540 px Library column
-        # leaves room for the tree plus at least two thumbnail columns at 1440x900.
+        # (Materials > Architectural, Glass, Metal, Plastic ...); the 432 px (30% of 1440)
+        # Library column keeps the tree plus two thumbnail columns at 1440x900 with a
+        # smaller thumbnail display_size.
         "regions": {
             "HEADER": True,
             "TOOLS": True,
@@ -166,6 +167,9 @@ AREA_TABLE: dict[str, dict] = {
             "browse_mode": "ASSETS",
             "asset_library_reference": library.PLINTH_LIBRARY_NAME,
             "display_type": "THUMBNAIL",
+            # Smaller thumbnails so the grid beside the 240 pt catalog tree still shows two
+            # columns at the 30% Library width (Blender's default 96 is too wide).
+            "display_size": 64,
             "asset_catalog_visibility": "ALL",
         },
     },
@@ -663,6 +667,7 @@ def _apply_space(screen, area, role: str) -> bool:
             "browse_mode",
             "asset_library_reference",
             "display_type",
+            "display_size",
             "asset_catalog_visibility",
         }:
             continue  # asset-browser settings live on the params object, see _configure_assets
@@ -752,6 +757,8 @@ def _params_need_update(space, params) -> bool:
         return True
     if str(getattr(params, "display_type", "")) != settings["display_type"]:
         return True
+    if int(getattr(params, "display_size", 0) or 0) != int(settings.get("display_size", 0)):
+        return True
     # The catalog filter belongs to the Library category buttons / catalog tree (Step B);
     # only bring back "All" when no catalog is selected.
     if not str(getattr(params, "catalog_id", "") or "") and (
@@ -781,8 +788,8 @@ def _configure_assets(screen, area) -> bool:
     if _assign(space, "browse_mode", settings["browse_mode"]):
         changed = True
     if params is not None:
-        for attr in ("asset_library_reference", "display_type"):
-            if _assign(params, attr, settings[attr]):
+        for attr in ("asset_library_reference", "display_type", "display_size"):
+            if attr in settings and _assign(params, attr, settings[attr]):
                 changed = True
         # Only reset the catalog filter while no catalog is selected: a category button or
         # the catalog tree owns it once the user picks one (spec §2.1).
