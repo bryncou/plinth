@@ -18,7 +18,7 @@ import bpy
 
 from ..core import studio as studio_core
 from ..core import units as units_core
-from . import finish_inspector, finish_rules, icons, plinth_props
+from . import finish_inspector, finish_rules, icons, lighting_builder, plinth_props
 
 
 def _studio_poll() -> bool:
@@ -173,7 +173,7 @@ class PLINTH_PT_scene_info(bpy.types.Panel):
     def draw(self, context: Any) -> None:
         layout = self.layout
         scene = context.scene
-        parts = [obj for obj in scene.objects if obj.type == "MESH"]
+        parts = lighting_builder.model_mesh_objects(scene)
         triangles = sum(triangle_count(obj) for obj in parts)
         materials: list[Any] = []
         for obj in scene.objects:

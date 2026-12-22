@@ -21,7 +21,7 @@ from ..importers import bootstrap
 from ..importers import cache as cache_core
 from ..importers import client as import_client
 from ..importers import errors as error_core
-from . import draw_hooks, scene_collections
+from . import draw_hooks, part_slots, sample_scene, scene_collections
 
 IMPORT_LABEL = "STEP / IGES CAD…"
 IMPORT_EXTENSIONS = (".step", ".stp", ".iges", ".igs")
@@ -570,6 +570,8 @@ def _import_glb_and_finalize(
     _apply_sidecar_fallback(response, imported)
     _mark_and_reuse_materials(imported, before_materials)
     _weld_imported_meshes(imported)
+    # Repeated parts share one mesh: give each its own finish slots.
+    part_slots.own_slots(imported)
     offset = _place_imported_objects(imported)
     mesh_objects = [obj for obj in imported if getattr(obj, "type", "") == "MESH"]
     cache_core.install_brep_for_objects(mesh_objects, response, source_path=source)
@@ -585,12 +587,51 @@ def _import_glb_and_finalize(
     except Exception:  # noqa: BLE001
         pass
     response["placed_offset"] = [float(offset.x), float(offset.y), float(offset.z)]
+    if mesh_objects:
+        _replace_sample_product(context, scene)
+        _activate_first_part(context, mesh_objects)
     _record_cad_colours(mesh_objects)
     if apply_rules:
         response["finish_rules"] = _apply_finish_rules_after_import(
             context, mesh_objects, rule_set_name=rule_set
         )
     return response
+
+
+def _replace_sample_product(context, scene) -> None:
+    """Swap the startup file's sample speaker for the imported model and re-fit the studio.
+
+    Only the first import into the sample scene does this: its lights, ground and camera were
+    sized for the speaker that is now gone. Later imports leave the user's scene alone.
+    """
+    if not sample_scene.remove_product(scene):
+        return
+    from . import camera_builder, lighting_builder, studio_shell
+
+    lighting_builder.refit_studio(context, scene)
+    if scene.camera is None:
+        return
+    framed = camera_builder.frame_camera(scene.camera, scene, context=context)
+    if framed is not None:
+        # The default 100 mm near clip would cut into a small product framed close up.
+        data = scene.camera.data
+        data.clip_start = min(float(data.clip_start), float(framed["distance"]) * 0.01)
+    studio_shell.pivot_studio_views(context)
+
+
+def _activate_first_part(context, mesh_objects) -> None:
+    """Make an imported part active.
+
+    The glTF importer leaves an assembly Empty active, and the Scene and Material tabs show
+    nothing for an Empty.
+    """
+    try:
+        layer = context.view_layer
+        part = next(obj for obj in mesh_objects if obj.name in layer.objects)
+        part.select_set(True)
+        layer.objects.active = part
+    except Exception:  # noqa: BLE001 - a part to look at first is a convenience
+        pass
 
 
 def _record_cad_colours(objects) -> None:

@@ -687,6 +687,8 @@ def _hide_navigation_bar(screen, area) -> None:
         region = next((item for item in area.regions if item.type == "NAVIGATION_BAR"), None)
         if region is None:
             return
+        if not bpy.app.background and region.width <= 1:
+            return  # hidden already, for example in a project saved from the Studio
         window = None
         try:
             for candidate in bpy.context.window_manager.windows:
@@ -726,11 +728,10 @@ def restore_stock_region_flags(screens=None) -> None:
             except Exception:  # noqa: BLE001
                 pass
             name = getattr(target, "name", "")
-            if name in _NAV_BAR_HIDDEN:
+            region = next((item for item in area.regions if item.type == "NAVIGATION_BAR"), None)
+            hidden = region is not None and not bpy.app.background and region.width <= 1
+            if name in _NAV_BAR_HIDDEN or hidden:
                 try:
-                    region = next(
-                        (item for item in area.regions if item.type == "NAVIGATION_BAR"), None
-                    )
                     if region is not None:
                         window = _window_for_screen(target)
                         override = {"screen": target, "area": area, "region": region}
@@ -947,8 +948,16 @@ def _apply_to_studio_screens() -> None:
         apply(screen)
 
 
+def _studio_is_shown() -> bool:
+    from . import studio_shell
+
+    return bool(studio_shell.is_studio_mode())
+
+
 def _deferred_apply():
-    if _ACTIVE:
+    # Restoring Blender's regions on Open in Blender triggers the msgbus watchers too; without
+    # this check they would hide the Properties editor's own tabs again.
+    if _ACTIVE and _studio_is_shown():
         try:
             _apply_to_studio_screens()
         except Exception:  # noqa: BLE001
@@ -1038,10 +1047,22 @@ def _unsubscribe_msgbus() -> None:
     _MSGBUS_SUBSCRIBED = False
 
 
+def resubscribe_msgbus() -> None:
+    """Subscribe again after a file load: Blender drops every msgbus subscription then."""
+    from . import project_tabs
+
+    _unsubscribe_msgbus()
+    _subscribe_msgbus()
+    project_tabs.resubscribe_msgbus()
+
+
 @bpy.app.handlers.persistent
 def _load_post_handler(_dummy) -> None:
     if not _ACTIVE:
         return
+    resubscribe_msgbus()
+    # The loaded file has its own screens, even when their names are the same.
+    _NAV_BAR_HIDDEN.clear()
     # Blender 5.2: changing editor/region state inside load_post (toggling the Properties
     # navigation bar and hiding the Library sidebar while the screen is still loading)
     # corrupts the SpaceProperties ``context`` enum, after which Object / Material / Data

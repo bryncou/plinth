@@ -22,7 +22,7 @@ import bpy
 from ..core import colour as colour_core
 from ..core import finishes as finishes_core
 from ..core import inspector as inspector_core
-from . import finish_inspector, icons, plinth_props
+from . import finish_inspector, icons, part_slots, plinth_props
 
 _SYNCING = False
 
@@ -410,7 +410,7 @@ class PLINTH_OT_material_use_in_scene(bpy.types.Operator):
         index = finish_inspector.material_slot_index(obj)
         if index >= len(obj.material_slots):
             return {"CANCELLED"}
-        obj.material_slots[index].material = material
+        part_slots.assign(obj, index, material)
         finish_inspector._redraw_areas(context)
         return {"FINISHED"}
 
@@ -454,7 +454,7 @@ class PLINTH_OT_part_finish_unlink(bpy.types.Operator):
         copies: dict[tuple[str, str], Any] = {}
         changed = 0
         for obj in parts:
-            for slot in obj.material_slots:
+            for index, slot in enumerate(obj.material_slots):
                 material = slot.material
                 if material is None or material not in shared:
                     continue
@@ -465,7 +465,7 @@ class PLINTH_OT_part_finish_unlink(bpy.types.Operator):
                     copy.name = f"{material.name} ({obj.name})"
                     copies[key] = copy
                 if slot.material != copy:
-                    slot.material = copy
+                    part_slots.assign(obj, index, copy)
                     changed += 1
         if not changed:
             self.report({"INFO"}, "Nothing to unlink")
@@ -508,7 +508,7 @@ class PLINTH_OT_part_finish_link(bpy.types.Operator):
             for index, slot in enumerate(obj.material_slots):
                 material = source[min(index, len(source) - 1)]
                 if material is not None and slot.material != material:
-                    slot.material = material
+                    part_slots.assign(obj, index, material)
                     changed += 1
         if not changed:
             self.report({"INFO"}, "Already sharing the active finish")
