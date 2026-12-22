@@ -13,9 +13,9 @@ from typing import Any
 import bpy
 
 from . import (
+    asset_browser,
     camera_inspector,
     camera_ops,
-    asset_browser,
     camera_tab,
     drop_adapter,
     drops,
@@ -35,8 +35,8 @@ from . import (
     material_tab,
     plinth_props,
     preferences,
-    rounded_edges,
     project_tabs,
+    rounded_edges,
     scene_tab,
     screen_contract,
     surround,

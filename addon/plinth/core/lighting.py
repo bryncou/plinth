@@ -1097,3 +1097,7 @@ def frame_view_distance(dims: tuple[float, float, float]) -> float:
     """Return the viewport camera distance that frames a model with extent ``dims``."""
     largest = max(float(value) for value in dims) if dims else 0.0
     return max(largest, 1.0e-4) * FRAME_DISTANCE_FACTOR
+
+# Shader colour data for the ground and backdrop node trees (linear RGBA).
+SHADER_WHITE = (1.0, 1.0, 1.0, 1.0)
+SHADER_BLACK = (0.0, 0.0, 0.0, 1.0)

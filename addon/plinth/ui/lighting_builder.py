@@ -278,7 +278,7 @@ def ensure_floor_reflection_mask(world) -> bool:
     black.name = "Plinth Floor Reflection Black"
     black.label = "Floor reflection black"
     black.location = (380.0, -360.0)
-    black.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    black.inputs["Color"].default_value = core.SHADER_BLACK
     black.inputs["Strength"].default_value = 1.0
     depth_greater = tree.nodes.new("ShaderNodeMath")
     depth_greater.operation = "GREATER_THAN"
@@ -439,12 +439,12 @@ def _shadow_catcher_material(ground: core.GroundSpec, name: str):
     principled = tree.nodes.new("ShaderNodeBsdfPrincipled")
     principled.name = "Plinth Ground Principled"
     principled.location = (-160.0, 80.0)
-    principled.inputs["Base Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    principled.inputs["Base Color"].default_value = core.SHADER_WHITE
     principled.inputs["Roughness"].default_value = 0.5
     emission = tree.nodes.new("ShaderNodeEmission")
     emission.name = "Plinth Ground Emission"
     emission.location = (-160.0, -240.0)
-    emission.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    emission.inputs["Color"].default_value = core.SHADER_WHITE
     emission.inputs["Strength"].default_value = 0.0
     light_path = tree.nodes.new("ShaderNodeLightPath")
     light_path.name = "Plinth Ground Camera Ray"
@@ -516,7 +516,7 @@ def _occlusion_overlay_material(ground: core.GroundSpec, model_height: float, na
     emission = tree.nodes.new("ShaderNodeEmission")
     emission.name = "Plinth Ground Occlusion Black"
     emission.location = (60.0, -120.0)
-    emission.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    emission.inputs["Color"].default_value = core.SHADER_BLACK
     emission.inputs["Strength"].default_value = 0.0
     ao = tree.nodes.new("ShaderNodeAmbientOcclusion")
     ao.name = "Plinth Ground AO"
