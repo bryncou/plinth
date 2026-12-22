@@ -657,8 +657,9 @@ to `extensions/user_default/plinth` and `app_template/plinth_studio` to
 this display clamps 900 pt; logs `/tmp/stage01b_ks_shots_final.log` ends
 `STAGE01B_KS_SHOTS_OK`, `/tmp/stage01b_b_shots_final.log` ends `STAGE01B_B_SHOTS_OK`):
 
-- `handback/img/STAGE-01b/KS-library.png` — Materials, labelled category grid, catalog tree,
-  two thumbnail columns.
+- `handback/img/STAGE-01b/KS-library.png` — Materials, labelled category grid (Materials
+  highlighted: the shot tool sets `wm.plinth_ui.library_category = "MATERIALS"` as well as
+  applying the category, `bd7fff9`), catalog tree, two thumbnail columns.
 - `handback/img/STAGE-01b/KS-environment.png` — Environment tab (Clean white preset), Library
   grid + tree + two thumbnail columns, Outliner 30%, six labelled Project tabs.
 - `handback/img/STAGE-01b/KS-scene.png`, `KS-lighting.png` — refreshed with the same layout.
@@ -687,6 +688,7 @@ this display clamps 900 pt; logs `/tmp/stage01b_ks_shots_final.log` ends
   expected); `test_04_startup`, `test_12_screen_contract` and `test_13_project_tabs` pass.
 - 5.2.2 vs 5.2.6: the `FILE_BROWSER` TOOLS region is drawn by `ED_region_panels`; the
   catalog-tree panel comes first in both versions (same C panel), so the grid is directly
-  under the tree in both. `display_size 64` gives two thumbnail columns at the 30% Library
-  width in both.
+  under the tree in both; `display_size 64` gives two thumbnail columns at the 30% Library
+  width in both. Pinned 5.2.6 + worker (`PLINTH_WORKER_PYTHON=/tmp/plinth-worker-venv/bin/python
+  make test-blender`, log `/tmp/plinth-ui3-suite526.log`): `[plinth-suite] 57 passed, 0 failed`.
 
