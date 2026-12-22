@@ -1274,6 +1274,7 @@ def register_template_ui() -> None:
 def unregister_template_ui() -> None:
     """Deactivate the Studio shell and restore Blender's stock UI (idempotent)."""
     global _TEMPLATE_ACTIVE, _STUDIO_MODE, _TIMER_PENDING
+    was_studio = _STUDIO_MODE
     _TEMPLATE_ACTIVE = False
     _STUDIO_MODE = False
     _TIMER_PENDING = False
@@ -1288,10 +1289,12 @@ def unregister_template_ui() -> None:
     try:
         _teardown_studio_ui()
     finally:
-        try:
-            apply_blender_viewports()
-        except Exception:  # noqa: BLE001
-            pass
+        # Outside the Studio the viewport settings are the user's own.
+        if was_studio:
+            try:
+                apply_blender_viewports()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def set_studio_mode(active: bool, context=None) -> None:
