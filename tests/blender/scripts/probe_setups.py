@@ -23,7 +23,7 @@ MODULE, WORK = ARGS[0], Path(ARGS[1])
 SAVED, WANTED, SHOTS = WORK / "setups.blend", WORK / "wanted.json", WORK / "shots.npy"
 FINISHED = {"FINISHED"}
 PARTS = 2000
-SWITCH_LIMIT_S, COMPARE_LIMIT_S = 2.0, 0.1  # Of this thread, so other work doesn't count.
+SWITCH_LIMIT_S, COMPARE_LIMIT_S = 2.0, 0.1  # Processor time.
 
 
 def _module(name: str) -> Any:
@@ -408,13 +408,13 @@ def check_speed() -> None:
     second = setups.add(scene).uid
     times = []
     for uid in (first, second, first, second):
-        started = time.thread_time()
+        started = time.process_time()
         setups.apply(scene, setups.find(scene, uid))
-        times.append(time.thread_time() - started)
+        times.append(time.process_time() - started)
         assert parts[-1].material_slots[0].material == (red if uid == first else blue)
-    started = time.thread_time()
+    started = time.process_time()
     assert not setups.is_changed(scene, setups.active(scene))
-    compare = time.thread_time() - started
+    compare = time.process_time() - started
     print(f"SETUPS_SPEED switch {max(times) * 1000:.0f} ms, compare {compare * 1000:.0f} ms")
     assert max(times) < SWITCH_LIMIT_S and compare < COMPARE_LIMIT_S, (times, compare)
     print("SETUPS_SPEED_OK")
