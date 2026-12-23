@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 import bpy
 import bpy.utils.previews
+from mathutils import Vector
 
 from ..core import environment as env_core
 from ..core import lighting as lighting_core
@@ -52,7 +53,15 @@ PIN_GRID_ITEMS = [
     for column in range(PIN_GRID_COLUMNS)
 ]
 # Where the last press was and the size of the picture on screen (pixels and cells).
-_GRID: dict[str, Any] = {"cell": (0, 0), "size": (32, 16), "width": 1.0, "busy": False}
+# ``busy``: the panel is drawn without the grid, so Blender lets go of the pressed button.
+# ``done``: the drag is over, and the grid comes back after one drawing without it.
+_GRID: dict[str, Any] = {
+    "cell": (0, 0),
+    "size": (32, 16),
+    "width": 1.0,
+    "busy": False,
+    "done": False,
+}
 
 
 def _studio_poll() -> bool:
@@ -1078,16 +1087,45 @@ class PLINTH_OT_env_pin_remove(_PinOperator, bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _grid_done(area: Any = None) -> None:
+    """The drag is over. The grid returns once the panel was drawn without it: a quick
+    click can end before that, and Blender would then ignore the next press."""
+    _GRID["done"] = True
+    if area is not None:
+        area.tag_redraw()
+
+
+def _grid_back() -> None:
+    _GRID["busy"] = _GRID["done"] = False
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "PROPERTIES":
+                area.tag_redraw()
+
+
 def _pin_grid_press(_self: Any, value: int) -> None:
-    """A press on the invisible grid: remember the cell and start the drag."""
+    """A press on the invisible grid: remember the cell and start the drag.
+
+    Blender is still inside the pressed button here. Starting an operator now can free that
+    button under it and crash, so the drag starts from a timer, right after the event.
+    """
     if _GRID["busy"]:
         return
-    value = int(value)
-    _GRID["cell"] = (value % PIN_GRID_STRIDE, value // PIN_GRID_STRIDE)
-    try:
-        bpy.ops.plinth.env_pin_drag("INVOKE_DEFAULT")
-    except Exception:  # noqa: BLE001
-        _GRID["busy"] = False
+    context = bpy.context
+    _GRID["cell"] = (int(value) % PIN_GRID_STRIDE, int(value) // PIN_GRID_STRIDE)
+    _GRID["busy"], _GRID["done"] = True, False
+    window, area, region = context.window, context.area, context.region
+
+    def start() -> None:
+        try:
+            with context.temp_override(window=window, area=area, region=region):
+                result = bpy.ops.plinth.env_pin_drag("INVOKE_DEFAULT", True)
+        except Exception:  # noqa: BLE001
+            result = {"CANCELLED"}
+        if "RUNNING_MODAL" not in result:
+            _grid_done(area)
+
+    bpy.app.timers.register(start, first_interval=0.0)
 
 
 class PLINTH_OT_env_pin_drag(bpy.types.Operator):
@@ -1110,7 +1148,8 @@ class PLINTH_OT_env_pin_drag(bpy.types.Operator):
         columns: int,
         rows: int,
     ) -> Any:
-        """The pin within one cell of the press: the active one, else the topmost."""
+        """The pin under the press: the active one, else the topmost."""
+        pressed = Vector(env_core.pin_direction(*env_core.picture_angles(u, v, self.rotation)))
         for pin in (active, *reversed(pins)):
             if pin is None:
                 continue
@@ -1121,22 +1160,31 @@ class PLINTH_OT_env_pin_drag(bpy.types.Operator):
             )
             across = abs((u - pu + 0.5) % 1.0 - 0.5) * columns
             down = abs(v - pv) * rows
-            if across < 1.5 and down < 1.5:
+            centre = Vector(
+                env_core.pin_direction(
+                    pin.inputs["Azimuth"].default_value, pin.inputs["Elevation"].default_value
+                )
+            )
+            inside = pressed.angle(centre) <= pin.inputs["Size"].default_value / 2.0
+            # A small pin is easy to miss, so its neighbouring cells count too.
+            if inside or (across < 1.5 and down < 1.5):
                 return pin
         return None
 
     def _stop(self, restore: bool) -> None:
-        _GRID["busy"] = False
+        _grid_done(self.area)
         try:
             if restore and self.node is not None:
                 self.node.inputs["Azimuth"].default_value = self.start_angles[0]
                 self.node.inputs["Elevation"].default_value = self.start_angles[1]
             if restore and self.env is not None:
                 self.env["pin"] = self.prev_pin
-            if self.area is not None:
-                self.area.tag_redraw()
         except Exception:  # noqa: BLE001
             pass
+
+    def cancel(self, _context: Any) -> None:
+        """Blender ended the drag itself, for example because a file was opened."""
+        _grid_done()
 
     def invoke(self, context: Any, event: Any) -> set[str]:
         self.area = context.area
@@ -1184,9 +1232,13 @@ class PLINTH_OT_env_pin_drag(bpy.types.Operator):
                 azimuth, elevation = env_core.picture_angles(u, v, self.rotation)
                 node.inputs["Azimuth"].default_value = azimuth
                 node.inputs["Elevation"].default_value = elevation
-            _GRID["busy"] = True
+            _GRID["busy"], _GRID["done"] = True, False
             if self.area is not None:
                 self.area.tag_redraw()
+            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                # A quick click: the button was let go before the drag could start.
+                self._stop(restore=False)
+                return {"FINISHED"}
             context.window_manager.modal_handler_add(self)
             return {"RUNNING_MODAL"}
         except Exception:  # noqa: BLE001
@@ -1311,6 +1363,7 @@ def _grid_allowed(context: Any, world: Any) -> bool:
         world is not None
         and context.window_manager.plinth_env.page == PAGE_EDITOR
         and is_backdrop_world(world)
+        and active_pin(world) is not None
         and not rig.is_locked(world)
         and _writable(context)
     )
@@ -1323,6 +1376,8 @@ def _draw_picture(layout: Any, context: Any, world: Any, icon_id: int) -> None:
     columns, rows = units * 2, units
     _GRID["size"], _GRID["width"] = (columns, rows), units * unit
     col = layout.column(align=True)
+    if _GRID["busy"] and _GRID["done"] and not bpy.app.timers.is_registered(_grid_back):
+        bpy.app.timers.register(_grid_back, first_interval=0.0)
     if _grid_allowed(context, world) and not _GRID["busy"]:
         over = col.column(align=True)
         over.ui_units_y = 0.01  # Takes no room, so the picture is drawn over it.
@@ -1680,7 +1735,9 @@ def unregister() -> None:
         bpy.app.timers.unregister(_build_pending)
     _PENDING.clear()
     _SHOWN.clear()
-    _GRID["busy"] = False
+    if bpy.app.timers.is_registered(_grid_back):
+        bpy.app.timers.unregister(_grid_back)
+    _GRID["busy"] = _GRID["done"] = False
     if hasattr(bpy.types.WindowManager, "plinth_pin_cell"):
         try:
             delattr(bpy.types.WindowManager, "plinth_pin_cell")
