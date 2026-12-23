@@ -1297,6 +1297,11 @@ class PLINTH_PT_environment_background(_EnvironmentPanel, bpy.types.Panel):
         self.layout.enabled = not rig.is_locked(world)
         self.layout.column(align=True).prop(env, "background_mode", expand=True)
         mode = env.background_mode
+        if mode != env_core.MODE_LIGHTING:
+            self.layout.label(
+                text="The HDRI still lights the product, but is hidden behind it",
+                icon=icons.INFO,
+            )
         col = self.column()
         if mode == env_core.MODE_COLOUR:
             col.prop(env, "background_colour")
