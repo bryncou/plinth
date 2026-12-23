@@ -18,6 +18,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import time
 import traceback
 from collections.abc import Iterator
@@ -195,7 +196,7 @@ def process_mark(pid: int) -> str:
 
 
 def _exit_code(pid: int, mark: str) -> int | None:
-    if os.name != "nt":
+    if sys.platform != "win32":
         try:
             done, status = os.waitpid(pid, os.WNOHANG)
         except ChildProcessError:
@@ -269,7 +270,7 @@ def _launch(job: core.Job) -> RenderProcess:
             env=environment,
             **options,
         )
-    if os.name != "nt":
+    if sys.platform != "win32":
         # Raising a priority is not allowed, so never above that of this Blender.
         nice = max(NICE, os.getpriority(os.PRIO_PROCESS, 0))
         try:
