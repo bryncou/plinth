@@ -46,10 +46,16 @@ def run_blender_script(
         "--",
         *args,
     ]
-    return subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    try:
+        return subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        # The output is bytes here, also with text=True.
+        output = b"\n".join(part for part in (error.stdout, error.stderr) if part)  # type: ignore[misc]
+        text = output.decode("utf-8", "replace")
+        raise AssertionError(f"{script.name} took over {timeout:.0f} s\n{text}") from error

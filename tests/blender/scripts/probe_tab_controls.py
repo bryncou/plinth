@@ -8,6 +8,7 @@ Prints one ``TAB_CONTROLS_<name>_OK`` line for each group of controls.
 
 from __future__ import annotations
 
+import faulthandler
 import importlib
 import math
 import sys
@@ -157,6 +158,10 @@ def check_effects(scene: Any, folder: Path) -> None:
     render = scene.render
     render.resolution_x, render.resolution_y = 96, 64
     scene.cycles.samples = 4
+    # Studio picks the graphics card when there is one. This checks the image effects, not the
+    # card, and on a hosted Mac the first render had not finished after 200 seconds.
+    scene.cycles.device = "CPU"
+    scene.cycles.use_denoising = False
     render.image_settings.file_format = "OPEN_EXR"
 
     def pixels(name: str) -> Any:
@@ -337,6 +342,7 @@ def check_scene(scene: Any) -> None:
 
 
 def main() -> None:
+    faulthandler.dump_traceback_later(200)  # Shows where it hangs, before the test gives up.
     assert bpy.ops.preferences.addon_enable(module=MODULE) == FINISHED
     assert bpy.ops.plinth.open_studio() == FINISHED
     scene = bpy.context.scene
