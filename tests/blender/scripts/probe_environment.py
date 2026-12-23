@@ -354,6 +354,70 @@ def check_ground() -> None:
     print("ENVIRONMENT_GROUND_OK")
 
 
+def check_ground_from_below() -> None:
+    """Below the Ground the camera sees the product as if there were none, lit from below too."""
+    scene = reset()
+    rig, _tab, builder, core = modules()
+    rig.set_hdri(scene, image_from("Below HDRI", np.full((8, 16, 3), 0.5)))
+    spec = core.GroundSpec(occlusion_strength=1.0, reflections=0.5)
+    builder.apply_ground_settings(scene, spec)
+    builder.ensure_floor_reflection_mask(scene.world)
+    planes = builder.ground_objects(scene)
+    view = importlib.import_module(f"{MODULE}.ui.ground_view")
+    low = bpy.data.objects.new("Low camera", bpy.data.cameras.new("Low camera"))
+    scene.collection.objects.link(low)
+    aim(low, (2.0, -3.0, -2.5), (0.0, 0.0, 0.4))
+    high = scene.camera
+
+    def switch_off(off: bool) -> None:
+        for obj in planes.values():
+            obj.modifiers[view.NAME].show_render = not off
+
+    # From above nothing changes.
+    above = render(scene, "above")
+    switch_off(True)
+    assert np.abs(render(scene, "above_plain") - above).max() < 1.0e-5
+    # From below the plain Ground hides the product; now it is as if it were not there.
+    scene.camera = low
+    blocked = render(scene, "below_plain")
+    switch_off(False)
+    below = render(scene, "below")
+    for obj in planes.values():
+        obj.hide_render = True
+    bare = render(scene, "below_bare")
+    for obj in planes.values():
+        obj.hide_render = False
+    assert np.abs(below - bare).max() < 1.0e-5
+    assert np.abs(below - blocked).max() > 0.1
+    # The underside is lit, and the Ground's own settings are as they were.
+    scene.view_layers[0].update()
+    middle = below[SIZE // 2 - 4 : SIZE // 2 + 4, SIZE // 2 - 4 : SIZE // 2 + 4]
+    assert luminance(middle).min() > 0.05, luminance(middle).min()
+    stored = builder.ground_spec_from_object(planes[core.GROUND_ROLE_SHADOW])
+    assert stored.enabled and stored.shadows and stored.occlusion
+    # Switching back to a camera above brings it back, and so does having no camera.
+    scene.camera = high
+    assert np.abs(render(scene, "above_again") - above).max() < 1.0e-5
+    scene.camera = None
+    ground = planes[core.GROUND_ROLE_SHADOW]
+    ground.location.z += 0.1
+    graph = bpy.context.evaluated_depsgraph_get()
+    graph.update()
+    assert len(ground.evaluated_get(graph).data.polygons) == 1
+    # A Ground saved before this existed gets it when the file opens, once.
+    for obj in planes.values():
+        obj.modifiers.clear()
+    scene.camera = low
+    old = str(WORK / "old_ground.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=old)
+    for _open in range(2):
+        bpy.ops.wm.open_mainfile(filepath=old)
+        for obj in builder.ground_objects(bpy.context.scene).values():
+            assert [modifier.name for modifier in obj.modifiers] == [view.NAME], obj.name
+        bpy.ops.wm.save_mainfile()
+    print("ENVIRONMENT_BELOW_OK")
+
+
 def check_worlds_and_preview() -> None:
     scene = reset()
     rig, tab, _builder, core = modules()
@@ -575,6 +639,7 @@ check_contrast_and_rotation()
 check_background_modes()
 check_flatten_ground()
 check_ground()
+check_ground_from_below()
 check_worlds_and_preview()
 check_lock()
 check_light_pins()
