@@ -1,12 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Image tab: Resolution, Tone mapping, Curves, Denoise, Region render, Format / Output.
+"""Image tab: Resolution, Tone mapping, Curves, Denoise, Region render, Output.
 
 Layout-spec §2.4 (Image tab, ``space.context = "OUTPUT"``, unpinned), Step C item 4 and
 Gap G7:
 
 * **Resolution** at the very top: views on ``render.resolution_x`` / ``_y`` that can be linked
   and locked, common sizes, and Blender's render presets menu (``RENDER_PT_format_presets``).
+  A Scale row appears only when ``render.resolution_percentage`` is not 100 and the pixel
+  aspect X / Y only when they are not both 1, so a file saved small or stretched is never
+  hidden once Blender's Format panel is gone from Studio.
 * **Image styles** (:mod:`plinth.ui.image_styles`): named sets of the settings below. Basic
   hides the photographic settings; a locked style greys them all out.
 * **Adjustments**: Blender's colour-management widgets on the real ``scene.view_settings``
@@ -22,8 +25,9 @@ Gap G7:
   Studio live view and the final render.
 * **Region render**: the real ``scene.render`` border settings with Draw Region / Clear
   and the Left / Top / Width / Height px readout.
-* Blender's own **Format** (``RENDER_PT_format``) and **Output** (``RENDER_PT_output``)
-  panels are collapsed at the end.
+* Blender's own **Output** (``RENDER_PT_output``) panel is collapsed at the end. Blender's
+  Format panel is hidden in Studio (its options live in Resolution) and returns on Open in
+  Blender.
 
 Every image control reads and writes real scene data; only the size link and lock are stored.
 """
@@ -48,16 +52,13 @@ def _studio_poll() -> bool:
         return False
 
 
-# G7 order after the Plinth panels: Blender's Format then Output, collapsed at the end.
-STOCK_PANEL_ORDER: tuple[tuple[str, int], ...] = (
-    ("RENDER_PT_format", 50),
-    ("RENDER_PT_output", 60),
-)
+# G7 order after the Plinth panels: Blender's Output, collapsed at the end.
+STOCK_PANEL_ORDER: tuple[tuple[str, int], ...] = (("RENDER_PT_output", 60),)
 _SAVED_STOCK: dict[str, tuple[bool, Any, bool, Any]] = {}
 
 
 def ensure_panel_order() -> None:
-    """Order and collapse Blender's Format / Output panels at the end in Studio."""
+    """Order and collapse Blender's Output panel at the end in Studio."""
     if not _studio_poll():
         return
     entries: list[tuple[Any, int]] = []
@@ -109,7 +110,7 @@ def ensure_panel_order() -> None:
 
 
 def restore_panel_options() -> None:
-    """Put Blender's stock Format / Output panel options/orders back."""
+    """Put Blender's stock Output panel options/orders back."""
     if not _SAVED_STOCK:
         return
     saved = list(_SAVED_STOCK.items())
@@ -468,6 +469,19 @@ class PLINTH_PG_image(bpy.types.PropertyGroup):
 # Panels
 
 
+def shows_scale_row(render: Any) -> bool:
+    """Whether the Resolution panel shows the Scale row (only when not at 100 %)."""
+    return int(render.resolution_percentage) != 100
+
+
+def shows_pixel_aspect_row(render: Any) -> bool:
+    """Whether the Resolution panel shows pixel aspect X / Y (only when not both 1)."""
+    return (
+        abs(float(render.pixel_aspect_x) - 1.0) > 1.0e-6
+        or abs(float(render.pixel_aspect_y) - 1.0) > 1.0e-6
+    )
+
+
 class PLINTH_PT_image_resolution(bpy.types.Panel):
     """Resolution at the top: real render.resolution_x / _y and Blender's presets menu."""
 
@@ -513,6 +527,16 @@ class PLINTH_PT_image_resolution(bpy.types.Panel):
             text="",
             icon=icons.LOCK if image.size_locked else icons.UNLOCKED,
         )
+        render = context.scene.render
+        if shows_scale_row(render):
+            scale_row = layout.row()
+            scale_row.enabled = not image.size_locked
+            scale_row.prop(render, "resolution_percentage", text="Scale")
+        if shows_pixel_aspect_row(render):
+            aspect_row = layout.row(align=True)
+            aspect_row.enabled = not image.size_locked
+            aspect_row.prop(render, "pixel_aspect_x", text="Aspect X")
+            aspect_row.prop(render, "pixel_aspect_y", text="Aspect Y")
         presets = layout.row()
         presets.enabled = not image.size_locked
         presets.menu(PLINTH_MT_image_sizes.bl_idname)

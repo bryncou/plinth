@@ -14,6 +14,7 @@ import math
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import bpy
@@ -111,6 +112,77 @@ def check_image(scene: Any) -> None:
     image.width = 50
     assert render.resolution_x == 1920 and not bpy.ops.plinth.image_size_set.poll()
     image.size_locked = False
+
+    # Format is gone from Studio, so Resolution shows Scale only when it is not 100 and the
+    # pixel aspect only when it is not square; both follow the size lock.
+    image_tab = _module("ui.image_tab")
+
+    class _FakeRow:
+        def __init__(self, layout: Any, align: bool = False) -> None:
+            self.layout = layout
+            self.enabled = True
+            self.align = align
+
+        def row(self, align: bool = False) -> Any:
+            return _FakeRow(self.layout, align)
+
+        def prop(self, data: Any, name: str, **kwargs: Any) -> None:
+            self.layout.calls.append((self.enabled, data, name, kwargs))
+
+        def menu(self, *_args: Any, **_kwargs: Any) -> None:
+            self.layout.calls.append((self.enabled, None, "menu", {}))
+
+    class _FakeLayout:
+        def __init__(self) -> None:
+            self.calls: list[tuple[Any, Any, str, dict]] = []
+            self.use_property_split = False
+            self.use_property_decorate = False
+
+        def row(self, align: bool = False) -> Any:
+            return _FakeRow(self, align)
+
+    def resolution_props() -> dict[str, bool]:
+        layout = _FakeLayout()
+        image_tab.PLINTH_PT_image_resolution.draw(
+            SimpleNamespace(layout=layout), SimpleNamespace(scene=scene)
+        )
+        return {
+            name: bool(enabled)
+            for enabled, _data, name, _kwargs in layout.calls
+            if name in {"resolution_percentage", "pixel_aspect_x", "pixel_aspect_y"}
+        }
+
+    render.resolution_percentage = 100
+    render.pixel_aspect_x = render.pixel_aspect_y = 1.0
+    assert resolution_props() == {}
+    render.resolution_percentage = 50
+    assert resolution_props() == {"resolution_percentage": True}
+    image.size_locked = True
+    assert resolution_props() == {"resolution_percentage": False}
+    image.size_locked = False
+    render.pixel_aspect_x = 1.25
+    assert resolution_props() == {
+        "resolution_percentage": True,
+        "pixel_aspect_x": True,
+        "pixel_aspect_y": True,
+    }
+    image.size_locked = True
+    assert resolution_props() == {
+        "resolution_percentage": False,
+        "pixel_aspect_x": False,
+        "pixel_aspect_y": False,
+    }
+    image.size_locked = False
+    render.pixel_aspect_y = 2.0
+    render.pixel_aspect_x = 1.0
+    assert set(resolution_props()) == {
+        "resolution_percentage",
+        "pixel_aspect_x",
+        "pixel_aspect_y",
+    }
+    render.resolution_percentage = 100
+    render.pixel_aspect_x = render.pixel_aspect_y = 1.0
+    assert resolution_props() == {}
 
     view = scene.view_settings
     styles = scene.plinth_image_styles

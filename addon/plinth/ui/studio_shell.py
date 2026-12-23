@@ -355,9 +355,8 @@ _STOCK_PANEL_TUNING: tuple[tuple[str, str | None, int], ...] = (
     ("CYCLES_RENDER_PT_sampling_viewport_denoise", None, 42),
     ("CYCLES_RENDER_PT_sampling_render", None, 43),
     ("CYCLES_RENDER_PT_sampling_render_denoise", None, 44),
-    # Image tab: Blender's Format (10), Plinth Tone mapping (20) and Region render (30),
-    # then Blender's Output (40).
-    ("RENDER_PT_format", None, 10),
+    # Image tab: Plinth Resolution (0), Image styles (5) and the settings below it, then
+    # Blender's Output (40).
     ("RENDER_PT_output", None, 40),
 )
 
