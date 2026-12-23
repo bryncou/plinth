@@ -33,6 +33,7 @@ def test_environment_controls_and_stock_render() -> None:
     - Flatten ground looks the HDRI up where the maths says (1 % of pixels over 2 degrees)
       and takes shadows
     - Occlusion, Reflections and Ground size change the ground, which stays in its collection
+    - with the camera below the ground it is gone, for files saved before that too
     - a world with custom nodes is not edited
     """
     work = Path(tempfile.mkdtemp(prefix="plinth-environment-test-"))
