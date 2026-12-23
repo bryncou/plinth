@@ -19,6 +19,7 @@ from . import (
     ground_lock,
     icons,
     panel_whitelist,
+    screen_choices,
     screen_contract,
     studio_draw,
     surround,
@@ -204,6 +205,11 @@ class PLINTH_MT_app(bpy.types.Menu):
         layout = self.layout
         if is_studio_mode():
             layout.operator("plinth.open_in_blender", text="Open in Blender", icon="BLENDER")
+            layout.operator(
+                "plinth.screen_choices_show",
+                text="Choose What Shows...",
+                icon="PREFERENCES",
+            )
         else:
             layout.operator("plinth.back_to_studio", text="Back to Studio", icon="HOME")
         layout.separator()
@@ -246,6 +252,20 @@ class PLINTH_MT_project(bpy.types.Menu):
             layout.operator("plinth.back_to_studio", text="Back to Studio", icon="HOME")
 
 
+# The top row buttons in their v11 order: (choice key, widget, idname, text, icon).
+_TOP_ROW_BUTTONS: tuple[tuple[str, str, str, str, str], ...] = (
+    ("top_select", "operator", "plinth.select", "Select", "RESTRICT_SELECT_OFF"),
+    ("top_move", "operator", "plinth.move", "Move", "OBJECT_ORIGIN"),
+    ("top_place_highlight", "operator", "plinth.place_highlight", "Place Highlight", "LIGHT_SUN"),
+    ("top_camera", "operator", "plinth.cam_select", "Camera", "CAMERA_DATA"),
+    ("top_set_target", "menu", "PLINTH_MT_camera_target", "Set target", "CURSOR"),
+    ("top_frame", "operator", "plinth.cam_frame", "Frame", "ZOOM_ALL"),
+    ("top_walkthrough", "operator", "plinth.cam_walk", "Walkthrough", "FORWARD"),
+)
+
+_TOP_ROW_MENU_UNITS = 5.0
+
+
 class PLINTH_HT_topbar(bpy.types.Header):
     """Studio top bar drawn in place of Blender's stock TOPBAR_HT_upper_bar."""
 
@@ -265,6 +285,19 @@ class PLINTH_HT_topbar(bpy.types.Header):
         row.menu("PLINTH_MT_app", text="Plinth")
         row.menu("PLINTH_MT_project", text="Project")
         row.menu("TOPBAR_MT_file_import", text="Import")
+        enabled = [
+            item for item in _TOP_ROW_BUTTONS if screen_choices.choice(item[0])
+        ]
+        if enabled:
+            row.separator(type="LINE")
+            for _key, kind, idname, text, icon in enabled:
+                if kind == "menu":
+                    # A header menu sizes itself too small for an icon and a name ("Set tar...").
+                    item = row.row()
+                    item.ui_units_x = _TOP_ROW_MENU_UNITS
+                    item.menu(idname, text=text, icon=icon)
+                else:
+                    row.operator(idname, text=text, icon=icon)
         try:
             if context is not None and context.scene.render.engine != "CYCLES":
                 row.separator(type="LINE")
@@ -293,6 +326,8 @@ class PLINTH_HT_topbar(bpy.types.Header):
     def _draw_right(layout) -> None:
         row = layout.row()
         row.alignment = "RIGHT"
+        if screen_choices.choice("top_search"):
+            row.operator("wm.search_menu", text="Search", icon="VIEWZOOM")
         row.operator("plinth.add_render", text="Add to Queue", icon=icons.ADD)
         row.operator("render.render", text="Render", icon="RENDER_STILL")
 
@@ -309,6 +344,7 @@ class PLINTH_HT_view3d_header(bpy.types.Header):
 _UISTUDIO_CLASSES: tuple[type[Any], ...] = (
     PLINTH_MT_app,
     PLINTH_MT_project,
+    *screen_choices.studio_classes,
 )
 
 _PATCHED_HEADERS: list[tuple[type, Any]] = []

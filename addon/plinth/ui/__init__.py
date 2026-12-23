@@ -47,6 +47,7 @@ from . import (
     render_tab,
     rounded_edges,
     scene_tab,
+    screen_choices,
     screen_contract,
     setups,
     surround,
@@ -70,6 +71,7 @@ class PLINTH_OT_hello(bpy.types.Operator):
 classes: tuple[type[Any], ...] = (
     PLINTH_OT_hello,
     *asset_browser.asset_browser_operator_classes,
+    *asset_browser.asset_browser_menu_classes,
     *asset_browser.asset_browser_panel_classes,
     *studio_operator_classes,
     *lighting_ops.lighting_operator_classes,
@@ -126,6 +128,7 @@ def register() -> None:
     image_tab.register()
     runner.register()
     render_tab.register()
+    screen_choices.register()
     project_tabs.register()
     screen_contract.register()
     from . import studio_shell
@@ -142,6 +145,7 @@ def unregister() -> None:
     drop_adapter.unregister()
     favourites.unregister()
     project_tabs.unregister()
+    screen_choices.unregister()
     render_tab.unregister()
     runner.unregister()
     rounded_edges.unregister()

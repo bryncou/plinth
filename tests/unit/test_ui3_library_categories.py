@@ -24,8 +24,8 @@ CONTRACT = EXTENSION_DIR / "ui" / "screen_contract.py"
 def test_library_categories_are_a_labelled_grid_panel_in_the_catalog_region() -> None:
     text = ASSET_BROWSER.read_text(encoding="utf-8")
     assert "def draw_category_grid" in text
-    assert "grid_flow" in text and "expand=True" in text
-    assert 'flow.prop(ui, "library_category", expand=True)' in text
+    assert "grid_flow" in text and "prop_enum" in text
+    assert 'flow.prop_enum(ui, "library_category", key)' in text
     assert "CATEGORY_GRID_COLUMNS = 2" in text or "CATEGORY_GRID_COLUMNS = 3" in text
     assert "CATEGORY_GRID_SCALE_Y = 1.3" in text
     assert "icon_only" not in text.split("class PLINTH_PT_library_categories", 1)[1].split(
@@ -76,10 +76,11 @@ def test_library_header_keeps_search_display_and_import_but_no_category_buttons(
     # The old icon-only category row is gone from the header.
     for removed in ("CATEGORY_OPERATOR_CLASSES", "categories.operator", "NARROW_CATEGORY_SCALE"):
         assert removed not in header, removed
-    # Search, Display (with Drop applies to), the catalog-tree toggle and Import stay.
+    # Search, Display (with Drop applies to), the catalog-tree choice and Import stay.
     assert 'search.prop(params, "filter_search"' in header
     assert 'row.popover(panel="FILEBROWSER_PT_display"' in header
-    assert 'row.operator("screen.region_toggle"' in header
+    assert 'row.prop(ui.show, "lib_folders", icon="OUTLINER", text="")' in header
+    assert 'row.operator("screen.region_toggle"' not in header
     assert 'row.operator("plinth.import_cad"' in header
     # Still one single header row.
     assert header.count("layout.row(") == 1

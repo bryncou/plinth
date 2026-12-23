@@ -42,6 +42,7 @@ from . import (
     lighting_tab,
     material_tab,
     render_tab,
+    screen_choices,
 )
 
 TAB_SCENE = "SCENE"
@@ -663,6 +664,7 @@ class PLINTH_PG_window(bpy.types.PropertyGroup):
         min=0,
     )
     lightmix_proxy: bpy.props.CollectionProperty(type=lighting_tab.PLINTH_PG_lightmix_item)  # type: ignore[valid-type]
+    show: bpy.props.PointerProperty(type=screen_choices.PLINTH_PG_screen_choices)  # type: ignore[valid-type]
 
 
 def _backing_scale(context) -> float:
