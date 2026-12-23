@@ -677,12 +677,15 @@ def test_criterion_4_keymap_tool_poll_and_layout_untouched() -> None:
         assert bpy.ops.plinth.cam_delete() == {"FINISHED"}
         assert scene.camera.name == "Free Camera"
 
-    # Stage 05's Place Highlight stays reachable (top bar + H keymap).
+    # Stage 05's Place Highlight stays reachable (H keymap); the tool buttons were
+    # trimmed from the Studio top bar.
     class _FakeRow:
         def __init__(self):
             self.operators = []
+            self.menus = []
 
-        def menu(self, *args, **kwargs):
+        def menu(self, idname, *args, **kwargs):
+            self.menus.append(idname)
             return None
 
         def separator(self, *args, **kwargs):
@@ -696,13 +699,19 @@ def test_criterion_4_keymap_tool_poll_and_layout_untouched() -> None:
     shell.PLINTH_HT_topbar._draw_left(
         SimpleNamespace(row=lambda: row), SimpleNamespace(scene=scene)
     )
-    for required in (
+    for removed in (
+        "plinth.select",
+        "plinth.move",
         "plinth.place_highlight",
         "plinth.cam_select",
         "plinth.cam_frame",
         "plinth.cam_walk",
     ):
-        assert required in row.operators, (required, row.operators)
+        assert removed not in row.operators, (removed, row.operators)
+    assert "PLINTH_MT_camera_target" not in row.menus, row.menus
+    right_row = _FakeRow()
+    shell.PLINTH_HT_topbar._draw_right(SimpleNamespace(row=lambda: right_row))
+    assert "wm.search_menu" not in right_row.operators, right_row.operators
     if not shell._KEYMAP_ITEMS:
         shell._register_keymaps()
     assert any(

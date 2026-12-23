@@ -1,12 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Image tab: Resolution, Tone mapping, Curves, Denoise, Region render, Format / Output.
+"""Image tab: Resolution, Tone mapping, Curves, Denoise, Region render, Output.
 
 Layout-spec §2.4 (Image tab, ``space.context = "OUTPUT"``, unpinned), Step C item 4 and
 Gap G7:
 
 * **Resolution** at the very top: views on ``render.resolution_x`` / ``_y`` that can be linked
   and locked, common sizes, and Blender's render presets menu (``RENDER_PT_format_presets``).
+  A Scale row appears only when ``render.resolution_percentage`` is not 100 and the pixel
+  aspect X / Y only when they are not both 1, so a file saved small or stretched is never
+  hidden once Blender's Format panel is gone from Studio.
 * **Image styles** (:mod:`plinth.ui.image_styles`): named sets of the settings below. Basic
   hides the photographic settings; a locked style greys them all out.
 * **Adjustments**: Blender's colour-management widgets on the real ``scene.view_settings``
@@ -18,12 +21,13 @@ Gap G7:
   checkbox plus the real ``denoiser`` / ``denoising_prefilter`` / ``denoising_quality``.
 * **Look** (Layout-spec §5.4): Contrast, Saturation and Vibrance on the ``Plinth Image``
   compositor group, with **Bloom**, **Vignette** and **Chromatic aberration** on the same
-  group below it, and the Denoise blend in the Denoise panel. The compositor runs
-  on the final render, not in the live viewport.
+  group below it, and the Denoise blend in the Denoise panel. The compositor runs in the
+  Studio live view and the final render.
 * **Region render**: the real ``scene.render`` border settings with Draw Region / Clear
   and the Left / Top / Width / Height px readout.
-* Blender's own **Format** (``RENDER_PT_format``) and **Output** (``RENDER_PT_output``)
-  panels are collapsed at the end.
+* Blender's own **Output** (``RENDER_PT_output``) panel is collapsed at the end. Blender's
+  Format panel is hidden in Studio (its options live in Resolution) and returns on Open in
+  Blender.
 
 Every image control reads and writes real scene data; only the size link and lock are stored.
 """
@@ -48,16 +52,13 @@ def _studio_poll() -> bool:
         return False
 
 
-# G7 order after the Plinth panels: Blender's Format then Output, collapsed at the end.
-STOCK_PANEL_ORDER: tuple[tuple[str, int], ...] = (
-    ("RENDER_PT_format", 50),
-    ("RENDER_PT_output", 60),
-)
+# G7 order after the Plinth panels: Blender's Output, collapsed at the end.
+STOCK_PANEL_ORDER: tuple[tuple[str, int], ...] = (("RENDER_PT_output", 60),)
 _SAVED_STOCK: dict[str, tuple[bool, Any, bool, Any]] = {}
 
 
 def ensure_panel_order() -> None:
-    """Order and collapse Blender's Format / Output panels at the end in Studio."""
+    """Order and collapse Blender's Output panel at the end in Studio."""
     if not _studio_poll():
         return
     entries: list[tuple[Any, int]] = []
@@ -109,7 +110,7 @@ def ensure_panel_order() -> None:
 
 
 def restore_panel_options() -> None:
-    """Put Blender's stock Format / Output panel options/orders back."""
+    """Put Blender's stock Output panel options/orders back."""
     if not _SAVED_STOCK:
         return
     saved = list(_SAVED_STOCK.items())
@@ -319,12 +320,20 @@ def _response_set(self: Any, value: int) -> None:
     image_rig.set_response_curve(self.id_data, image_core.RESPONSE_CURVES[int(value)])
 
 
-def _switch(key: str, name: str, description: str) -> Any:
+def _switch(key: str, name: str, description: str, *, strength_key: str = "") -> Any:
+    def setter(self: Any, value: bool) -> None:
+        scene = self.id_data
+        image_rig.set_image_control(scene, key, value=1.0 if value else 0.0)
+        if value and strength_key:
+            if abs(image_rig.image_controls(scene)[strength_key]) <= 1.0e-9:
+                default = image_core.IMAGE_CONTROL_BY_KEY[strength_key].default
+                image_rig.set_image_control(scene, strength_key, value=default)
+
     return bpy.props.BoolProperty(
         name=name,
         description=description,
         get=lambda self: image_rig.image_controls(self.id_data)[key] > 0.5,
-        set=_control_set(key),
+        set=setter,
     )
 
 
@@ -392,10 +401,10 @@ class PLINTH_PG_image(bpy.types.PropertyGroup):
     whites: _shortcut("whites")  # type: ignore[valid-type]
     highlights: _shortcut("highlights")  # type: ignore[valid-type]
     contrast: _control(  # type: ignore[valid-type]
-        "contrast", "Contrast", "Contrast of the final render", on_key="contrast_on"
+        "contrast", "Contrast", "Contrast of the image", on_key="contrast_on"
     )
     saturation: _control(  # type: ignore[valid-type]
-        "saturation", "Saturation", "Colour strength of the final render", on_key="saturation_on"
+        "saturation", "Saturation", "Colour strength of the image", on_key="saturation_on"
     )
     vibrance: _control(  # type: ignore[valid-type]
         "vibrance",
@@ -406,38 +415,71 @@ class PLINTH_PG_image(bpy.types.PropertyGroup):
     denoise_blend: _control(  # type: ignore[valid-type]
         "denoise_blend",
         "Noise mix",
-        "Mix some of the noisy image back in to keep fine texture",
+        "Only shows in the final render",
         on_key="denoise_on",
     )
     bloom: _switch(  # type: ignore[valid-type]
-        "bloom_on", "Bloom", "Glow around the bright parts of the final render"
+        "bloom_on",
+        "Bloom",
+        "Glow around the bright parts of the image",
+        strength_key="bloom_intensity",
     )
     bloom_intensity: _control(  # type: ignore[valid-type]
-        "bloom_intensity", "Intensity", "Strength of the glow"
+        "bloom_intensity", "Intensity", "Strength of the glow", on_key="bloom_on"
     )
-    bloom_radius: _control("bloom_radius", "Radius", "Size of the glow")  # type: ignore[valid-type]
+    bloom_radius: _control(  # type: ignore[valid-type]
+        "bloom_radius", "Radius", "Size of the glow", on_key="bloom_on"
+    )
     bloom_threshold: _control(  # type: ignore[valid-type]
-        "bloom_threshold", "Threshold", "Only parts brighter than this glow"
+        "bloom_threshold",
+        "Threshold",
+        "Only parts brighter than this glow",
+        on_key="bloom_on",
     )
     vignette: _switch(  # type: ignore[valid-type]
-        "vignette_on", "Vignette", "Darken the final render towards its corners"
+        "vignette_on",
+        "Vignette",
+        "Darken the image towards its corners",
+        strength_key="vignette_strength",
     )
     vignette_strength: _control(  # type: ignore[valid-type]
-        "vignette_strength", "Strength", "How dark the corners become"
+        "vignette_strength", "Strength", "How dark the corners become", on_key="vignette_on"
     )
     vignette_size: _control(  # type: ignore[valid-type]
-        "vignette_size", "Size", "How much of the middle stays clear"
+        "vignette_size",
+        "Size",
+        "How much of the middle stays clear",
+        on_key="vignette_on",
     )
     aberration: _switch(  # type: ignore[valid-type]
-        "aberration_on", "Chromatic aberration", "Coloured edges towards the corners, like a lens"
+        "aberration_on",
+        "Chromatic aberration",
+        "Coloured edges towards the corners, like a lens",
+        strength_key="aberration",
     )
     aberration_strength: _control(  # type: ignore[valid-type]
-        "aberration", "Strength", "How far the colours are pulled apart"
+        "aberration",
+        "Strength",
+        "How far the colours are pulled apart",
+        on_key="aberration_on",
     )
 
 
 # ---------------------------------------------------------------------------
 # Panels
+
+
+def shows_scale_row(render: Any) -> bool:
+    """Whether the Resolution panel shows the Scale row (only when not at 100 %)."""
+    return int(render.resolution_percentage) != 100
+
+
+def shows_pixel_aspect_row(render: Any) -> bool:
+    """Whether the Resolution panel shows pixel aspect X / Y (only when not both 1)."""
+    return (
+        abs(float(render.pixel_aspect_x) - 1.0) > 1.0e-6
+        or abs(float(render.pixel_aspect_y) - 1.0) > 1.0e-6
+    )
 
 
 class PLINTH_PT_image_resolution(bpy.types.Panel):
@@ -485,6 +527,16 @@ class PLINTH_PT_image_resolution(bpy.types.Panel):
             text="",
             icon=icons.LOCK if image.size_locked else icons.UNLOCKED,
         )
+        render = context.scene.render
+        if shows_scale_row(render):
+            scale_row = layout.row()
+            scale_row.enabled = not image.size_locked
+            scale_row.prop(render, "resolution_percentage", text="Scale")
+        if shows_pixel_aspect_row(render):
+            aspect_row = layout.row(align=True)
+            aspect_row.enabled = not image.size_locked
+            aspect_row.prop(render, "pixel_aspect_x", text="Aspect X")
+            aspect_row.prop(render, "pixel_aspect_y", text="Aspect Y")
         presets = layout.row()
         presets.enabled = not image.size_locked
         presets.menu(PLINTH_MT_image_sizes.bl_idname)
@@ -615,7 +667,7 @@ class PLINTH_PT_image_curves(bpy.types.Panel):
 
 
 class PLINTH_PT_image_look(bpy.types.Panel):
-    """Look: contrast, saturation and vibrance of the final render."""
+    """Look: contrast, saturation and vibrance of the image."""
 
     bl_idname = "PLINTH_PT_image_look"
     bl_label = "Look"
@@ -641,11 +693,10 @@ class PLINTH_PT_image_look(bpy.types.Panel):
         for key in ("contrast", "saturation", "vibrance"):
             col.prop(image, key, slider=True)
         layout.operator("plinth.image_reset", text="Reset Image Effects", icon=icons.CLEAR)
-        layout.label(text="Shows in the final render", icon=icons.INFO)
 
 
 class PLINTH_PT_image_bloom(bpy.types.Panel):
-    """Bloom: glow around bright parts of the final render."""
+    """Bloom: glow around bright parts of the image."""
 
     bl_idname = "PLINTH_PT_image_bloom"
     bl_label = "Bloom"
@@ -671,7 +722,6 @@ class PLINTH_PT_image_bloom(bpy.types.Panel):
         layout.use_property_decorate = False
         image = context.scene.plinth_image
         col = layout.column(align=True)
-        col.active = bool(image.bloom)
         for key in ("bloom_intensity", "bloom_radius", "bloom_threshold"):
             col.prop(image, key, slider=key != "bloom_threshold")
 
@@ -702,7 +752,6 @@ class _EffectPanel:
         layout.use_property_decorate = False
         image = context.scene.plinth_image
         col = layout.column(align=True)
-        col.active = bool(getattr(image, self.switch))
         for key in self.settings:
             col.prop(image, key, slider=True)
 

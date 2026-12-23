@@ -240,6 +240,12 @@ def _group_is_valid(group) -> bool:
         return False
     if not group.get(core.KEY_IMAGE_GROUP):
         return False
+    try:
+        version = int(group.get(core.KEY_IMAGE_VERSION, 0))
+    except (TypeError, ValueError):
+        version = 0
+    if version < core.IMAGE_GROUP_VERSION:
+        return False
     if not _interface_socket(group, core.GROUP_INPUT_NOISY, "INPUT"):
         return False
     if not _interface_socket(group, core.GROUP_OUTPUT_IMAGE, "OUTPUT"):
@@ -255,7 +261,8 @@ def build_plinth_image_group(*, replace: bool = False):
 
     Built-in compositor nodes only: Color Balance (ASC-CDL) for Contrast, Hue/Saturation
     for Saturation, Separate/Combine Color plus Math nodes for Vibrance, a Mix for the
-    Denoise blend with the Noisy Image pass, and a Glare node (Type Bloom) for Bloom.
+    Denoise blend with the Noisy Image pass (gated on the pass having alpha, as the live
+    view has no such pass), and a Glare node (Type Bloom) for Bloom.
     """
     group = bpy.data.node_groups.get(core.IMAGE_GROUP_NAME)
     if group is not None and not replace and _group_is_valid(group):
@@ -263,6 +270,7 @@ def build_plinth_image_group(*, replace: bool = False):
     if group is None:
         group = bpy.data.node_groups.new(core.IMAGE_GROUP_NAME, "CompositorNodeTree")
     group[core.KEY_IMAGE_GROUP] = True
+    group[core.KEY_IMAGE_VERSION] = core.IMAGE_GROUP_VERSION
     group.nodes.clear()
     # Sockets already there stay, so a node using an older group keeps its values and links.
     for name in (core.GROUP_INPUT_IMAGE, core.GROUP_INPUT_NOISY):
@@ -380,13 +388,28 @@ def build_plinth_image_group(*, replace: bool = False):
         group.links.new(socket, _input_socket(combine, label, "VALUE"))
     group.links.new(separate.outputs["Alpha"], _input_socket(combine, "Alpha", "VALUE"))
 
-    # Denoise blend: mix the LightMix result with the Noisy Image pass.
+    # Denoise blend: mix the LightMix result with the Noisy Image pass. The live view has no
+    # Noisy Image pass (empty, alpha 0), so the blend fades out when the pass is missing.
     denoise_amount = _math(
         group, "MULTIPLY", control_socket("denoise_blend"), control_socket("denoise_on"),
         name="Denoise Blend Amount", clamp=True,
     )
+    noisy_separate = group.nodes.new("CompositorNodeSeparateColor")
+    noisy_separate.name = "Noisy Image Separate"
+    noisy_separate.location = (-200.0, -220.0)
+    group.links.new(noisy, _input_socket(noisy_separate, "Image", "RGBA"))
+    noisy_present = _math(
+        group,
+        "GREATER_THAN",
+        noisy_separate.outputs["Alpha"],
+        0.0,
+        name="Noisy Image Present",
+    )
+    denoise_live = _math(
+        group, "MULTIPLY", denoise_amount, noisy_present, name="Denoise Blend Amount Live"
+    )
     _denoise_node, denoised = _mix_rgba(
-        group, "MIX", combine.outputs[0], noisy, denoise_amount, name="Denoise Blend"
+        group, "MIX", combine.outputs[0], noisy, denoise_live, name="Denoise Blend"
     )
 
     # Bloom: Glare node Type Bloom, bypassed by a Mix when Bloom on is 0.

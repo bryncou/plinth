@@ -14,6 +14,7 @@ import math
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import bpy
@@ -112,6 +113,77 @@ def check_image(scene: Any) -> None:
     assert render.resolution_x == 1920 and not bpy.ops.plinth.image_size_set.poll()
     image.size_locked = False
 
+    # Format is gone from Studio, so Resolution shows Scale only when it is not 100 and the
+    # pixel aspect only when it is not square; both follow the size lock.
+    image_tab = _module("ui.image_tab")
+
+    class _FakeRow:
+        def __init__(self, layout: Any, align: bool = False) -> None:
+            self.layout = layout
+            self.enabled = True
+            self.align = align
+
+        def row(self, align: bool = False) -> Any:
+            return _FakeRow(self.layout, align)
+
+        def prop(self, data: Any, name: str, **kwargs: Any) -> None:
+            self.layout.calls.append((self.enabled, data, name, kwargs))
+
+        def menu(self, *_args: Any, **_kwargs: Any) -> None:
+            self.layout.calls.append((self.enabled, None, "menu", {}))
+
+    class _FakeLayout:
+        def __init__(self) -> None:
+            self.calls: list[tuple[Any, Any, str, dict]] = []
+            self.use_property_split = False
+            self.use_property_decorate = False
+
+        def row(self, align: bool = False) -> Any:
+            return _FakeRow(self, align)
+
+    def resolution_props() -> dict[str, bool]:
+        layout = _FakeLayout()
+        image_tab.PLINTH_PT_image_resolution.draw(
+            SimpleNamespace(layout=layout), SimpleNamespace(scene=scene)
+        )
+        return {
+            name: bool(enabled)
+            for enabled, _data, name, _kwargs in layout.calls
+            if name in {"resolution_percentage", "pixel_aspect_x", "pixel_aspect_y"}
+        }
+
+    render.resolution_percentage = 100
+    render.pixel_aspect_x = render.pixel_aspect_y = 1.0
+    assert resolution_props() == {}
+    render.resolution_percentage = 50
+    assert resolution_props() == {"resolution_percentage": True}
+    image.size_locked = True
+    assert resolution_props() == {"resolution_percentage": False}
+    image.size_locked = False
+    render.pixel_aspect_x = 1.25
+    assert resolution_props() == {
+        "resolution_percentage": True,
+        "pixel_aspect_x": True,
+        "pixel_aspect_y": True,
+    }
+    image.size_locked = True
+    assert resolution_props() == {
+        "resolution_percentage": False,
+        "pixel_aspect_x": False,
+        "pixel_aspect_y": False,
+    }
+    image.size_locked = False
+    render.pixel_aspect_y = 2.0
+    render.pixel_aspect_x = 1.0
+    assert set(resolution_props()) == {
+        "resolution_percentage",
+        "pixel_aspect_x",
+        "pixel_aspect_y",
+    }
+    render.resolution_percentage = 100
+    render.pixel_aspect_x = render.pixel_aspect_y = 1.0
+    assert resolution_props() == {}
+
     view = scene.view_settings
     styles = scene.plinth_image_styles
     view.exposure = 0.5
@@ -147,7 +219,134 @@ def check_image(scene: Any) -> None:
     assert bpy.ops.plinth.image_style_delete() == FINISHED
     assert len(styles.styles) == 2
     styles.index = 0
+
+    # Sliders of Bloom, Vignette and Chromatic aberration switch their effect on.
+    rig = _module("ui.image_rig")
+    core_rig = _module("core.image_rig")
+
+    def controls() -> dict[str, float]:
+        return rig.image_controls(scene)
+
+    for prop_name, on_key, slider_name, slider_key in (
+        ("bloom", "bloom_on", "bloom_intensity", "bloom_intensity"),
+        ("bloom", "bloom_on", "bloom_radius", "bloom_radius"),
+        ("bloom", "bloom_on", "bloom_threshold", "bloom_threshold"),
+        ("vignette", "vignette_on", "vignette_strength", "vignette_strength"),
+        ("vignette", "vignette_on", "vignette_size", "vignette_size"),
+        ("aberration", "aberration_on", "aberration_strength", "aberration"),
+    ):
+        setattr(image, prop_name, False)
+        assert controls()[on_key] == 0.0, on_key
+        setattr(image, slider_name, 0.6)
+        values = controls()
+        assert values[on_key] == 1.0, slider_name
+        assert _near(values[slider_key], 0.6), (slider_name, values[slider_key])
+
+    # Ticking a box whose strength is 0 gives its default strength, so the tick always shows.
+    for prop_name, on_key, strength_name, strength_key in (
+        ("bloom", "bloom_on", "bloom_intensity", "bloom_intensity"),
+        ("vignette", "vignette_on", "vignette_strength", "vignette_strength"),
+        ("aberration", "aberration_on", "aberration_strength", "aberration"),
+    ):
+        setattr(image, strength_name, 0.0)
+        setattr(image, prop_name, False)
+        assert controls()[on_key] == 0.0, on_key
+        setattr(image, prop_name, True)
+        default = core_rig.IMAGE_CONTROL_BY_KEY[strength_key].default
+        values = controls()
+        assert values[on_key] == 1.0, on_key
+        assert _near(values[strength_key], default), (strength_key, values[strength_key])
+
+    # Choosing another style resets the effects without switching them on, and the old style
+    # keeps its own effects when selected again.
+    image.bloom = True
+    image.vignette = True
+    image.aberration = True
+    previous = styles.active
+    assert bpy.ops.plinth.image_style_add() == FINISHED
+    values = controls()
+    assert values["bloom_on"] == 0.0, values
+    assert values["vignette_on"] == 0.0, values
+    assert values["aberration_on"] == 0.0, values
+    assert _near(values["bloom_intensity"], 1.0), values
+    assert _near(values["vignette_strength"], 0.5), values
+    assert _near(values["aberration"], 0.25), values
+    styles.index = previous
+    values = controls()
+    assert values["bloom_on"] == 1.0, values
+    assert values["vignette_on"] == 1.0, values
+    assert values["aberration_on"] == 1.0, values
+    image.bloom = False
+    image.vignette = False
+    image.aberration = False
     print("TAB_CONTROLS_IMAGE_OK")
+
+
+def check_looks(scene: Any) -> None:
+    image = scene.plinth_image
+    styles = scene.plinth_image_styles
+    view = scene.view_settings
+    rig = _module("ui.image_rig")
+    core_styles = _module("core.image_styles")
+    look_operator = getattr(bpy.types, "PLINTH_OT_image_look_add", None)
+    assert look_operator is not None and "UNDO" in look_operator.bl_options
+    assert getattr(bpy.types, "PLINTH_MT_image_looks", None) is not None
+    assert bpy.ops.plinth.image_look_add.poll()
+
+    # Remember the view transform: adding a look keeps it.
+    transform = str(view.view_transform)
+    view.exposure = 0.6
+    image.contrast = 0.4
+    image.bloom_intensity = 0.8
+    image.bloom = True
+    previous_index = int(styles.active)
+    previous_name = styles.styles[previous_index].name
+    previous_count = len(styles.styles)
+
+    # One click adds a named style and makes it active; the previous style stays untouched.
+    assert bpy.ops.plinth.image_look_add(look="dramatic") == FINISHED
+    assert len(styles.styles) == previous_count + 1
+    assert styles.active == previous_count
+    added_index = int(styles.active)
+    assert styles.styles[styles.active].name == "Dramatic"
+    assert str(view.view_transform) == transform
+    values = rig.image_controls(scene)
+    # Dramatic is 0.35 darker than the exposure the lighting had.
+    assert _near(view.exposure, 0.25), view.exposure
+    assert _near(values["contrast"], 0.45) and values["contrast_on"] == 1.0, values
+    assert _near(values["vignette_strength"], 0.65) and _near(values["vignette_size"], 0.35)
+    assert values["vignette_on"] == 1.0, values
+
+    styles.index = previous_index
+    values = rig.image_controls(scene)
+    assert styles.styles[previous_index].name == previous_name
+    assert _near(view.exposure, 0.6), view.exposure
+    assert _near(values["contrast"], 0.4), values
+    assert _near(values["bloom_intensity"], 0.8) and values["bloom_on"] == 1.0, values
+    styles.index = added_index
+    assert _near(view.exposure, 0.25), view.exposure
+
+    # Names stay unique when the same look is added twice.
+    assert bpy.ops.plinth.image_look_add(look="dramatic") == FINISHED
+    assert styles.styles[styles.active].name == "Dramatic 2", styles.styles[styles.active].name
+    assert _near(view.exposure, 0.25), "looks must not add up"
+
+    # Warm Film turns white balance on and writes its temperature and tint.
+    assert bpy.ops.plinth.image_look_add(look="warm_film") == FINISHED
+    assert view.use_white_balance is True
+    assert _near(view.exposure, 0.6), view.exposure
+    assert _near(view.white_balance_temperature, 7400.0, 1.0e-2)
+    assert _near(view.white_balance_tint, 10.0, 1.0e-2)
+
+    # Every look in the core data adds cleanly with its controls on.
+    for look_id, data in core_styles.LOOKS.items():
+        assert bpy.ops.plinth.image_look_add(look=look_id) == FINISHED
+        values = rig.image_controls(scene)
+        for key, expected in data["controls"].items():
+            assert _near(values[key], expected), (look_id, key, values[key])
+        assert styles.styles[styles.active].name.startswith(str(data["name"]))
+    assert str(view.view_transform) == transform
+    print("TAB_CONTROLS_LOOKS_OK")
 
 
 def check_effects(scene: Any, folder: Path) -> None:
@@ -197,6 +396,25 @@ def check_effects(scene: Any, folder: Path) -> None:
     values = rig.image_controls(scene)
     assert _near(values["contrast"], 0.3) and values["vignette_on"] == 1.0
     image.vignette = False
+    image.contrast = 0.0
+
+    # A saved file whose group has the old version is rebuilt in place on the next write,
+    # keeping its values and getting the live-view Noise mix gate.
+    core_rig = _module("core.image_rig")
+    image.contrast = 0.3
+    group = bpy.data.node_groups["Plinth Image"]
+    group[core_rig.KEY_IMAGE_VERSION] = 1
+    assert rig._group_is_valid(group) is False
+    image.vignette_strength = 0.75
+    rebuilt = bpy.data.node_groups["Plinth Image"]
+    assert rebuilt == group
+    assert int(rebuilt[core_rig.KEY_IMAGE_VERSION]) == core_rig.IMAGE_GROUP_VERSION
+    assert rig._group_is_valid(rebuilt) is True
+    values = rig.image_controls(scene)
+    assert _near(values["contrast"], 0.3) and _near(values["vignette_strength"], 0.75)
+    assert "Noisy Image Present" in rebuilt.nodes
+    assert "Denoise Blend Amount Live" in rebuilt.nodes
+    image.vignette_strength = 0.5
     image.contrast = 0.0
     print("TAB_CONTROLS_EFFECTS_OK")
 
@@ -351,6 +569,7 @@ def main() -> None:
         check_lighting(scene)
         check_camera(scene)
         check_image(scene)
+        check_looks(scene)
         check_effects(scene, folder)
         check_textures(folder)
         check_multi_material(scene)

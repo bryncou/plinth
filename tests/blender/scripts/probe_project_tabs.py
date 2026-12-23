@@ -51,6 +51,16 @@ def _set_tab(wm, tab: str) -> None:
 
 def main() -> None:
     module_name = _module_arg()
+    stock_format = getattr(bpy.types, "RENDER_PT_format", None)
+    stock_format_state = (
+        None
+        if stock_format is None
+        else (
+            stock_format.is_registered,
+            stock_format.__dict__.get("bl_options"),
+            stock_format.__dict__.get("bl_order"),
+        )
+    )
     result = bpy.ops.preferences.addon_enable(module=module_name)
     assert result == {"FINISHED"}, result
     project_tabs = importlib.import_module(f"{module_name}.ui.project_tabs")
@@ -566,18 +576,29 @@ def main() -> None:
     assert "DEFAULT_CLOSED" not in _options(image_tab.PLINTH_PT_image_resolution)
     assert "DEFAULT_CLOSED" in _options(image_tab.PLINTH_PT_image_curves)
     assert "DEFAULT_CLOSED" in _options(image_tab.PLINTH_PT_image_denoise)
+    # The Studio centre view runs the compositor, limited to the camera frame so the vignette
+    # corners land on the image corners. Other workspaces keep their own setting.
+    centre = next(area for area in screen.areas if area.type == "VIEW_3D")
+    assert centre.spaces.active.shading.use_compositor == "CAMERA"
+    layout_workspace = bpy.data.workspaces.get("Layout")
+    if layout_workspace is not None:
+        for layout_screen in layout_workspace.screens:
+            for area in layout_screen.areas:
+                if area.type == "VIEW_3D":
+                    assert area.spaces.active.shading.use_compositor == "DISABLED"
     # Blender's own render presets menu is available for the Resolution header.
     assert getattr(bpy.types, "RENDER_PT_format_presets", None) is not None
+    panel_whitelist = importlib.import_module(f"{module_name}.ui.panel_whitelist")
+    assert "RENDER_PT_format" not in panel_whitelist.WHITELIST["output"]
+    assert "RENDER_PT_output" in panel_whitelist.WHITELIST["output"]
+    assert "RENDER_PT_format" not in dict(image_tab.STOCK_PANEL_ORDER)
+    # Blender's Format panel is gone in Studio; Output stays last and collapsed.
     format_panel = getattr(bpy.types, "RENDER_PT_format", None)
-    if format_panel is not None and format_panel.is_registered:
-        assert image_panels[-1].bl_order < format_panel.bl_order
-        assert "DEFAULT_CLOSED" in _options(format_panel)
+    assert format_panel is None or not format_panel.is_registered
     output_panel = getattr(bpy.types, "RENDER_PT_output", None)
-    if output_panel is not None and output_panel.is_registered:
-        assert image_panels[-1].bl_order < output_panel.bl_order
-        if format_panel is not None and format_panel.is_registered:
-            assert format_panel.bl_order < output_panel.bl_order
-        assert "DEFAULT_CLOSED" in _options(output_panel)
+    assert output_panel is not None and output_panel.is_registered
+    assert image_panels[-1].bl_order < output_panel.bl_order
+    assert "DEFAULT_CLOSED" in _options(output_panel)
     # Curves / Denoise are Blender's real colour-management and Cycles denoise data.
     assert hasattr(scene.view_settings, "use_curve_mapping")
     assert hasattr(scene.view_settings, "curve_mapping")
@@ -659,9 +680,14 @@ def main() -> None:
     assert "bl_order" not in bpy.types.DATA_PT_camera.__dict__
     for name in ("RENDER_PT_format", "RENDER_PT_output"):
         stock_panel = getattr(bpy.types, name, None)
-        if stock_panel is not None:
-            assert "DEFAULT_CLOSED" not in _options(stock_panel), name
-            assert "bl_order" not in stock_panel.__dict__, name
+        assert stock_panel is not None and stock_panel.is_registered, name
+        assert "DEFAULT_CLOSED" not in _options(stock_panel), name
+        assert "bl_order" not in stock_panel.__dict__, name
+    assert (
+        bpy.types.RENDER_PT_format.is_registered,
+        bpy.types.RENDER_PT_format.__dict__.get("bl_options"),
+        bpy.types.RENDER_PT_format.__dict__.get("bl_order"),
+    ) == stock_format_state, "Format must come back with its stock options"
     # Plinth's Environment / Lighting / Image panels are hidden outside Studio.
     assert environment_tab.PLINTH_PT_environments.poll(bpy.context) is False
     assert environment_tab.PLINTH_PT_environment_ground.poll(bpy.context) is False
@@ -680,8 +706,11 @@ def main() -> None:
     assert lens_panel.bl_order < bpy.types.DATA_PT_camera.bl_order
     lens = getattr(bpy.types, "DATA_PT_lens", None)
     assert lens is None or not lens.is_registered
-    assert image_tab.PLINTH_PT_region_render.bl_order < bpy.types.RENDER_PT_format.bl_order
-    assert "DEFAULT_CLOSED" in _options(bpy.types.RENDER_PT_format)
+    format_after = getattr(bpy.types, "RENDER_PT_format", None)
+    assert format_after is None or not format_after.is_registered
+    assert bpy.types.RENDER_PT_output.is_registered
+    assert image_tab.PLINTH_PT_region_render.bl_order < bpy.types.RENDER_PT_output.bl_order
+    assert "DEFAULT_CLOSED" in _options(bpy.types.RENDER_PT_output)
     for name in ("CYCLES_WORLD_PT_surface", "CYCLES_WORLD_PT_settings"):
         world_panel = getattr(bpy.types, name, None)
         assert world_panel is None or not world_panel.is_registered, name
@@ -691,6 +720,7 @@ def main() -> None:
 
     shell = importlib.import_module(f"{module_name}.ui.studio_shell")
     contract = importlib.import_module(f"{module_name}.ui.screen_contract")
+    assert "RENDER_PT_format" not in [name for name, _label, _order in shell._STOCK_PANEL_TUNING]
     outliner = next(
         area for area in screen.areas if project_tabs.is_scene_outliner(screen, area)
     )

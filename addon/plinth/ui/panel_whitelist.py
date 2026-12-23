@@ -44,7 +44,9 @@ WHITELIST: dict[str, tuple[str, ...]] = {
         "CYCLES_RENDER_PT_sampling_render",
         "CYCLES_RENDER_PT_sampling_render_denoise",
     ),
-    "output": ("RENDER_PT_format", "RENDER_PT_output"),
+    # Plinth's Resolution panel replaces Blender's Format panel in Studio; Format comes back
+    # on Open in Blender like every other non-whitelisted panel.
+    "output": ("RENDER_PT_output",),
 }
 
 _WHITELIST_NAMES: frozenset[str] = frozenset(

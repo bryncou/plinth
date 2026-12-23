@@ -12,6 +12,16 @@ def test_tab_controls_write_blender_data() -> None:
     result = run_blender_script(script, extension_module(), timeout=240)
     output = (result.stdout or "") + "\n" + (result.stderr or "")
     assert result.returncode == 0, f"tab controls probe exited {result.returncode}\n{output}"
-    for name in ("LIGHTING", "CAMERA", "IMAGE", "EFFECTS", "TEXTURES", "MULTI", "SETS", "SCENE"):
+    for name in (
+        "LIGHTING",
+        "CAMERA",
+        "IMAGE",
+        "LOOKS",
+        "EFFECTS",
+        "TEXTURES",
+        "MULTI",
+        "SETS",
+        "SCENE",
+    ):
         assert f"TAB_CONTROLS_{name}_OK" in output, output
     assert "Traceback" not in output, output

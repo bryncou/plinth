@@ -15,7 +15,7 @@ from ..core import compat as compat_core
 from ..core import migrations
 from ..core import studio as studio_core
 from ..importers import cache as cache_core
-from . import plinth_props
+from . import ground_view, plinth_props
 
 
 def brep_cache_available(obj) -> bool:
@@ -373,6 +373,8 @@ def _handle_scene_schema(scene) -> str:
                 pass
     elif plinth_props.scene_is_read_only(scene):
         plinth_props.set_scene_read_only(scene, False)
+    if state != migrations.SCHEMA_NEWER:
+        ground_view.upgrade_scene(scene)
     return state
 
 

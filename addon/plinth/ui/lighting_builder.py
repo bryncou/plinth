@@ -31,7 +31,14 @@ from ..core import highlight as highlight_core
 from ..core import lighting as core
 from ..core import studio as studio_core
 from ..core.environment import KEY_LOCKED
-from . import finish_builder, ground_lock, plinth_props, sample_scene, scene_collections
+from . import (
+    finish_builder,
+    ground_lock,
+    ground_view,
+    plinth_props,
+    sample_scene,
+    scene_collections,
+)
 
 LIGHTING_FILE = "lighting.blend"
 THUMBNAILS_SUBDIR = ("thumbnails", "lighting")
@@ -658,6 +665,7 @@ def ensure_ground_objects(
             _ground_camera_only(obj)
         obj.data.materials.clear()
         obj.data.materials.append(material)
+        ground_view.ensure(obj)
         result[role] = obj
     ground_lock.refresh()
     return result

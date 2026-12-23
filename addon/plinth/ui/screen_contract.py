@@ -195,6 +195,9 @@ AREA_TABLE: dict[str, dict] = {
         },
         "settings": {
             "shading.type": "RENDERED",
+            # Show the compositor in the Studio view, limited to the camera frame so the
+            # vignette corners land on the image corners.
+            "shading.use_compositor": "CAMERA",
             "region_3d.view_perspective": "CAMERA",
         },
     },
