@@ -47,6 +47,7 @@ from . import (
     rounded_edges,
     scene_tab,
     screen_contract,
+    setups,
     surround,
 )
 from .studio_ops import studio_operator_classes
@@ -89,6 +90,8 @@ classes: tuple[type[Any], ...] = (
 def register() -> None:
     """Register UI classes and file-compat hooks. Idempotent."""
     plinth_props.register()
+    # Blender keeps panels of equal order as registered, and Setups comes first in its tab.
+    setups.register()
     finish_rules.register()
     for cls in classes:
         if not cls.is_registered:
@@ -169,4 +172,5 @@ def unregister() -> None:
         if cls.is_registered:
             bpy.utils.unregister_class(cls)
     finish_rules.unregister()
+    setups.unregister()
     plinth_props.unregister()

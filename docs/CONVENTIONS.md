@@ -87,6 +87,7 @@ user-facing text.
 | **Backdrop** | HDRI, environment, world | The photographic surface/background placed behind the model. **Light Dome** is the lighting part of a Backdrop. "World" may appear only inside Blender's escape hatch; file formats (`.exr`, `.hdr`) are fine in technical docs. |
 | **Shots** | cameras, views, renders (for saved compositions) | A Shot is a saved camera composition with its own Output settings. |
 | **Variants** | colourways, versions, alternatives | A Variant is a named set of Finish/Label/Backdrop assignments (e.g. a CMF colourway) rendered across Shots. |
+| **Setup** | preset, state, configuration | The camera, lighting, image style, model sets and materials, saved together. One click switches the picture to it. |
 | **Softbox** | area light, light panel | A photographic light preset/rig. |
 | **Place Highlight** | light painter, highlight tool, light placement wizard | The click-where-the-highlight-should-be tool (Stage 05). |
 | **Finish Rules** | rules, presets, material rules | The reusable constraints/assignments that map parts to Finishes (Stage 04). |

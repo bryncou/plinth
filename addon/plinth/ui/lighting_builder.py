@@ -57,6 +57,7 @@ GROUND_MATERIAL_NAMES: dict[str, str] = {
 FLOOR_REFLECTION_MASK_NODE = "Plinth Floor Reflection Mask"
 GROUND_SHADOW_LIFT_NODE = "Plinth Shadow Lift"
 GROUND_OCCLUSION_STRENGTH_NODE = "Plinth Occlusion Strength"
+GROUND_AO_NODE = "Plinth Ground AO"
 LEGACY_CYCLORAMA_MESH_NAME = "Cyclorama"
 LEGACY_GROUND_OBJECT_NAME = "Ground"
 # Legacy Stage 05 keys the migration reads once to carry ground settings over.
@@ -541,7 +542,7 @@ def _occlusion_overlay_material(ground: core.GroundSpec, model_height: float, na
     emission.inputs["Color"].default_value = core.SHADER_BLACK
     emission.inputs["Strength"].default_value = 0.0
     ao = tree.nodes.new("ShaderNodeAmbientOcclusion")
-    ao.name = "Plinth Ground AO"
+    ao.name = GROUND_AO_NODE
     ao.location = (-680.0, -100.0)
     ao.inputs["Distance"].default_value = core.ground_occlusion_distance(model_height)
     try:
@@ -1416,7 +1417,8 @@ def set_lightmix_gains(scene, gains: dict[str, float]):
 # Replacing and applying a rig
 
 
-def _remove_old_light_groups(scene) -> None:
+def remove_light_groups(scene) -> None:
+    """Remove the light groups of the active rig from the scene's view layers."""
     names = light_group_names(scene)
     if not names:
         return
@@ -1435,7 +1437,7 @@ def _remove_old_light_groups(scene) -> None:
 
 def remove_existing_rig(scene) -> None:
     """Remove the previous Plinth rig (Softboxes, Ground, rig collection, LightMix)."""
-    _remove_old_light_groups(scene)
+    remove_light_groups(scene)
     tree = bpy.data.node_groups.get(LIGHTMIX_TREE_NAME)
     try:
         if scene.compositing_node_group is tree:
