@@ -8,6 +8,7 @@ Prints one ``TAB_CONTROLS_<name>_OK`` line for each group of controls.
 
 from __future__ import annotations
 
+import faulthandler
 import importlib
 import math
 import sys
@@ -337,6 +338,7 @@ def check_scene(scene: Any) -> None:
 
 
 def main() -> None:
+    faulthandler.dump_traceback_later(200)  # Shows where it hangs, before the test gives up.
     assert bpy.ops.preferences.addon_enable(module=MODULE) == FINISHED
     assert bpy.ops.plinth.open_studio() == FINISHED
     scene = bpy.context.scene
