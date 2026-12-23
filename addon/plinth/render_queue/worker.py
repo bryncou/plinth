@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import json
+import math
 import os
 import shutil
 import sys
@@ -60,7 +61,8 @@ class Status:
     def __init__(self, path: Path, job: Any) -> None:
         self.path = path
         self.job = job
-        self.started = time.monotonic()
+        # When the first sample came: a time limit leaves out the time to load the scene.
+        self.sampling_since: float | None = None
         self.written = 0.0
         self.values: dict[str, Any] = {"progress": 0.0, "remaining": None}
 
@@ -83,7 +85,9 @@ class Status:
         if not stats.finishing and time.monotonic() - self.written < STATUS_INTERVAL:
             return
         if stats.sample is not None or stats.finishing:
-            elapsed = time.monotonic() - self.started
+            if self.sampling_since is None:
+                self.sampling_since = time.monotonic()
+            elapsed = time.monotonic() - self.sampling_since
             self.values["progress"] = core.progress_of(
                 stats, elapsed=elapsed, quality=self.job.quality, minutes=self.job.minutes
             )
@@ -98,6 +102,9 @@ class Status:
         from plinth.core import render_queue as core
 
         lowered = text.lower()
+        # First, because Cycles also loads "denoising kernels", before the first sample.
+        if "kernel" in lowered:
+            return "Preparing the graphics card. The first time takes a few minutes"
         if "denois" in lowered:
             return "Removing noise"
         if stats.finishing:
@@ -109,8 +116,6 @@ class Status:
             if self.job.quality == core.QUALITY_TIME:
                 return f"{part} {stats.sample}"
             return f"{part} {stats.sample} of {stats.samples}"
-        if "kernel" in lowered:
-            return "Preparing the graphics card. The first time takes a few minutes"
         return "Loading the scene"
 
 
@@ -174,7 +179,9 @@ def _set_quality(scene: Any, job: Any) -> list[str]:
     cycles = scene.cycles
     if job.quality == core.QUALITY_TIME:
         cycles.samples = ENDLESS_SAMPLES
-        cycles.time_limit = job.minutes * 60.0
+        # Cycles renders a large image in tiles, and gives each of them the full time limit.
+        tiles = math.ceil(job.width / cycles.tile_size) * math.ceil(job.height / cycles.tile_size)
+        cycles.time_limit = job.minutes * 60.0 / tiles
     else:
         cycles.samples = job.samples
         cycles.time_limit = 0.0
@@ -205,7 +212,7 @@ def _set_device(scene: Any, device: dict[str, Any]) -> list[str]:
         return []
     wanted = str(device.get("type", "NONE"))
     enabled = set(device.get("devices", ()))
-    if wanted == "NONE" or enabled <= {"CPU"}:
+    if wanted == "NONE" or enabled == {"CPU"}:
         # The main Blender has no graphics card switched on either, so nothing is different.
         return []
     preferences = bpy.context.preferences.addons["cycles"].preferences
@@ -301,6 +308,7 @@ def _move_to_folder(files: list[Path], job: Any) -> tuple[Path, list[str]]:
     folder = Path(job.folder)
     # A stereo camera makes image_L and image_R; they get one name together.
     endings = [file.name.removeprefix(IMAGE_STEM) for file in files]
+    arriving: list[Path] = []
     made: list[Path] = []
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -309,15 +317,18 @@ def _move_to_folder(files: list[Path], job: Any) -> tuple[Path, list[str]]:
             lambda name: any((folder / f"{name}{ending}").exists() for ending in endings),
         )
         for file, ending in zip(files, endings, strict=True):
-            made.append(folder / f"{stem}{ending}")
-            # Copied, not moved: the original stays until every image has arrived. Without
-            # file attributes, which some network disks refuse.
-            shutil.copyfile(file, made[-1])
+            # Copied, not moved: the original stays until every image has arrived. Under a
+            # hidden name, so that a half-written image never looks finished. Without file
+            # attributes, which some network disks refuse.
+            arriving.append(folder / f".{stem}{ending}.part")
+            shutil.copyfile(file, arriving[-1])
+        for part, ending in zip(arriving, endings, strict=True):
+            made.append(part.replace(folder / f"{stem}{ending}"))
     except OSError as error:
         traceback.print_exc()
         with contextlib.suppress(OSError):
-            for half_written in made:
-                half_written.unlink(missing_ok=True)
+            for unfinished in (*arriving, *made):
+                unfinished.unlink(missing_ok=True)
         reason = error.strerror or str(error)
         return files[0], [
             f"The image couldn't be saved in {folder} ({reason}). It is in {files[0].parent}. "
@@ -383,16 +394,17 @@ def _run(job: Any, data: dict[str, Any], folder: Path, status: Status) -> dict[s
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir()
     bpy.app.handlers.render_stats.append(status.on_stats)
-    status.started = time.monotonic()
+    started = time.monotonic()
     files = _render(scene, out)
-    seconds = time.monotonic() - status.started
+    seconds = time.monotonic() - started
     bpy.app.handlers.render_stats.remove(status.on_stats)
-    output, problems = _move_to_folder(files, job)
     try:
-        _write_thumbnail(scene, output, Path(data["thumbnail"]))
+        _write_thumbnail(scene, files[0], Path(data["thumbnail"]))
     except (OSError, RuntimeError):
-        # The image itself is safe; the list shows an icon instead.
+        # The image itself is fine; the list shows no picture of it.
         traceback.print_exc()
+    # Last, so that the image arrives in its folder and the queue hears of it together.
+    output, problems = _move_to_folder(files, job)
     return {"output": str(output), "seconds": seconds, "warnings": warnings + problems}
 
 

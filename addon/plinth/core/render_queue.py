@@ -14,7 +14,7 @@ import secrets
 import sys
 import time
 import unicodedata
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, NamedTuple, TypeVar
 
@@ -37,7 +37,8 @@ FORMATS = (
 )
 _EXTENSIONS = {identifier: extension for identifier, _label, extension in FORMATS}
 
-# The order they are applied in: a saved setup first, single picks after it.
+# The order they are applied in: a saved setup first, single picks after it. A scene can have
+# several multi-materials; the second is the kind "multi_material.2", and so on.
 PICK_KINDS = ("setup", "model_set", "environment", "multi_material", "image_style", "camera")
 
 DEFAULT_NAME = "Render"
@@ -335,9 +336,21 @@ def extension_for(file_format: str) -> str:
     return _EXTENSIONS[file_format]
 
 
+def base_kind(kind: str) -> str:
+    """The entry of PICK_KINDS that ``kind`` belongs to."""
+    return kind.partition(".")[0]
+
+
+def in_order(kinds: Iterable[str]) -> list[str]:
+    """``kinds`` in the order they are applied in, without the ones this version doesn't know."""
+    known = [kind for kind in kinds if base_kind(kind) in PICK_KINDS]
+    # The length puts "multi_material.2" before "multi_material.10".
+    return sorted(known, key=lambda kind: (PICK_KINDS.index(base_kind(kind)), len(kind), kind))
+
+
 def combinations(chosen: Mapping[str, Sequence[T]]) -> list[dict[str, T]]:
     """Every way to combine what was chosen, one of each kind; one empty way for no choice."""
-    kinds = [kind for kind in PICK_KINDS if chosen.get(kind)]
+    kinds = in_order(kind for kind, items in chosen.items() if items)
     ways = itertools.product(*(chosen[kind] for kind in kinds))
     return [dict(zip(kinds, way, strict=True)) for way in ways]
 

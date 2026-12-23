@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import bpy
 import numpy as np
 
+from ..core import image_styles as styles_core
 from ..core import render_queue as core
 from . import picks as picks_module
 
@@ -32,6 +33,8 @@ NOTE_NAME = "Plinth Frozen Copy"
 FOLDER_NAME = "renders"
 FALLBACK_FOLDER = Path("Pictures") / "Plinth Renders"
 _BLENDER_DEFAULT_OUTPUT = {"", "/tmp/", "/tmp\\"}
+# What tells the images of one product apart. The rest is in the queue, not in the file name.
+_KINDS_IN_A_NAME = {"camera", "model_set", "multi_material"}
 
 
 # ---------------------------------------------------------------------------
@@ -100,6 +103,7 @@ def freeze(scene: Any, store: Store, ids: Iterable[Any] = ()) -> str:
             {scene, note, *copies.values(), *ids},
             path_remap="ABSOLUTE",
             fake_user=False,
+            compress=True,
         )
     finally:
         for copy in copies.values():
@@ -134,14 +138,8 @@ def _file_format(scene: Any) -> str:
     return chosen if chosen in {item[0] for item in core.FORMATS} else "PNG"
 
 
-def _current_labels(scene: Any) -> list[str]:
-    found = picks_module.choices(scene)
-    return [
-        choice.label
-        for kind in ("camera", *(kind for kind in core.PICK_KINDS if kind != "camera"))
-        for choice in found.get(kind, ())
-        if choice.current
-    ]
+def _camera_first(choices: Iterable[Choice]) -> list[Choice]:
+    return sorted(choices, key=lambda choice: choice.kind != "camera")
 
 
 def job_for(
@@ -149,24 +147,35 @@ def job_for(
     snapshot_uid: str,
     *,
     picks: Mapping[str, str] | None = None,
-    labels: Sequence[str] | None = None,
+    shown: Iterable[Choice] | None = None,
+    named: Iterable[Choice] | None = None,
 ) -> core.Job:
-    """A render of ``scene`` as it is set up now: size, samples, format and folder."""
-    shown = list(labels) if labels is not None else _current_labels(scene)
+    """A render of ``scene`` as it is set up now: size, samples, format and folder.
+
+    ``shown`` is what the image shows and ``named`` the part of it that goes into the name.
+    Without them both follow from what the scene shows now.
+    """
+    if shown is None:
+        found = picks_module.choices(scene)
+        shown = [choice for items in found.values() for choice in items if choice.current]
+    if named is None:
+        named = [
+            choice for choice in shown if core.base_kind(choice.kind) in _KINDS_IN_A_NAME
+        ]
     project = Path(bpy.data.filepath).stem
     render = scene.render
     cycles = render.engine == "CYCLES"
     time_limit = scene.cycles.time_limit if cycles else 0.0
     job = core.Job(
         uid=core.new_uid(),
-        name=core.job_name(project, shown),
+        name=core.job_name(project, [choice.label for choice in _camera_first(named)]),
         snapshot=snapshot_uid,
         scene=scene.name,
         project=project,
         picks=dict(picks or {}),
-        labels=shown,
-        width=max(1, render.resolution_x * render.resolution_percentage // 100),
-        height=max(1, render.resolution_y * render.resolution_percentage // 100),
+        labels=[choice.label for choice in _camera_first(shown)],
+        width=styles_core.clamp_size(render.resolution_x * render.resolution_percentage // 100),
+        height=styles_core.clamp_size(render.resolution_y * render.resolution_percentage // 100),
         samples=scene.cycles.samples if cycles else scene.eevee.taa_render_samples,
         file_format=_file_format(scene),
         folder=_folder(scene),
@@ -204,7 +213,12 @@ def add_several(
 ) -> list[core.Job]:
     """Add every combination of ``chosen``; they share one frozen copy."""
     scene = context.scene
-    combinations = core.combinations(chosen)
+    asked = {
+        kind: items for kind, items in chosen.items() if len(items) > 1 or not items[0].current
+    }
+    # A saved setup brings its own camera, model set and so on. What is showing now replaces
+    # that only when the person ticked something else of the same kind.
+    combinations = core.combinations(asked if "setup" in chosen else chosen)
     ids: set[Any] = set()
     for kind, items in chosen.items():
         for choice in items:
@@ -218,9 +232,10 @@ def add_several(
             for kind, choice in combination.items()
             if "setup" in combination or not choice.current
         }
-        labels = [combination["camera"].label] if "camera" in combination else []
-        labels += [choice.label for kind, choice in combination.items() if kind != "camera"]
-        jobs.append(job_for(scene, uid, picks=picks, labels=labels))
+        named = [
+            choice for kind, choice in combination.items() if kind in asked or kind == "camera"
+        ]
+        jobs.append(job_for(scene, uid, picks=picks, shown=combination.values(), named=named))
     with store.edit() as queue:
         for job in jobs:
             queue.add(job)

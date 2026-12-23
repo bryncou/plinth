@@ -136,6 +136,15 @@ def test_every_combination_comes_once_in_the_order_it_is_applied() -> None:
     assert core.combinations({}) == core.combinations({"camera": []}) == [{}]
 
 
+def test_the_alternatives_of_two_multi_materials_are_combined() -> None:
+    chosen = {"camera": ["Front"], "multi_material.2": ["Oak", "Ash"], "multi_material": ["Red"]}
+    ways = core.combinations(chosen)
+    assert [list(way.values()) for way in ways] == [
+        ["Red", "Oak", "Front"],
+        ["Red", "Ash", "Front"],
+    ]
+
+
 # Reading a stored list ----------------------------------------------------------------------------
 
 

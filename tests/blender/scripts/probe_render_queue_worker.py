@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import math
 import subprocess
 import sys
 import tempfile
@@ -396,13 +397,73 @@ def check_adding(runner: Runner) -> None:
     queued = runner.store.load().jobs
     assert [job.uid for job in queued] == [job.uid for job in (*jobs, added)], queued
     assert queued[3].name == "Speaker - Side - Blue", queued[3]
+    assert added.name == "Speaker - Camera - Model - Red", added
+    assert added.labels == ["Camera", "Model", "First World", "Red", "Default"], added
     assert all(runner.store.snapshot_path(job.snapshot).is_file() for job in queued)
     print("RENDER_QUEUE_ADDING_OK")
+
+
+def check_two_multi_materials(runner: Runner) -> None:
+    """Two multi-materials are two choices, so that their alternatives can be combined."""
+    scene = bpy.context.scene
+    picks = _module("render_queue.picks")
+    part = bpy.data.collections["Other Set"].objects[0]
+    oak, ash = bpy.data.materials.new("Oak"), bpy.data.materials.new("Ash")
+    part.data.materials.append(oak)
+    group = _module("ui.multi_material").create_set(scene, oak)
+    group.items.add().material = ash
+    found = picks.choices(scene)
+    chosen = {kind: found[kind] for kind in ("multi_material", "multi_material.2")}
+    jobs = _module("render_queue.snapshot").add_several(bpy.context, runner.store, chosen)
+    assert [job.labels for job in jobs] == [
+        ["Red", "Oak"],
+        ["Red", "Ash"],
+        ["Blue", "Oak"],
+        ["Blue", "Ash"],
+    ], jobs
+    status = runner.run(jobs[3], name="Blue and Ash")
+    assert status["state"] == "DONE" and not status["warnings"], (status, runner.log)
+    assert picks.apply(scene, jobs[3].picks) == []
+    shown = {slot.material.name for obj in scene.objects for slot in obj.material_slots}
+    assert shown == {"Blue", "Ash"}, shown
+    assert picks.apply(scene, {"multi_material": "Red", "multi_material.2": "Oak"}) == []
+    scene.plinth_multi_materials.remove(1)
+    print("RENDER_QUEUE_TWO_MULTI_MATERIALS_OK")
+
+
+def check_setups(runner: Runner) -> None:
+    """A saved setup brings its own camera; the one showing now doesn't replace it."""
+    scene = bpy.context.scene
+    picks = _module("render_queue.picks")
+    snapshot = _module("render_queue.snapshot")
+    setups = [picks.Choice("setup", key, key.title(), False) for key in ("hero", "side")]
+    cameras = picks.choices(scene)["camera"]
+    jobs = snapshot.add_several(
+        bpy.context, runner.store, {"setup": setups, "camera": cameras[:1]}
+    )
+    assert [job.picks for job in jobs] == [{"setup": "hero"}, {"setup": "side"}], jobs
+    assert [job.name for job in jobs] == ["Speaker - Hero", "Speaker - Side"], jobs
+    jobs = snapshot.add_several(
+        bpy.context, runner.store, {"setup": setups[:1], "camera": cameras}
+    )
+    assert [job.picks["camera"] for job in jobs] == ["Camera", "Side"], jobs
+    status = runner.run(jobs[1], name="No Setups Yet")
+    assert status["state"] == "DONE" and "saved setup" in status["warnings"][0], status
+    print("RENDER_QUEUE_SETUPS_OK")
 
 
 def check_time(runner: Runner, job: Any) -> None:
     status = runner.run(job, quality="TIME", minutes=0.05)
     assert status["state"] == "DONE" and 2.0 < status["seconds"] < 30.0, (status, runner.log)
+    # An image of several tiles gets the same time, not that time for each of its tiles.
+    scene = bpy.context.scene
+    scene.cycles.tile_size = 16
+    scene.camera = bpy.data.objects["Camera"]
+    tiled = _module("render_queue.snapshot").freeze(scene, runner.store)
+    status = runner.run(job, snapshot=tiled, quality="TIME", minutes=0.05)
+    tiles = math.ceil(SIZE[0] / 16) * math.ceil(SIZE[1] / 16)
+    assert tiles >= 6 and status["state"] == "DONE", (tiles, status, runner.log)
+    assert status["seconds"] < tiles * 0.6 * 3.0, (tiles, status)
     print("RENDER_QUEUE_TIME_OK")
 
 
@@ -433,6 +494,8 @@ def main() -> None:
         check_folder(folder, runner, job)
         check_nodes(folder, runner, scene)
         check_adding(runner)
+        check_two_multi_materials(runner)
+        check_setups(runner)
 
         gone = bpy.data.images.new("Gone", 4, 4)
         gone.source = "FILE"

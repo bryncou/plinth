@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What a render in the queue can show: a camera, a model set, a finish and so on.
+"""What a render in the queue can show: a camera, a model set, a material and so on.
 
 A pick is a kind and a key, for example ``{"camera": "Front"}``. The choices come from Plinth's
 own lists, and switching goes through the modules that own them, so a queued render shows
@@ -30,7 +30,7 @@ _NOUNS = {
     "setup": "setup",
     "model_set": "model set",
     "environment": "environment",
-    "multi_material": "finish",
+    "multi_material": "material",
     "image_style": "image style",
     "camera": "camera",
 }
@@ -61,13 +61,11 @@ def _by_name(items: Iterable[Any], key: str) -> Any:
     return next((item for item in items if item.name_full == key), None)
 
 
-def _alternatives(scene: Any) -> list[Any]:
+def _multi_materials(scene: Any) -> list[list[Any]]:
+    """The alternatives of every multi-material, one list for each."""
     return [
-        item.material
+        [item.material for item in group.items if item.material is not None]
         for group in scene.plinth_multi_materials
-        if len(group.items) > 1
-        for item in group.items
-        if item.material is not None
     ]
 
 
@@ -96,12 +94,14 @@ def _environment_choices(scene: Any) -> list[Choice]:
     ]
 
 
-def _multi_material_choices(scene: Any) -> list[Choice]:
+def _multi_material_choices(scene: Any) -> dict[str, list[Choice]]:
+    """One kind for each multi-material, so that their alternatives can be combined."""
     used = {slot.material for obj in scene.objects for slot in obj.material_slots}
-    return [
-        Choice("multi_material", item.name_full, item.name, item in used)
-        for item in _alternatives(scene)
-    ]
+    found = {}
+    for number, materials in enumerate(_multi_materials(scene), 1):
+        kind = "multi_material" if number == 1 else f"multi_material.{number}"
+        found[kind] = [Choice(kind, item.name_full, item.name, item in used) for item in materials]
+    return found
 
 
 def _image_style_choices(scene: Any) -> list[Choice]:
@@ -124,7 +124,6 @@ _CHOICES: dict[str, Callable[[Any], list[Choice]]] = {
     "setup": _setup_choices,
     "model_set": _model_set_choices,
     "environment": _environment_choices,
-    "multi_material": _multi_material_choices,
     "image_style": _image_style_choices,
     "camera": _camera_choices,
 }
@@ -132,17 +131,19 @@ _CHOICES: dict[str, Callable[[Any], list[Choice]]] = {
 
 def choices(scene: Any) -> dict[str, list[Choice]]:
     """The choices of each kind, leaving out kinds with nothing to choose from."""
-    found = {kind: _CHOICES[kind](scene) for kind in core.PICK_KINDS}
+    found = {kind: read(scene) for kind, read in _CHOICES.items()} | _multi_material_choices(scene)
     # One saved setup is a choice (use it or not); one camera is not.
     return {
-        kind: items for kind, items in found.items() if len(items) > (0 if kind == "setup" else 1)
+        kind: found[kind]
+        for kind in core.in_order(found)
+        if len(found[kind]) > (0 if kind == "setup" else 1)
     }
 
 
 def ids_for(scene: Any, picks: Mapping[str, str]) -> set[Any]:
     """What ``picks`` need besides the scene itself.
 
-    The scene already holds its cameras, model sets and alternative finishes, also the hidden
+    The scene already holds its cameras, model sets and alternative materials, also the hidden
     ones. Only the environments it isn't using live outside it.
     """
     if "setup" in picks:
@@ -172,13 +173,14 @@ def _apply_environment(scene: Any, key: str) -> bool:
 
 
 def _apply_multi_material(scene: Any, key: str) -> bool:
-    material = _by_name(_alternatives(scene), key)
-    if material is None:
-        return False
-    for item in multi_material.find_set(scene, material).items:
-        if item.material not in (None, material):
-            multi_material.replace_in_scene(scene, item.material, material)
-    return True
+    for materials in _multi_materials(scene):
+        material = _by_name(materials, key)
+        if material is not None:
+            for other in materials:
+                if other != material:
+                    multi_material.replace_in_scene(scene, other, material)
+            return True
+    return False
 
 
 def _apply_image_style(scene: Any, key: str) -> bool:
@@ -218,11 +220,10 @@ def _apply_setup(scene: Any, key: str) -> list[str]:
 def apply(scene: Any, picks: Mapping[str, str]) -> list[str]:
     """Switch ``scene`` to ``picks``; returns the labels of what is missing."""
     missing: list[str] = []
-    for kind in core.PICK_KINDS:
-        if kind not in picks:
-            continue
-        if kind == "setup":
+    for kind in core.in_order(picks):
+        base = core.base_kind(kind)
+        if base == "setup":
             missing += _apply_setup(scene, picks[kind])
-        elif not _APPLY[kind](scene, picks[kind]):
-            missing.append(f'{_NOUNS[kind]} "{picks[kind]}"')
+        elif not _APPLY[base](scene, picks[kind]):
+            missing.append(f'{_NOUNS[base]} "{picks[kind]}"')
     return missing

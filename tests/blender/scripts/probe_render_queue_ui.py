@@ -160,6 +160,22 @@ def check_several(state: Any, runner: Any) -> None:
     print("RENDER_QUEUE_UI_SEVERAL_OK")
 
 
+def check_copy_settings(state: Any, runner: Any) -> None:
+    first, *others = runner.queue().jobs
+    with runner.edit() as queue:
+        queue.jobs[0].width, queue.jobs[0].samples = 640, 12
+        queue.jobs[1].state = "DONE"
+    state.selected = first.uid
+    names = [job.name for job in runner.queue().jobs]
+    assert bpy.ops.plinth.copy_render_settings() == FINISHED
+    jobs = runner.queue().jobs
+    assert [job.samples == 12 for job in jobs] == [True, False] + [True] * (len(others) - 1), jobs
+    assert [job.name for job in jobs] == names, "each keeps its own name"
+    with runner.edit() as queue:
+        queue.jobs[1].state = "WAITING"
+    print("RENDER_QUEUE_UI_COPY_SETTINGS_OK")
+
+
 def check_fields(state: Any, runner: Any) -> None:
     state.index = 0
     row = state.rows[0]
@@ -356,6 +372,7 @@ def main() -> None:
         check_add(tab, state, runner)
         check_several(state, runner)
         bpy.ops.wm.save_mainfile()
+        check_copy_settings(state, runner)
         check_fields(state, runner)
         check_list(tab, state, runner)
         check_states(tab, state, runner)

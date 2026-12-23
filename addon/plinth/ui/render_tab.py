@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import textwrap
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -125,6 +126,12 @@ def sync(context: Any = None) -> bool:
     return _load_picture(state.selected) or wanted != current
 
 
+def _tidy(context: Any) -> None:
+    """After taking renders off the list: free the disk space of their frozen scenes."""
+    sync(context)
+    runner.store().collect_garbage()
+
+
 def _select(context: Any, uid: str) -> None:
     sync(context)
     _state(context).selected = uid
@@ -199,6 +206,7 @@ _QUALITIES = (
     (core.QUALITY_SAMPLES, "Samples", "Stop at a number of samples"),
     (core.QUALITY_TIME, "Time", "Stop after a number of minutes"),
 )
+_SETTINGS = ("width", "height", "quality", "samples", "minutes", "file_format", "folder")
 _FORMATS = tuple((key, label, f"Save the image as {label}") for key, label, _ in core.FORMATS)
 
 
@@ -389,10 +397,21 @@ class PLINTH_OT_add_render(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _columns(kinds: Iterable[str]) -> list[tuple[str, str, str]]:
+    """The rows of _KINDS that ``kinds`` need, in that order; one for each multi-material."""
+    present = core.in_order(set(kinds))
+    return [
+        (kind, heading, many)
+        for base, heading, many in _KINDS
+        for kind in present
+        if core.base_kind(kind) == base
+    ]
+
+
 def _count_line(chosen: dict[str, int]) -> tuple[int, str]:
     """How many images the ticks make, and the sum in words. Kinds without a tick stay as is."""
     images = math.prod(chosen.values()) if chosen else 0
-    parts = [f"{chosen[kind]} {many}" for kind, _, many in _KINDS if chosen.get(kind, 0) > 1]
+    parts = [f"{chosen[kind]} {many}" for kind, _, many in _columns(chosen) if chosen[kind] > 1]
     total = "1 image" if images == 1 else f"{images} images"
     return images, f"{TIMES.join(parts)} = {total}" if parts else total
 
@@ -423,8 +442,8 @@ class PLINTH_OT_add_several_renders(bpy.types.Operator):
         columns = 0
         for found in available.values():
             columns += math.ceil(len(found) / _CHOICES_PER_COLUMN)
-            # Parts with their own materials each have a current one; ticking them all would
-            # make the same image several times.
+            # Parts can each show another alternative of one multi-material. Ticking them all
+            # would add images that nobody asked for.
             one_current = sum(choice.current for choice in found) == 1
             for choice in found:
                 item = self.choices.add()
@@ -446,10 +465,8 @@ class PLINTH_OT_add_several_renders(bpy.types.Operator):
     def draw(self, _context: Any) -> None:
         layout = self.layout
         row = layout.row()
-        for kind, heading, _many in _KINDS:
+        for kind, heading, _many in _columns(item.kind for item in self.choices):
             items = [item for item in self.choices if item.kind == kind]
-            if not items:
-                continue
             col = row.column()
             col.label(text=heading)
             grid = col.grid_flow(columns=math.ceil(len(items) / _CHOICES_PER_COLUMN), align=True)
@@ -536,7 +553,7 @@ class PLINTH_OT_remove_render(_QueueOperator, bpy.types.Operator):
     def execute(self, context: Any):
         with runner.edit() as queue:
             queue.remove(_state(context).selected)
-        sync(context)
+        _tidy(context)
         return {"FINISHED"}
 
 
@@ -551,6 +568,24 @@ class PLINTH_OT_repeat_render(_QueueOperator, bpy.types.Operator):
         with runner.edit() as queue:
             queue.reset(_state(context).selected)
         sync(context)
+        return {"FINISHED"}
+
+
+class PLINTH_OT_copy_render_settings(_QueueOperator, bpy.types.Operator):
+    """Give every render that waits the size, quality, format and folder of this one"""
+
+    bl_idname = "plinth.copy_render_settings"
+    bl_label = "Use These Settings for All"
+
+    def execute(self, context: Any):
+        with runner.edit() as queue:
+            source = queue.find(_state(context).selected)
+            waiting = [job for job in queue.jobs if job.state == core.WAITING and job != source]
+            for job in waiting:
+                for name in _SETTINGS:
+                    setattr(job, name, getattr(source, name))
+        noun = "render" if len(waiting) == 1 else "renders"
+        self.report({"INFO"}, f"Changed {len(waiting)} waiting {noun}")
         return {"FINISHED"}
 
 
@@ -585,7 +620,7 @@ class PLINTH_OT_clear_finished_renders(bpy.types.Operator):
     def execute(self, context: Any):
         with runner.edit() as queue:
             queue.clear_finished()
-        sync(context)
+        _tidy(context)
         return {"FINISHED"}
 
 
@@ -613,7 +648,7 @@ class PLINTH_OT_remove_all_renders(bpy.types.Operator):
         with runner.edit() as queue:
             for uid in [job.uid for job in queue.jobs]:
                 queue.remove(uid)
-        sync(context)
+        _tidy(context)
         return {"FINISHED"}
 
 
@@ -785,11 +820,12 @@ class PLINTH_MT_render_queue(bpy.types.Menu):
     def draw(self, _context: Any) -> None:
         layout = self.layout
         layout.operator("plinth.repeat_render", icon=icons.RELOAD)
+        layout.operator("plinth.copy_render_settings", icon=icons.COPY_SETTINGS)
         layout.separator()
         layout.operator("plinth.tick_renders", text="Tick All", icon=icons.TICKED).tick = True
         layout.operator("plinth.tick_renders", text="Untick All", icon=icons.UNTICKED).tick = False
         layout.separator()
-        layout.operator("plinth.clear_finished_renders")
+        layout.operator("plinth.clear_finished_renders", icon=icons.RENDER_DONE)
         layout.operator("plinth.remove_all_renders", icon=icons.DELETE)
 
 
@@ -963,6 +999,7 @@ _CLASSES: tuple[type[Any], ...] = (
     PLINTH_OT_duplicate_render,
     PLINTH_OT_remove_render,
     PLINTH_OT_repeat_render,
+    PLINTH_OT_copy_render_settings,
     PLINTH_OT_tick_renders,
     PLINTH_OT_clear_finished_renders,
     PLINTH_OT_remove_all_renders,

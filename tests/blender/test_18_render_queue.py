@@ -20,6 +20,8 @@ def test_queue_renders_what_blender_renders() -> None:
         "FOLDER",
         "NODES",
         "ADDING",
+        "TWO_MULTI_MATERIALS",
+        "SETUPS",
         "WARNINGS",
         "FAILURES",
         "TIME",

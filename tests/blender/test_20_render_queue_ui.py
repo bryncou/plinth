@@ -12,6 +12,17 @@ def test_render_queue_tab() -> None:
     result = run_blender_script(script, extension_module(), timeout=240)
     output = (result.stdout or "") + "\n" + (result.stderr or "")
     assert result.returncode == 0, f"render queue tab probe exited {result.returncode}\n{output}"
-    for name in ("EMPTY", "ADD", "SEVERAL", "FIELDS", "LIST", "STATES", "PICTURE", "MANY", "STOCK"):
+    for name in (
+        "EMPTY",
+        "ADD",
+        "SEVERAL",
+        "COPY_SETTINGS",
+        "FIELDS",
+        "LIST",
+        "STATES",
+        "PICTURE",
+        "MANY",
+        "STOCK",
+    ):
         assert f"RENDER_QUEUE_UI_{name}_OK" in output, output
     assert "Traceback" not in output, output
