@@ -397,6 +397,7 @@ class PLINTH_PT_material_textures(bpy.types.Panel):
     bl_region_type = "WINDOW"
     bl_context = "material"
     bl_order = 12
+    bl_options = {"HIDE_HEADER"}
 
     @classmethod
     def poll(cls, context: Any) -> bool:

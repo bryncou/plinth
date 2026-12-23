@@ -259,27 +259,24 @@ _REGION_FLAGS_BY_SPACE: dict[str, dict[str, str]] = {
 # Region types that are always present and visible, whatever the editor flags say.
 _ALWAYS_VISIBLE_REGIONS = {"WINDOW", "EXECUTE"}
 
-def _is_studio_screen(screen) -> bool:
-    """Whether ``screen`` belongs to Plinth's Studio workspace."""
-    if screen is None:
-        return False
-    try:
-        workspace = bpy.data.workspaces.get(studio_core.STUDIO_NAME)
-        if workspace is None:
-            return False
-        return any(item == screen for item in workspace.screens)
-    except Exception:  # noqa: BLE001
-        return False
+def studio_screens() -> list:
+    """Screens laid out as the Studio.
 
-
-def _studio_screens() -> list:
+    Blender also lists its pop-out windows (Preferences, the render, the Material Graph) under
+    the workspace they were opened from; those are temporary screens and keep their own editor.
+    """
     try:
         workspace = bpy.data.workspaces.get(studio_core.STUDIO_NAME)
         if workspace is not None:
-            return list(workspace.screens)
+            return [screen for screen in workspace.screens if not screen.is_temporary]
     except Exception:  # noqa: BLE001
         pass
     return []
+
+
+def _is_studio_screen(screen) -> bool:
+    """Whether ``screen`` is laid out as the Studio."""
+    return screen is not None and screen in studio_screens()
 
 
 def _non_bar_areas(screen) -> list:
@@ -321,7 +318,7 @@ def _screen_by_name(name: str):
         screen = None
     if screen is not None and _is_studio_screen(screen):
         return screen
-    screens = _studio_screens()
+    screens = studio_screens()
     return screens[0] if screens else None
 
 
@@ -582,7 +579,7 @@ def _frame_watch_tick():
         _FRAME_WATCH = False
         return None
     try:
-        for screen in _studio_screens():
+        for screen in studio_screens():
             for area in _non_bar_areas(screen):
                 if area_role(screen, area) == ROLE_CENTRE:
                     _apply_camera_frame(screen, area)
@@ -715,7 +712,7 @@ def restore_stock_region_flags(screens=None) -> None:
     the first thing in the region; leaving Studio (Open in Blender, disabling the add-on)
     restores both, so stock Blender is untouched outside Plinth/Studio.
     """
-    targets = list(screens) if screens is not None else _studio_screens()
+    targets = list(screens) if screens is not None else studio_screens()
     for target in targets:
         for area in _non_bar_areas(target):
             if area_role(target, area) != ROLE_PROJECT:
@@ -944,7 +941,7 @@ def apply(screen) -> None:
 
 
 def _apply_to_studio_screens() -> None:
-    for screen in _studio_screens():
+    for screen in studio_screens():
         apply(screen)
 
 

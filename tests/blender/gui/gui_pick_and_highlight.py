@@ -23,6 +23,7 @@ from mathutils import Vector
 
 MODULE = os.environ.get("PLINTH_MODULE", "bl_ext.user_default.plinth")
 STEP_SECONDS = 0.25
+OK_MESSAGE = "PICK_AND_HIGHLIGHT_OK"
 
 bpy.context.preferences.view.show_splash = False
 
@@ -152,7 +153,7 @@ def run(walk):
     try:
         next(walk)
     except StopIteration:
-        print("PICK_AND_HIGHLIGHT_OK", flush=True)
+        print(OK_MESSAGE, flush=True)
         finish(0)
     except Exception:  # noqa: BLE001
         traceback.print_exc()

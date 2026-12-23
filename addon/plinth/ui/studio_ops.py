@@ -446,7 +446,7 @@ class PLINTH_OT_frame_all(bpy.types.Operator):
 
 
 class PLINTH_OT_frame_selected(bpy.types.Operator):
-    """Frame the selected part (double-click in the viewport)."""
+    """Frame the selected part (Shift+F in the viewport)."""
 
     bl_idname = "plinth.frame_selected"
     bl_label = "Frame Part"

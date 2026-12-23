@@ -127,7 +127,7 @@ describes the system boundaries that every later stage builds on and the planned
   live `Sample current/max` text that Blender 5.2 does not expose to Python. `Open in Blender`
   tears down the override and restores stock viewport chrome/preferences; `Back to Studio`
   re-applies it (also available in the stock Window menu while escaped). F/zoom/frame keymaps,
-  `GIZMO_GT_button_2d` navigation buttons, double-click frame and hidden-editor shortcut locks
+  `GIZMO_GT_button_2d` navigation buttons, double-click to edit a part's material and hidden-editor shortcut locks
   (Tab/N/T) are registered in the add-on keyconfig; Ctrl+Z/S/O remain Blender's default bindings.
 - **Stage 01 live HUD and placeholder panels.** The viewport HUD draws EV and device with
   `gpu`/`blf` in `studio_draw.py`, beside Blender's native engine-info sample line. All Stage 01
@@ -185,8 +185,9 @@ describes the system boundaries that every later stage builds on and the planned
   Principled material (`PrincipledBSDFWrapper`; linked sockets show "from texture" read-only;
   materials without a Principled show "Blender material – Open graph") and never rewrites a user
   material. `core/inspector.py` is the pure layout/hit-test/slider model; `ui/studio_draw.py` paints
-  the panel. **Open graph** turns the left Studio dock into a pinned `NODE_EDITOR` on the material's
-  node tree and lifts the Studio override; `plinth.back_to_studio` restores the four viewports.
+  the panel. **Material Graph** opens Blender's Shader Editor in a temporary window of its own that
+  follows the picked part; the Studio stays as it is (`screen_contract.studio_screens` leaves
+  temporary windows out).
   Colour input uses Blender's own colour picker (Hex, RGB, HSV and eyedropper);
   `core/colour_books.py` is the hook for licensed Pantone/RAL data.
 

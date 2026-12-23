@@ -358,7 +358,7 @@ def _check_plain_materials(finish_inspector, inspector_core, part) -> None:
 
 
 def _check_inspector_operators(finish_builder, finish_inspector, core, part) -> None:
-    """Inspector buttons: Make unique, Open graph and Back to Studio restore the layout."""
+    """Inspector buttons: Make unique, and the Material Graph leaves the Studio as it is."""
     spec = core.FinishSpec(id="og", name="Open Graph Finish", category="Plastics", type="plastic")
     material = finish_builder.create_finish_material(spec)
     part.data.materials.clear()
@@ -372,42 +372,13 @@ def _check_inspector_operators(finish_builder, finish_inspector, core, part) -> 
 
     studio_shell = finish_inspector_studio_shell()
     contract = importlib.import_module(f"{_module_arg()}.ui.screen_contract")
+    # The Material Graph is a window of its own, which only exists with a display
+    # (tests/blender/gui/gui_edit_material.py). The Studio itself never changes for it.
     screen = bpy.context.window_manager.windows[0].screen
-    for attempt in range(2):
-        assert studio_shell.is_studio_mode() is True
-        _assert_studio_layout(contract, screen)
-        result = bpy.ops.plinth.open_graph(material=material.name)
-        assert result == {"FINISHED"}, result
-        assert studio_shell.is_studio_mode() is False
-        areas = list(screen.areas)
-        assert [area.type for area in areas] == [
-            "VIEW_3D",
-            "NODE_EDITOR",
-            "PROPERTIES",
-            "OUTLINER",
-        ], [area.type for area in areas]
-        editor = areas[1]
-        assert contract.area_role(screen, editor) == contract.ROLE_LIBRARY
-        assert sum(1 for area in areas if area.type == "VIEW_3D") == 1
-        assert sum(1 for area in areas if area.type == "NODE_EDITOR") == 1
-        assert contract.area_role(screen, areas[0]) == contract.ROLE_CENTRE
-        assert contract.area_role(screen, areas[2]) == contract.ROLE_PROJECT
-        assert contract.area_role(screen, areas[3]) == contract.ROLE_SCENE
-        space = editor.spaces.active
-        assert space.tree_type == "ShaderNodeTree"
-        assert space.shader_type == "OBJECT"
-        assert space.node_tree == material.node_tree
-        assert space.pin is True
-        # Pinned: switching the part to another material keeps this material's graph open.
-        other = bpy.data.materials.new("Unrelated Finish")
-        other.use_nodes = True
-        part.material_slots[0].material = other
-        assert space.node_tree == material.node_tree, "pinned editor followed the active material"
-        part.material_slots[0].material = unique
-        assert bpy.ops.plinth.back_to_studio() == {"FINISHED"}
-        assert studio_shell.is_studio_mode() is True
-        _assert_studio_layout(contract, screen)
-        print(f"FINISH_OPEN_GRAPH attempt={attempt + 1} OK", flush=True)
+    assert bpy.ops.plinth.open_graph(material=material.name) == {"CANCELLED"}
+    assert studio_shell.is_studio_mode() is True
+    _assert_studio_layout(contract, screen)
+    print("FINISH_OPEN_GRAPH_OK", flush=True)
 
 
 def _assert_studio_layout(contract, screen) -> None:

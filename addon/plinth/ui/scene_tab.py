@@ -111,11 +111,11 @@ def _original_cad_colour(context: Any, obj: Any) -> str:
 
 
 class PLINTH_OT_part_edit_finish(bpy.types.Operator):
-    """Edit Finish: open the Material tab to edit the active part's finish."""
+    """Edit Material: open the Material tab on the active part's material."""
 
     bl_idname = "plinth.part_edit_finish"
-    bl_label = "Edit Finish"
-    bl_description = "Open the Material tab and edit the active part's finish"
+    bl_label = "Edit Material"
+    bl_description = "Open this part's material in the Material tab"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
@@ -352,7 +352,7 @@ class PLINTH_PT_scene_part(_ScenePanel, bpy.types.Panel):
         _split_row(col, "Finish", material.name if material is not None else "None")
         row = layout.row(align=True)
         row.active = material is not None
-        row.operator("plinth.part_edit_finish", text="Edit", icon=icons.EDIT)
+        row.operator("plinth.part_edit_finish", icon=icons.EDIT)
         row.operator("plinth.part_finish_unlink", text="Unlink", icon=icons.UNLINK)
         _place_buttons(layout)
 
@@ -516,9 +516,8 @@ class _SceneMaterialsPanel:
         material = bpy.data.materials[index] if index < len(bpy.data.materials) else None
         row = layout.row()
         row.enabled = material in used
-        operator = row.operator("plinth.material_edit", text="Edit", icon=icons.EDIT)
+        operator = row.operator("plinth.material_edit", icon=icons.EDIT)
         operator.material = material.name if material is not None else ""
-        operator.open_tab = True
 
 
 class PLINTH_PT_scene_materials_object(_SceneMaterialsPanel, bpy.types.Panel):
