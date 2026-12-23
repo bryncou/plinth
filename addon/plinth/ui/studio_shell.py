@@ -263,6 +263,8 @@ _TOP_ROW_BUTTONS: tuple[tuple[str, str, str, str, str], ...] = (
     ("top_walkthrough", "operator", "plinth.cam_walk", "Walkthrough", "FORWARD"),
 )
 
+_TOP_ROW_MENU_UNITS = 5.0
+
 
 class PLINTH_HT_topbar(bpy.types.Header):
     """Studio top bar drawn in place of Blender's stock TOPBAR_HT_upper_bar."""
@@ -290,7 +292,10 @@ class PLINTH_HT_topbar(bpy.types.Header):
             row.separator(type="LINE")
             for _key, kind, idname, text, icon in enabled:
                 if kind == "menu":
-                    row.menu(idname, text=text, icon=icon)
+                    # A header menu sizes itself too small for an icon and a name ("Set tar...").
+                    item = row.row()
+                    item.ui_units_x = _TOP_ROW_MENU_UNITS
+                    item.menu(idname, text=text, icon=icon)
                 else:
                     row.operator(idname, text=text, icon=icon)
         try:

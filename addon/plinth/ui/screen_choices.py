@@ -68,7 +68,8 @@ def _studio_library_spaces() -> list[Any]:
                 if getattr(area, "type", "") != "FILE_BROWSER":
                     continue
                 space = getattr(area.spaces, "active", None)
-                if space is not None and getattr(space, "type", "") == "FILE_BROWSER":
+                # Not an open or save dialog: only the Asset Browser is the Library.
+                if space is not None and getattr(space, "browse_mode", "") == "ASSETS":
                     spaces.append(space)
     except Exception:  # noqa: BLE001
         pass

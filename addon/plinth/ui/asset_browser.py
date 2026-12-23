@@ -178,18 +178,11 @@ DROP_MODE_SHORT_LABELS: dict[str, str] = {
     drops_core.MODE_UNIQUE: "New copy",
 }
 
-# Compact labels for the category dropdown that takes the category grid's place when the
-# Folder list is off: the header needs the width at the 1440 px Studio window size.
-CATEGORY_HEADER_LABELS: dict[str, str] = {
-    "ALL": "All",
-    "MATERIALS": "Materials",
-    "COLOURS": "Colours",
-    "ENVIRONMENTS": "Envs",
-    "LIGHTING": "Lighting",
-    "BACKPLATES": "Backplates",
-    "MODELS": "Models",
-    "FAVOURITES": "Favourites",
-}
+# Width of the category dropdown that takes the grid's place while the Folder list is off. A
+# menu button in a header sizes itself too small for an icon and a name, so it is fixed here;
+# it fits "Environments", the longest name.
+CATEGORY_MENU_UNITS = 6.0
+CATEGORY_LABELS: dict[str, str] = {item[0]: item[1] for item in CATEGORY_ENUM_ITEMS}
 CATEGORY_ICONS: dict[str, str] = {item[0]: item[3] for item in CATEGORY_ENUM_ITEMS}
 
 DROP_MODE_ICONS: dict[str, str] = {item[0]: item[3] for item in DROP_MODE_ITEMS}
@@ -215,10 +208,9 @@ def button_for(key: str) -> CategoryButton | None:
     return None
 
 
-def category_header_label(key: str) -> str:
-    """Short label for the header category dropdown (keeps the row from overflowing)."""
+def category_label(key: str) -> str:
     text = str(key or "ALL").upper()
-    return CATEGORY_HEADER_LABELS.get(text, CATEGORY_HEADER_LABELS["ALL"])
+    return CATEGORY_LABELS.get(text, CATEGORY_LABELS["ALL"])
 
 
 def category_icon(key: str) -> str:
@@ -334,7 +326,7 @@ def studio_asset_space(context=None):
     try:
         from . import screen_contract
 
-        for screen in screen_contract._studio_screens():  # noqa: SLF001 - Studio screen list
+        for screen in screen_contract.studio_screens():
             area = screen_contract.library_area(screen)
             if area is None:
                 continue
@@ -498,19 +490,24 @@ def draw_asset_header(layout, context) -> None:
     wm = getattr(context, "window_manager", None)
     ui = getattr(wm, "plinth_ui", None) if wm is not None else None
     row = layout.row(align=True)
+    category_menu = False
     if ui is not None and not screen_choices.choice("lib_folders"):
         entries = visible_category_entries()
+        category_menu = bool(entries)
         if entries:
             current = str(getattr(ui, "library_category", "ALL") or "ALL").upper()
             if current not in entries:
                 current = "ALL"
-            row.menu(
+            menu = row.row(align=True)
+            menu.ui_units_x = CATEGORY_MENU_UNITS
+            menu.menu(
                 PLINTH_MT_library_category.bl_idname,
-                text="" if narrow else category_header_label(current),
+                text=category_label(current),
                 icon=category_icon(current),
             )
-    # Blender's own library dropdown: Plinth Finishes, All, My Finishes and user libraries.
-    if narrow:
+    # Blender's own library dropdown: Plinth Finishes, All, My Finishes and user libraries. It
+    # gives up its name when the category dropdown needs the room.
+    if narrow or category_menu:
         row.prop(params, "asset_library_reference", text="", icon="ASSET_MANAGER", icon_only=True)
     else:
         row.prop(params, "asset_library_reference", text="")

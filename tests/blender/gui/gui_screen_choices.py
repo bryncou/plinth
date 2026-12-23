@@ -242,9 +242,17 @@ def steps():
         assert panel_present(all_top, rect), "the panel closed while ticking the top row"
         assert _top_changed(default_pixels, all_top), "all top-row buttons did not show"
 
-        # Untick Models and Folder list with clicks.
+        # Untick Models while the Library shows only Models: the Library must show everything
+        # again, not just move the highlight to All. The headless suite has no params to check.
+        params = asset_browser.asset_params()
+        ui.library_category = "MODELS"
+        assert params.catalog_id, "the Library did not switch to Models"
         yield from click(right_spots[6])
         assert show.lib_models is False, "clicking Models did not untick it"
+        assert ui.library_category == "ALL", ui.library_category
+        shown = params.asset_catalog_visibility
+        assert shown == "ALL", f"the Library still shows only Models: {shown}"
+        # Folder list, with a click as well.
         yield from click(right_spots[0])
         assert show.lib_folders is False, "clicking Folder list did not untick it"
         for _ in range(4):
