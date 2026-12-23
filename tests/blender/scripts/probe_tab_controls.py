@@ -282,6 +282,70 @@ def check_image(scene: Any) -> None:
     print("TAB_CONTROLS_IMAGE_OK")
 
 
+def check_looks(scene: Any) -> None:
+    image = scene.plinth_image
+    styles = scene.plinth_image_styles
+    view = scene.view_settings
+    rig = _module("ui.image_rig")
+    core_styles = _module("core.image_styles")
+    look_operator = getattr(bpy.types, "PLINTH_OT_image_look_add", None)
+    assert look_operator is not None and "UNDO" in look_operator.bl_options
+    assert getattr(bpy.types, "PLINTH_MT_image_looks", None) is not None
+    assert bpy.ops.plinth.image_look_add.poll()
+
+    # Remember the view transform: adding a look keeps it.
+    transform = str(view.view_transform)
+    view.exposure = 0.6
+    image.contrast = 0.4
+    image.bloom_intensity = 0.8
+    image.bloom = True
+    previous_index = int(styles.active)
+    previous_name = styles.styles[previous_index].name
+    previous_count = len(styles.styles)
+
+    # One click adds a named style and makes it active; the previous style stays untouched.
+    assert bpy.ops.plinth.image_look_add(look="dramatic") == FINISHED
+    assert len(styles.styles) == previous_count + 1
+    assert styles.active == previous_count
+    added_index = int(styles.active)
+    assert styles.styles[styles.active].name == "Dramatic"
+    assert str(view.view_transform) == transform
+    values = rig.image_controls(scene)
+    assert _near(view.exposure, -0.35), view.exposure
+    assert _near(values["contrast"], 0.45) and values["contrast_on"] == 1.0, values
+    assert _near(values["vignette_strength"], 0.65) and _near(values["vignette_size"], 0.35)
+    assert values["vignette_on"] == 1.0, values
+
+    styles.index = previous_index
+    values = rig.image_controls(scene)
+    assert styles.styles[previous_index].name == previous_name
+    assert _near(view.exposure, 0.6), view.exposure
+    assert _near(values["contrast"], 0.4), values
+    assert _near(values["bloom_intensity"], 0.8) and values["bloom_on"] == 1.0, values
+    styles.index = added_index
+    assert _near(view.exposure, -0.35)
+
+    # Names stay unique when the same look is added twice.
+    assert bpy.ops.plinth.image_look_add(look="dramatic") == FINISHED
+    assert styles.styles[styles.active].name == "Dramatic 2", styles.styles[styles.active].name
+
+    # Warm Film turns white balance on and writes its temperature and tint.
+    assert bpy.ops.plinth.image_look_add(look="warm_film") == FINISHED
+    assert view.use_white_balance is True
+    assert _near(view.white_balance_temperature, 7400.0, 1.0e-2)
+    assert _near(view.white_balance_tint, 10.0, 1.0e-2)
+
+    # Every look in the core data adds cleanly with its controls on.
+    for look_id, data in core_styles.LOOKS.items():
+        assert bpy.ops.plinth.image_look_add(look=look_id) == FINISHED
+        values = rig.image_controls(scene)
+        for key, expected in data["controls"].items():
+            assert _near(values[key], expected), (look_id, key, values[key])
+        assert styles.styles[styles.active].name.startswith(str(data["name"]))
+    assert str(view.view_transform) == transform
+    print("TAB_CONTROLS_LOOKS_OK")
+
+
 def check_effects(scene: Any, folder: Path) -> None:
     import numpy as np
 
@@ -502,6 +566,7 @@ def main() -> None:
         check_lighting(scene)
         check_camera(scene)
         check_image(scene)
+        check_looks(scene)
         check_effects(scene, folder)
         check_textures(folder)
         check_multi_material(scene)

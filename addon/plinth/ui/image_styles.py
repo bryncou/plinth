@@ -5,6 +5,8 @@
 The active style is the scene itself: Blender's colour management and the Plinth Image node.
 Choosing another style stores the current settings as JSON in the style being left and writes
 the other style's settings to the scene, so stock Blender always renders the active style.
+Add a Look adds a new style for a ready-made look from ``core.image_styles.LOOKS`` and keeps
+the style that was active untouched.
 """
 
 from __future__ import annotations
@@ -230,6 +232,24 @@ def add_style(scene: Any, *, copy_active: bool) -> Any:
     return style
 
 
+def add_look(scene: Any, look_id: str) -> Any:
+    """Add a new image style for a named look and make it active; the old style is kept."""
+    data = core.LOOKS.get(str(look_id))
+    if data is None:
+        raise KeyError(f"unknown look {look_id!r}")
+    style = add_style(scene, copy_active=False)
+    settings = scene.plinth_image_styles
+    taken = {
+        other.name for other in settings.styles if other.as_pointer() != style.as_pointer()
+    }
+    style.name = core.unique_name(str(data["name"]), taken)
+    controls = rig_core.default_image_controls()
+    controls.update({str(key): float(value) for key, value in data["controls"].items()})
+    write_look(scene, {"view": dict(data["view"]), "controls": controls})
+    _store_active(scene)
+    return style
+
+
 def delete_style(scene: Any) -> None:
     settings = scene.plinth_image_styles
     removed = settings.active
@@ -347,6 +367,37 @@ class PLINTH_OT_image_style_duplicate(_StyleOperator, bpy.types.Operator):
         return {"FINISHED"}
 
 
+class PLINTH_OT_image_look_add(_StyleOperator, bpy.types.Operator):
+    """Add a new image style with a ready-made look and make it active"""
+
+    bl_idname = "plinth.image_look_add"
+    bl_label = "Add Look"
+
+    look: bpy.props.StringProperty(name="Look", default="")  # type: ignore[valid-type]
+
+    def execute(self, context: Any):
+        try:
+            add_look(context.scene, str(self.look))
+        except KeyError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class PLINTH_MT_image_looks(bpy.types.Menu):
+    """Add a Look: one click adds a new style with a ready-made look."""
+
+    bl_idname = "PLINTH_MT_image_looks"
+    bl_label = "Add a Look"
+
+    def draw(self, _context: Any) -> None:
+        for look_id, data in core.LOOKS.items():
+            operator = self.layout.operator(
+                PLINTH_OT_image_look_add.bl_idname, text=str(data["name"])
+            )
+            operator.look = look_id
+
+
 class PLINTH_OT_image_style_delete(_StyleOperator, bpy.types.Operator):
     """Delete this image style. A locked style, and the last one, can't be deleted"""
 
@@ -422,6 +473,7 @@ class PLINTH_PT_image_styles(bpy.types.Panel):
         col.operator("plinth.image_style_add", text="", icon=icons.ADD)
         col.operator("plinth.image_style_duplicate", text="", icon=icons.DUPLICATE)
         col.operator("plinth.image_style_delete", text="", icon=icons.DELETE)
+        layout.menu(PLINTH_MT_image_looks.bl_idname)
         modes = layout.row(align=True)
         modes.enabled = not is_locked(scene)
         modes.prop(settings, "mode", expand=True)
@@ -432,6 +484,8 @@ _CLASSES: tuple[type[Any], ...] = (
     PLINTH_PG_image_styles,
     PLINTH_OT_image_style_add,
     PLINTH_OT_image_style_duplicate,
+    PLINTH_OT_image_look_add,
+    PLINTH_MT_image_looks,
     PLINTH_OT_image_style_delete,
     PLINTH_UL_image_styles,
     PLINTH_PT_image_styles,

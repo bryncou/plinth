@@ -18,6 +18,102 @@ MODE_PHOTOGRAPHIC = "PHOTOGRAPHIC"
 DEFAULT_STYLE_NAME = "Default"
 NEW_STYLE_NAME = "Image Style"
 
+# One-click looks. Each adds a new image style; anything not listed stays at its default.
+# Control keys are Plinth Image group inputs (see core.image_rig.IMAGE_CONTROLS) and every
+# section a look uses also switches its <section>_on control to 1.
+LOOKS: dict[str, dict[str, Any]] = {
+    "crisp_catalogue": {
+        "name": "Crisp Catalogue",
+        "view": {},
+        "controls": {
+            "contrast": 0.15,
+            "contrast_on": 1.0,
+            "vibrance": 0.15,
+            "vibrance_on": 1.0,
+        },
+    },
+    "soft_airy": {
+        "name": "Soft and Airy",
+        "view": {"exposure": 0.2},
+        "controls": {
+            "contrast": -0.25,
+            "contrast_on": 1.0,
+            "saturation": -0.1,
+            "saturation_on": 1.0,
+            "bloom_intensity": 0.35,
+            "bloom_radius": 0.7,
+            "bloom_threshold": 0.9,
+            "bloom_on": 1.0,
+        },
+    },
+    "rich_colour": {
+        "name": "Rich Colour",
+        "view": {"exposure": -0.1},
+        "controls": {
+            "contrast": 0.12,
+            "contrast_on": 1.0,
+            "saturation": 0.12,
+            "saturation_on": 1.0,
+            "vibrance": 0.3,
+            "vibrance_on": 1.0,
+        },
+    },
+    "dramatic": {
+        "name": "Dramatic",
+        "view": {"exposure": -0.35},
+        "controls": {
+            "contrast": 0.45,
+            "contrast_on": 1.0,
+            "vignette_strength": 0.65,
+            "vignette_size": 0.35,
+            "vignette_on": 1.0,
+        },
+    },
+    "warm_film": {
+        "name": "Warm Film",
+        "view": {
+            "use_white_balance": True,
+            "white_balance_temperature": 7400.0,
+            "white_balance_tint": 10.0,
+        },
+        "controls": {
+            "contrast": -0.1,
+            "contrast_on": 1.0,
+            "saturation": -0.15,
+            "saturation_on": 1.0,
+            "vignette_strength": 0.35,
+            "vignette_size": 0.45,
+            "vignette_on": 1.0,
+            "aberration": 0.12,
+            "aberration_on": 1.0,
+        },
+    },
+    "cool_clean": {
+        "name": "Cool and Clean",
+        "view": {
+            "use_white_balance": True,
+            "white_balance_temperature": 6000.0,
+            "white_balance_tint": 10.0,
+        },
+        "controls": {
+            "contrast": 0.15,
+            "contrast_on": 1.0,
+            "saturation": -0.1,
+            "saturation_on": 1.0,
+        },
+    },
+    "black_white": {
+        "name": "Black and White",
+        "view": {"exposure": -0.3},
+        "controls": {
+            "contrast": 0.15,
+            "contrast_on": 1.0,
+            "saturation": -1.0,
+            "saturation_on": 1.0,
+        },
+    },
+}
+
 SIZE_MIN = 4
 SIZE_MAX = 65536
 
