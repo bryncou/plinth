@@ -598,6 +598,131 @@ def check_light_pins() -> None:
     print("ENVIRONMENT_PINS_OK")
 
 
+def check_live_thumbnail() -> None:
+    """Every HDRI and pin setting changes the picture and makes the tab redraw it."""
+    scene = reset()
+    rig, tab, _builder, _core = modules()
+    tab._studio_poll = lambda: True
+    ui = bpy.context.window_manager.plinth_ui
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Live HDRI", directions(256, 128) * 0.25 + 0.35))
+    world = scene.world
+    assert bpy.ops.plinth.env_pin_add() == {"FINISHED"}
+    pin = tab.active_pin(world)
+    pin.inputs["Azimuth"].default_value = 0.8
+    pin.inputs["Elevation"].default_value = 0.4
+    pin.inputs["Size"].default_value = 1.0
+    pin.inputs["Softness"].default_value = 0.3
+    pin.inputs["Brightness"].default_value = 10.0
+    pin.inputs["Light Colour"].default_value = (1.0, 0.6, 0.3, 1.0)
+
+    def snap() -> tuple[np.ndarray, tuple]:
+        pixels = rig.thumbnail_with_pins(world, pin, tab.get_brightness(world))
+        return pixels.copy(), tab._pins_shown(world)
+
+    def check(name: str, apply, revert) -> None:
+        before_pixels, before_shown = snap()
+        apply()
+        tab.build_preview(world)
+        after_pixels, after_shown = snap()
+        difference = float(np.abs(after_pixels[..., :3] - before_pixels[..., :3]).max())
+        assert difference > 0.01, (name, difference)
+        assert after_shown != before_shown, f"{name} did not change _pins_shown"
+        shown = tab._SHOWN.get(tab._preview_name(rig.hdri_image(world)))
+        assert shown == after_shown, f"{name} did not redraw the preview"
+        revert()
+
+    def set_input(name: str, value) -> None:
+        pin.inputs[name].default_value = value
+
+    check(
+        "HDRI Brightness",
+        lambda: setattr(ui, "environment_brightness", 1.0),
+        lambda: setattr(ui, "environment_brightness", 0.0),
+    )
+    check(
+        "Contrast",
+        lambda: setattr(env, "contrast", 2.0),
+        lambda: setattr(env, "contrast", 1.0),
+    )
+    check(
+        "Rotation",
+        lambda: setattr(env, "rotation", math.pi / 2.0),
+        lambda: setattr(env, "rotation", 0.0),
+    )
+    check(
+        "Light the scene",
+        lambda: setattr(env, "background_on", False),
+        lambda: setattr(env, "background_on", True),
+    )
+    check(
+        "Pin Azimuth",
+        lambda: set_input("Azimuth", 1.6),
+        lambda: set_input("Azimuth", 0.8),
+    )
+    check(
+        "Pin Elevation",
+        lambda: set_input("Elevation", -0.5),
+        lambda: set_input("Elevation", 0.4),
+    )
+    check("Pin Size", lambda: set_input("Size", 0.5), lambda: set_input("Size", 1.0))
+    check(
+        "Pin Softness",
+        lambda: set_input("Softness", 1.0),
+        lambda: set_input("Softness", 0.3),
+    )
+    check(
+        "Pin Brightness",
+        lambda: set_input("Brightness", 1.0),
+        lambda: set_input("Brightness", 10.0),
+    )
+    check(
+        "Pin Colour",
+        lambda: set_input("Light Colour", (0.2, 0.4, 1.0, 1.0)),
+        lambda: set_input("Light Colour", (1.0, 0.6, 0.3, 1.0)),
+    )
+    check(
+        "Pin on/off",
+        lambda: setattr(pin, "mute", True),
+        lambda: setattr(pin, "mute", False),
+    )
+    print("ENVIRONMENT_THUMBNAIL_OK")
+
+
+def check_picture_rotation() -> None:
+    """A quarter turn rolls the picture the same way as an equirectangular render."""
+    scene = reset()
+    rig, _tab, _builder, _core = modules()
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Turn HDRI", directions(256, 128) * 0.25 + 0.35))
+    world = scene.world
+    for obj in [obj for obj in scene.objects if obj.type == "MESH"]:
+        bpy.data.objects.remove(obj)
+    camera = scene.camera
+    camera.data.type = "PANO"
+    camera.data.panorama_type = "EQUIRECTANGULAR"
+    scene.render.resolution_x, scene.render.resolution_y = 256, 128
+    camera.location = (0.0, 0.0, 0.0)
+    camera.rotation_euler = (math.pi / 2.0, 0.0, -math.pi / 2.0)  # Centre looks along +X.
+
+    def roll_sign(before: np.ndarray, after: np.ndarray, name: str) -> int:
+        quarter = before.shape[1] // 4
+        plus = float(np.abs(after - np.roll(before, quarter, axis=1)).mean())
+        minus = float(np.abs(after - np.roll(before, -quarter, axis=1)).mean())
+        assert min(plus, minus) < 0.5 * float(np.abs(after - before).mean()), (name, plus, minus)
+        return 1 if plus < minus else -1
+
+    env.rotation = 0.0
+    flat = rig.thumbnail_with_pins(world, None, 0.0)[..., :3]
+    plain = render(scene, "turn_0")[..., :3]
+    env.rotation = math.pi / 2.0
+    turned_flat = rig.thumbnail_with_pins(world, None, 0.0)[..., :3]
+    turned = render(scene, "turn_90")[..., :3]
+    assert roll_sign(plain, turned, "render") == roll_sign(flat, turned_flat, "picture")
+    env.rotation = 0.0
+    print("ENVIRONMENT_PICTURE_OK")
+
+
 def check_studio_defaults_keep_preset_world() -> None:
     """Starting the Studio must not replace a preset's designed background."""
     scene = reset()
@@ -643,6 +768,8 @@ check_ground_from_below()
 check_worlds_and_preview()
 check_lock()
 check_light_pins()
+check_live_thumbnail()
+check_picture_rotation()
 check_studio_defaults_keep_preset_world()
 save_fixture()
 print("ENVIRONMENT_PROBE_OK")

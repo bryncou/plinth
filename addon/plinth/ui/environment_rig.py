@@ -144,6 +144,9 @@ def _new(tree: Any, idname: str, name: str, location: tuple[float, float]) -> An
 
 _SAMPLES: dict[tuple, tuple[np.ndarray, np.ndarray] | None] = {}
 _THUMBS: dict[tuple, np.ndarray | None] = {}
+# Linear thumbnail (already divided by the 98 % exposure), so the settings redraw
+# without reading the image's pixels again.
+_THUMBS_LINEAR: dict[tuple, np.ndarray | None] = {}
 # What the thumbnail was divided by, so pins are drawn at the same exposure.
 _THUMB_EXPOSURE: dict[tuple, float] = {}
 _MAX_SAMPLES = 200_000
@@ -156,7 +159,7 @@ def image_key(image: Any) -> tuple:
 
 def forget_image(image: Any) -> None:
     """Drop cached samples (the file was reloaded)."""
-    for cache in (_SAMPLES, _THUMBS):
+    for cache in (_SAMPLES, _THUMBS, _THUMBS_LINEAR):
         cache.pop(image_key(image), None)
 
 
@@ -165,7 +168,7 @@ def _analyse(image: Any) -> None:
     width, height = image.size
     channels = int(image.channels)
     if width * height <= 0 or len(image.pixels) != width * height * channels:
-        _SAMPLES[key] = _THUMBS[key] = None
+        _SAMPLES[key] = _THUMBS[key] = _THUMBS_LINEAR[key] = None
         return
     buffer = np.empty(width * height * channels, dtype=np.float32)
     image.pixels.foreach_get(buffer)
@@ -179,11 +182,16 @@ def _analyse(image: Any) -> None:
     cols = (np.arange(THUMB_SIZE[0]) + 0.5) * width / THUMB_SIZE[0]
     small = np.nan_to_num(pixels[rows.astype(int)][:, cols.astype(int)]).clip(0.0)
     if image.is_float:
-        _THUMB_EXPOSURE[key] = max(float(np.quantile(small.max(axis=2), 0.98)), 1.0e-6)
-        small = small / _THUMB_EXPOSURE[key]
-        small = small.clip(0.0, 1.0) ** (1.0 / 2.2)
+        exposure = max(float(np.quantile(small.max(axis=2), 0.98)), 1.0e-6)
+        linear = small / exposure
+    else:
+        # A display-encoded picture (a PNG) is converted, so the same sums hold.
+        exposure = 1.0
+        linear = small**2.2
+    _THUMB_EXPOSURE[key] = exposure
+    _THUMBS_LINEAR[key] = linear.astype(np.float32)
     thumb = np.ones((THUMB_SIZE[1], THUMB_SIZE[0], 4), dtype=np.float32)
-    thumb[:, :, :3] = small
+    thumb[:, :, :3] = linear.clip(0.0, 1.0) ** (1.0 / 2.2)
     _THUMBS[key] = thumb
 
     # Samples: every very bright pixel (a sun is a handful of them) plus an even stride of
@@ -216,44 +224,98 @@ def thumbnail(image: Any) -> np.ndarray | None:
     return _THUMBS[image_key(image)]
 
 
-def thumbnail_with_pins(world: Any, active: Any = None) -> np.ndarray | None:
-    """The HDRI thumbnail with the light pins drawn in and a ring around the active one."""
+def _linear_thumbnail(image: Any) -> np.ndarray | None:
+    """The cached linear thumbnail (divided by the 98 % exposure), bottom row first."""
+    if not thumbnail_ready(image):
+        _analyse(image)
+    return _THUMBS_LINEAR[image_key(image)]
+
+
+def _roll_columns(pixels: np.ndarray, shift: float) -> np.ndarray:
+    """Move the columns right by ``shift`` pixels, interpolating and wrapping."""
+    width = pixels.shape[1]
+    shift = shift % width
+    if shift == 0.0:
+        return pixels
+    source = (np.arange(width) - shift) % width
+    low = np.floor(source).astype(int)
+    high = (low + 1) % width
+    frac = (source - low).astype(np.float32)[None, :, None]
+    return pixels[:, low] * (1.0 - frac) + pixels[:, high] * frac
+
+
+def contrast_gain(world: Any) -> float:
+    """The Gain input of the ``Plinth Contrast`` node (1 when the world has none)."""
+    node = _node(world, CONTRAST_NODE, "ShaderNodeGroup")
+    return float(node.inputs["Gain"].default_value) if node is not None else 1.0
+
+
+def lighting_on(world: Any) -> bool:
+    """Whether the HDRI still lights the scene (Background Strength above zero)."""
+    node = background_node(world)
+    return node is None or float(node.inputs["Strength"].default_value) > 1.0e-5
+
+
+def thumbnail_with_pins(
+    world: Any, active: Any = None, brightness: float = 0.0
+) -> np.ndarray | None:
+    """The HDRI picture as the product sees it, with all settings and the light pins.
+
+    ``brightness`` is the tab's Brightness in EV. Pins are blended in display space, so
+    Softness, Brightness and Colour show, and they do not get the HDRI Brightness.
+    """
     image = hdri_image(world)
     width, height = THUMB_SIZE
-    exposure = 1.0
     if image is not None:
-        base = thumbnail(image)
-        if base is None:
+        linear = _linear_thumbnail(image)
+        if linear is None:
             return None
         exposure = _THUMB_EXPOSURE.get(image_key(image), 1.0)
+        adjusted = (
+            (linear * exposure) ** contrast(world)
+            * contrast_gain(world)
+            * (2.0 ** float(brightness))
+            / exposure
+        )
+        picture = adjusted.clip(0.0, 1.0) ** (1.0 / 2.2)
     else:
-        base = np.ones((height, width, 4), dtype=np.float32)
-        base[:, :, :3] = _pins_base_colour(world).clip(0.0, 1.0) ** (1.0 / 2.2)
+        colour = _pins_base_colour(world).clip(0.0, 1.0) ** (1.0 / 2.2)
+        picture = np.broadcast_to(colour, (height, width, 3)).astype(np.float32).copy()
+    rotation = 0.0
+    mapping = mapping_node(world)
+    if mapping is not None:
+        rotation = float(mapping.inputs["Rotation"].default_value[2])
+    picture = _roll_columns(picture, rotation / (2.0 * np.pi) * width)
+    if not lighting_on(world):
+        picture = picture * 0.25
     pins = light_pins(world)
-    if not pins:
-        return base
-    azimuth = -2.0 * np.pi * ((np.arange(width) + 0.5) / width - 0.5)
-    elevation = np.pi * ((np.arange(height) + 0.5) / height - 0.5)[:, None]
-    result = base.copy()
-    light = base[:, :, :3] ** 2.2
     ring = np.zeros((height, width), dtype=bool)
-    for node in pins:
-        values = {name: node.inputs[name].default_value for name in PIN_FLOATS}
-        across = np.cos(elevation) * np.cos(values["Elevation"])
-        cosine = across * np.cos(azimuth - values["Azimuth"])
-        cosine = cosine + np.sin(elevation) * np.sin(values["Elevation"])
-        angle = np.arccos(cosine.clip(-1.0, 1.0))
-        outer = values["Size"] / 2.0
-        if node == active:
-            ring = np.abs(angle - outer) < np.pi / height
-        if node.mute:
-            continue
-        edge = outer * max(values["Softness"], core.PIN_MIN_SOFTNESS)
-        mask = ((outer - angle) / edge).clip(0.0, 1.0)
-        mask = mask * mask * (3.0 - 2.0 * mask) * values["Brightness"] / exposure
-        colour = np.array(node.inputs[PIN_LIGHT_COLOUR].default_value[:3], dtype=np.float32)
-        light = light + mask[:, :, None] * colour
-    result[:, :, :3] = light.clip(0.0, 1.0) ** (1.0 / 2.2)
+    if pins:
+        azimuth = -2.0 * np.pi * ((np.arange(width) + 0.5) / width - 0.5)
+        elevation = np.pi * ((np.arange(height) + 0.5) / height - 0.5)[:, None]
+        for node in pins:
+            values = {name: node.inputs[name].default_value for name in PIN_FLOATS}
+            # The picture shows world azimuths: a pin sits at its azimuth - rotation.
+            pin_azimuth = core.wrap_angle(values["Azimuth"] - rotation)
+            across = np.cos(elevation) * np.cos(values["Elevation"])
+            cosine = across * np.cos(azimuth - pin_azimuth)
+            cosine = cosine + np.sin(elevation) * np.sin(values["Elevation"])
+            angle = np.arccos(cosine.clip(-1.0, 1.0))
+            outer = values["Size"] / 2.0
+            if node == active:
+                ring = np.abs(angle - outer) < np.pi / height
+            if node.mute:
+                continue
+            edge = outer * max(values["Softness"], core.PIN_MIN_SOFTNESS)
+            mask = ((outer - angle) / edge).clip(0.0, 1.0)
+            mask = mask * mask * (3.0 - 2.0 * mask)
+            strength = float(values["Brightness"])
+            alpha = (mask * strength / (strength + 3.0)).astype(np.float32)[:, :, None]
+            colour = np.array(node.inputs[PIN_LIGHT_COLOUR].default_value[:3], dtype=np.float32)
+            display = colour.clip(0.0, 1.0) ** (1.0 / 2.2)
+            picture = picture * (1.0 - alpha) + display[None, None, :] * alpha
+    result = np.ones((height, width, 4), dtype=np.float32)
+    result[:, :, :3] = picture.clip(0.0, 1.0)
     # The ring stays visible on bright and dark parts of the picture.
     dark = result[:, :, :3].mean(axis=2) < 0.5
     result[ring & dark, :3] = 1.0

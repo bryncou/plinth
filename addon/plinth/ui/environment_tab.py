@@ -35,12 +35,24 @@ from . import lighting_builder as builder
 BACKDROP_NODE = rig.BACKGROUND_NODE
 MAPPING_NODE = rig.MAPPING_NODE
 HDRI_FILTER = "*.hdr;*.exr;*.png;*.jpg;*.jpeg;*.tif;*.tiff"
-PREVIEW_SCALE = 8.0
 
 _SYNCING = False
 
 PAGE_SETTINGS = "SETTINGS"
 PAGE_EDITOR = "EDITOR"
+
+# The invisible button grid over the picture. Blender does not keep an EnumProperty's
+# item strings alive, so the items live here for as long as the module does.
+PIN_GRID_STRIDE = 64
+PIN_GRID_COLUMNS = 32
+PIN_GRID_ROWS = 16
+PIN_GRID_ITEMS = [
+    (f"{column}_{row}", "", "Drag to move the light", row * PIN_GRID_STRIDE + column)
+    for row in range(PIN_GRID_ROWS)
+    for column in range(PIN_GRID_COLUMNS)
+]
+# Where the last press was and the size of the picture on screen (pixels and cells).
+_GRID: dict[str, Any] = {"cell": (0, 0), "size": (32, 16), "width": 1.0, "busy": False}
 
 
 def _studio_poll() -> bool:
@@ -131,7 +143,7 @@ def _preview_name(image: Any) -> str:
 
 
 def _pins_shown(world: Any) -> tuple:
-    """Everything about the pins that the preview draws."""
+    """Everything that the preview draws: the HDRI settings and the pins."""
     active = active_pin(world)
     pins = tuple(
         (
@@ -143,7 +155,16 @@ def _pins_shown(world: Any) -> tuple:
         for node in rig.light_pins(world)
     )
     base = tuple(rig._pins_base_colour(world)) if environment_image(world) is None else ()
-    return (pins, base)
+    rotation = rotation_radians(world)
+    return (
+        get_brightness(world),
+        rig.contrast(world),
+        rig.contrast_gain(world),
+        rig.lighting_on(world),
+        0.0 if rotation is None else float(rotation),
+        pins,
+        base,
+    )
 
 
 def build_preview(world: Any) -> int:
@@ -154,7 +175,7 @@ def build_preview(world: Any) -> int:
     shown = _pins_shown(world)
     preview = _PREVIEWS.get(name)
     if preview is None or _SHOWN.get(name) != shown:
-        pixels = rig.thumbnail_with_pins(world, active_pin(world))
+        pixels = rig.thumbnail_with_pins(world, active_pin(world), get_brightness(world))
         if pixels is None:
             return 0
         if preview is None:
@@ -1057,6 +1078,149 @@ class PLINTH_OT_env_pin_remove(_PinOperator, bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _pin_grid_press(_self: Any, value: int) -> None:
+    """A press on the invisible grid: remember the cell and start the drag."""
+    if _GRID["busy"]:
+        return
+    value = int(value)
+    _GRID["cell"] = (value % PIN_GRID_STRIDE, value // PIN_GRID_STRIDE)
+    try:
+        bpy.ops.plinth.env_pin_drag("INVOKE_DEFAULT")
+    except Exception:  # noqa: BLE001
+        _GRID["busy"] = False
+
+
+class PLINTH_OT_env_pin_drag(bpy.types.Operator):
+    """Drag a light pin on the HDRI picture."""
+
+    bl_idname = "plinth.env_pin_drag"
+    bl_label = "Drag Light Pin"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _studio_poll() and _writable(context)
+
+    def _pin_at(
+        self,
+        pins: list[Any],
+        active: Any,
+        u: float,
+        v: float,
+        columns: int,
+        rows: int,
+    ) -> Any:
+        """The pin within one cell of the press: the active one, else the topmost."""
+        for pin in (active, *reversed(pins)):
+            if pin is None:
+                continue
+            pu, pv = env_core.picture_uv(
+                pin.inputs["Azimuth"].default_value,
+                pin.inputs["Elevation"].default_value,
+                self.rotation,
+            )
+            across = abs((u - pu + 0.5) % 1.0 - 0.5) * columns
+            down = abs(v - pv) * rows
+            if across < 1.5 and down < 1.5:
+                return pin
+        return None
+
+    def _stop(self, restore: bool) -> None:
+        _GRID["busy"] = False
+        try:
+            if restore and self.node is not None:
+                self.node.inputs["Azimuth"].default_value = self.start_angles[0]
+                self.node.inputs["Elevation"].default_value = self.start_angles[1]
+            if restore and self.env is not None:
+                self.env["pin"] = self.prev_pin
+            if self.area is not None:
+                self.area.tag_redraw()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def invoke(self, context: Any, event: Any) -> set[str]:
+        self.area = context.area
+        self.node = None
+        self.env = None
+        self.prev_pin = ""
+        self.start_angles = (0.0, 0.0)
+        self.rotation = 0.0
+        self.start: tuple[float, float, float, float] = (0.0, 0.0, 0, 0)
+        try:
+            world = context.scene.world if context.scene is not None else None
+            node = active_pin(world)
+            if (
+                node is None
+                or not is_backdrop_world(world)
+                or rig.is_locked(world)
+                or not _writable(context)
+            ):
+                return {"CANCELLED"}
+            env = context.window_manager.plinth_env
+            self.env = env
+            self.prev_pin = str(env.get("pin", ""))
+            columns, rows = _GRID["size"]
+            column, row = _GRID["cell"]
+            u = (column + 0.5) / columns
+            v = 1.0 - (row + 0.5) / rows
+            self.rotation = rotation_radians(world) or 0.0
+            hit = self._pin_at(rig.light_pins(world), node, u, v, columns, rows)
+            if hit is not None:
+                node = hit
+                env["pin"] = node.name
+                u, v = env_core.picture_uv(
+                    node.inputs["Azimuth"].default_value,
+                    node.inputs["Elevation"].default_value,
+                    self.rotation,
+                )
+            self.node = node
+            self.start_angles = (
+                float(node.inputs["Azimuth"].default_value),
+                float(node.inputs["Elevation"].default_value),
+            )
+            self.start = (u, v, float(event.mouse_x), float(event.mouse_y))
+            if hit is None:
+                # Pressed away from a pin: the active pin jumps there.
+                azimuth, elevation = env_core.picture_angles(u, v, self.rotation)
+                node.inputs["Azimuth"].default_value = azimuth
+                node.inputs["Elevation"].default_value = elevation
+            _GRID["busy"] = True
+            if self.area is not None:
+                self.area.tag_redraw()
+            context.window_manager.modal_handler_add(self)
+            return {"RUNNING_MODAL"}
+        except Exception:  # noqa: BLE001
+            self._stop(restore=True)
+            return {"CANCELLED"}
+
+    def modal(self, context: Any, event: Any) -> set[str]:
+        try:
+            if event.type == "MOUSEMOVE":
+                node = self.node
+                if node is None:
+                    raise RuntimeError("no pin to drag")
+                u, v, x, y = self.start
+                width = max(float(_GRID["width"]), 1.0)
+                across = (u + (event.mouse_x - x) / width) % 1.0
+                down = v + (event.mouse_y - y) / (width / 2.0)
+                down = max(0.0, min(1.0, down))
+                azimuth, elevation = env_core.picture_angles(across, down, self.rotation)
+                node.inputs["Azimuth"].default_value = azimuth
+                node.inputs["Elevation"].default_value = elevation
+                if self.area is not None:
+                    self.area.tag_redraw()
+            elif event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                self._stop(restore=False)
+                return {"FINISHED"}
+            elif event.type in {"ESC", "RIGHTMOUSE"}:
+                self._stop(restore=True)
+                return {"CANCELLED"}
+        except Exception:  # noqa: BLE001
+            self._stop(restore=True)
+            return {"CANCELLED"}
+        return {"RUNNING_MODAL"}
+
+
 class PLINTH_UL_light_pins(bpy.types.UIList):
     """The light pins: the pin nodes among the world's nodes, by label."""
 
@@ -1141,6 +1305,52 @@ def _draw_custom_world(layout: Any) -> None:
     layout.operator("plinth.env_add", icon=icons.ADD)
 
 
+def _grid_allowed(context: Any, world: Any) -> bool:
+    """Whether the HDRI Editor page may draw the drag grid over the picture."""
+    return (
+        world is not None
+        and context.window_manager.plinth_env.page == PAGE_EDITOR
+        and is_backdrop_world(world)
+        and not rig.is_locked(world)
+        and _writable(context)
+    )
+
+
+def _draw_picture(layout: Any, context: Any, world: Any, icon_id: int) -> None:
+    """The HDRI picture, as wide as the panel, with the drag grid over it when allowed."""
+    unit = 20.0 * context.preferences.system.ui_scale
+    units = max(1, min(16, int(context.region.width / unit - 2.6)))
+    columns, rows = units * 2, units
+    _GRID["size"], _GRID["width"] = (columns, rows), units * unit
+    col = layout.column(align=True)
+    if _grid_allowed(context, world) and not _GRID["busy"]:
+        over = col.column(align=True)
+        over.ui_units_y = 0.01  # Takes no room, so the picture is drawn over it.
+        over.emboss = "NONE"
+        gap = over.column()
+        gap.ui_units_y = units / 4  # Empty quarter above a 2:1 picture in a square icon.
+        gap.label(text="")
+        for row in range(rows):
+            line = over.row(align=True)
+            line.alignment = "CENTER"
+            line.scale_y = 0.5
+            line = line.row(align=True)
+            line.ui_units_x = units
+            for column in range(columns):
+                cell = line.row(align=True)
+                cell.scale_x = 1.0
+                cell.prop_enum(
+                    context.window_manager,
+                    "plinth_pin_cell",
+                    f"{column}_{row}",
+                    text="",
+                    icon="BLANK1",
+                )
+    picture = col.column()
+    picture.ui_units_y = units * 0.75
+    picture.template_icon(icon_value=icon_id, scale=units)
+
+
 class PLINTH_PT_environments(bpy.types.Panel):
     """Environments: the worlds in this file, with New / Remove / Duplicate and a lock."""
 
@@ -1186,7 +1396,7 @@ class PLINTH_PT_environments(bpy.types.Panel):
         if image is not None or rig.light_pins(world):
             icon_id = preview_icon_id(world)
             if icon_id:
-                col.template_icon(icon_value=icon_id, scale=PREVIEW_SCALE)
+                _draw_picture(layout, context, world, icon_id)
             elif rig.thumbnail_ready(image):
                 col.label(text="The HDRI file is missing", icon=icons.WARNING)
             else:
@@ -1288,6 +1498,11 @@ class PLINTH_PT_environment_background(_EnvironmentPanel, bpy.types.Panel):
         self.layout.enabled = not rig.is_locked(world)
         self.layout.column(align=True).prop(env, "background_mode", expand=True)
         mode = env.background_mode
+        if mode != env_core.MODE_LIGHTING:
+            self.layout.label(
+                text="The HDRI still lights the product, but is hidden behind it",
+                icon=icons.INFO,
+            )
         col = self.column()
         if mode == env_core.MODE_COLOUR:
             col.prop(env, "background_colour")
@@ -1413,6 +1628,7 @@ _CLASSES: tuple[type[Any], ...] = (
     PLINTH_OT_env_pin_add,
     PLINTH_OT_env_pin_duplicate,
     PLINTH_OT_env_pin_remove,
+    PLINTH_OT_env_pin_drag,
     PLINTH_UL_light_pins,
     PLINTH_FH_hdri,
     PLINTH_PG_environment,
@@ -1442,6 +1658,16 @@ def register() -> None:
             )
         except Exception:  # noqa: BLE001
             pass
+    if not hasattr(bpy.types.WindowManager, "plinth_pin_cell"):
+        try:
+            bpy.types.WindowManager.plinth_pin_cell = bpy.props.EnumProperty(  # type: ignore[attr-defined]
+                items=PIN_GRID_ITEMS,
+                get=lambda _self: 0,
+                set=_pin_grid_press,
+                options={"SKIP_SAVE"},
+            )
+        except Exception:  # noqa: BLE001
+            pass
     if _on_depsgraph_update not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(_on_depsgraph_update)
 
@@ -1454,6 +1680,12 @@ def unregister() -> None:
         bpy.app.timers.unregister(_build_pending)
     _PENDING.clear()
     _SHOWN.clear()
+    _GRID["busy"] = False
+    if hasattr(bpy.types.WindowManager, "plinth_pin_cell"):
+        try:
+            delattr(bpy.types.WindowManager, "plinth_pin_cell")
+        except Exception:  # noqa: BLE001
+            pass
     if _PREVIEWS is not None:
         bpy.utils.previews.remove(_PREVIEWS)
         _PREVIEWS = None
