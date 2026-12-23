@@ -1866,7 +1866,7 @@ def _check_gizmo_scroll_and_ui(core, builder, softbox, other, shell):
     assert bpy.ops.plinth.light_scroll_size_down() == {"FINISHED"}
     _close(float(softbox.data.size), size_before, rel=1e-4)
 
-    # Studio top bar draws the Place Highlight tool; the H key runs the modal operator.
+    # Studio top bar no longer draws the Place Highlight tool; the H key runs the modal operator.
     class _FakeRow:
         def __init__(self):
             self.operators = []
@@ -1885,7 +1885,7 @@ def _check_gizmo_scroll_and_ui(core, builder, softbox, other, shell):
     row = _FakeRow()
     layout = SimpleNamespace(row=lambda: row)
     shell.PLINTH_HT_topbar._draw_left(layout, SimpleNamespace(scene=bpy.context.scene))
-    assert "plinth.place_highlight" in row.operators, row.operators
+    assert "plinth.place_highlight" not in row.operators, row.operators
     if not shell._KEYMAP_ITEMS:
         shell._register_keymaps()
     items = list(shell._KEYMAP_ITEMS)
