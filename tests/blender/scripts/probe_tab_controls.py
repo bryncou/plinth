@@ -158,6 +158,10 @@ def check_effects(scene: Any, folder: Path) -> None:
     render = scene.render
     render.resolution_x, render.resolution_y = 96, 64
     scene.cycles.samples = 4
+    # Studio picks the graphics card when there is one. This checks the image effects, not the
+    # card, and on a hosted Mac the first render had not finished after 200 seconds.
+    scene.cycles.device = "CPU"
+    scene.cycles.use_denoising = False
     render.image_settings.file_format = "OPEN_EXR"
 
     def pixels(name: str) -> Any:
