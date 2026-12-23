@@ -226,6 +226,8 @@ def add_style(scene: Any, *, copy_active: bool) -> Any:
     style = settings.styles.add()
     style.name = wanted
     settings.active = len(settings.styles) - 1
+    if copy_active and source is not None:
+        style.look_exposure = source.look_exposure
     if not copy_active:
         reset_look(scene)
     _store_active(scene)
@@ -233,10 +235,16 @@ def add_style(scene: Any, *, copy_active: bool) -> Any:
 
 
 def add_look(scene: Any, look_id: str) -> Any:
-    """Add a new image style for a named look and make it active; the old style is kept."""
+    """Add a new image style for a named look and make it active; the old style is kept.
+
+    The lighting sets the exposure, so a look shifts it instead of replacing it. The shift of
+    the look being left is taken off first, so looks don't add up.
+    """
     data = core.LOOKS.get(str(look_id))
     if data is None:
         raise KeyError(f"unknown look {look_id!r}")
+    left = active_style(scene)
+    lighting_exposure = scene.view_settings.exposure - (left.look_exposure if left else 0.0)
     style = add_style(scene, copy_active=False)
     settings = scene.plinth_image_styles
     taken = {
@@ -245,7 +253,9 @@ def add_look(scene: Any, look_id: str) -> Any:
     style.name = core.unique_name(str(data["name"]), taken)
     controls = rig_core.default_image_controls()
     controls.update({str(key): float(value) for key, value in data["controls"].items()})
-    write_look(scene, {"view": dict(data["view"]), "controls": controls})
+    style.look_exposure = float(data["exposure"])
+    view = {**data["view"], "exposure": lighting_exposure + style.look_exposure}
+    write_look(scene, {"view": view, "controls": controls})
     _store_active(scene)
     return style
 
@@ -313,6 +323,8 @@ class PLINTH_PG_image_style(bpy.types.PropertyGroup):
         update=_lock_changed,
     )
     look: bpy.props.StringProperty()  # type: ignore[valid-type]
+    # How far the ready-made look this style came from moved the exposure.
+    look_exposure: bpy.props.FloatProperty()  # type: ignore[valid-type]
     # Set when a saved setup uses this style, so renaming it doesn't break the setup.
     uid: bpy.props.StringProperty()  # type: ignore[valid-type]
 

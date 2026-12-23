@@ -311,7 +311,8 @@ def check_looks(scene: Any) -> None:
     assert styles.styles[styles.active].name == "Dramatic"
     assert str(view.view_transform) == transform
     values = rig.image_controls(scene)
-    assert _near(view.exposure, -0.35), view.exposure
+    # Dramatic is 0.35 darker than the exposure the lighting had.
+    assert _near(view.exposure, 0.25), view.exposure
     assert _near(values["contrast"], 0.45) and values["contrast_on"] == 1.0, values
     assert _near(values["vignette_strength"], 0.65) and _near(values["vignette_size"], 0.35)
     assert values["vignette_on"] == 1.0, values
@@ -323,15 +324,17 @@ def check_looks(scene: Any) -> None:
     assert _near(values["contrast"], 0.4), values
     assert _near(values["bloom_intensity"], 0.8) and values["bloom_on"] == 1.0, values
     styles.index = added_index
-    assert _near(view.exposure, -0.35)
+    assert _near(view.exposure, 0.25), view.exposure
 
     # Names stay unique when the same look is added twice.
     assert bpy.ops.plinth.image_look_add(look="dramatic") == FINISHED
     assert styles.styles[styles.active].name == "Dramatic 2", styles.styles[styles.active].name
+    assert _near(view.exposure, 0.25), "looks must not add up"
 
     # Warm Film turns white balance on and writes its temperature and tint.
     assert bpy.ops.plinth.image_look_add(look="warm_film") == FINISHED
     assert view.use_white_balance is True
+    assert _near(view.exposure, 0.6), view.exposure
     assert _near(view.white_balance_temperature, 7400.0, 1.0e-2)
     assert _near(view.white_balance_tint, 10.0, 1.0e-2)
 

@@ -93,7 +93,7 @@ def test_looks_match_the_agreed_values() -> None:
             "Cool and Clean",
             {
                 "use_white_balance": True,
-                "white_balance_temperature": 6000.0,
+                "white_balance_temperature": 6200.0,
                 "white_balance_tint": 10.0,
             },
             {"contrast": 0.15, "saturation": -0.1},
@@ -108,7 +108,8 @@ def test_looks_match_the_agreed_values() -> None:
     for look_id, (name, view, controls) in expected.items():
         data = core.LOOKS[look_id]
         assert data["name"] == name
-        assert data["view"] == view, look_id
+        shift = {"exposure": data["exposure"]} if data["exposure"] else {}
+        assert {**data["view"], **shift} == view, look_id
         assert {
             key: value for key, value in data["controls"].items() if not key.endswith("_on")
         } == controls, look_id
@@ -117,7 +118,8 @@ def test_looks_match_the_agreed_values() -> None:
 def test_looks_have_valid_keys_ranges_and_switch_every_used_section_on() -> None:
     for look_id, data in core.LOOKS.items():
         assert isinstance(data["name"], str) and data["name"], look_id
-        for key, value in data["view"].items():
+        assert "exposure" not in data["view"], "a look shifts the exposure, it never sets it"
+        for key, value in {**data["view"], "exposure": data["exposure"]}.items():
             assert key in LOOK_VIEW_RANGES, (look_id, key)
             low, high = LOOK_VIEW_RANGES[key]
             assert low <= value <= high, (look_id, key, value)

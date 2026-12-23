@@ -20,10 +20,12 @@ NEW_STYLE_NAME = "Image Style"
 
 # One-click looks. Each adds a new image style; anything not listed stays at its default.
 # Control keys are Plinth Image group inputs (see core.image_rig.IMAGE_CONTROLS) and every
-# section a look uses also switches its <section>_on control to 1.
+# section a look uses also switches its <section>_on control to 1. "exposure" is added to the
+# exposure the lighting set.
 LOOKS: dict[str, dict[str, Any]] = {
     "crisp_catalogue": {
         "name": "Crisp Catalogue",
+        "exposure": 0.0,
         "view": {},
         "controls": {
             "contrast": 0.15,
@@ -34,7 +36,8 @@ LOOKS: dict[str, dict[str, Any]] = {
     },
     "soft_airy": {
         "name": "Soft and Airy",
-        "view": {"exposure": 0.2},
+        "exposure": 0.2,
+        "view": {},
         "controls": {
             "contrast": -0.25,
             "contrast_on": 1.0,
@@ -48,7 +51,8 @@ LOOKS: dict[str, dict[str, Any]] = {
     },
     "rich_colour": {
         "name": "Rich Colour",
-        "view": {"exposure": -0.1},
+        "exposure": -0.1,
+        "view": {},
         "controls": {
             "contrast": 0.12,
             "contrast_on": 1.0,
@@ -60,7 +64,8 @@ LOOKS: dict[str, dict[str, Any]] = {
     },
     "dramatic": {
         "name": "Dramatic",
-        "view": {"exposure": -0.35},
+        "exposure": -0.35,
+        "view": {},
         "controls": {
             "contrast": 0.45,
             "contrast_on": 1.0,
@@ -71,6 +76,7 @@ LOOKS: dict[str, dict[str, Any]] = {
     },
     "warm_film": {
         "name": "Warm Film",
+        "exposure": 0.0,
         "view": {
             "use_white_balance": True,
             "white_balance_temperature": 7400.0,
@@ -90,9 +96,10 @@ LOOKS: dict[str, dict[str, Any]] = {
     },
     "cool_clean": {
         "name": "Cool and Clean",
+        "exposure": 0.0,
         "view": {
             "use_white_balance": True,
-            "white_balance_temperature": 6000.0,
+            "white_balance_temperature": 6200.0,
             "white_balance_tint": 10.0,
         },
         "controls": {
@@ -104,7 +111,8 @@ LOOKS: dict[str, dict[str, Any]] = {
     },
     "black_white": {
         "name": "Black and White",
-        "view": {"exposure": -0.3},
+        "exposure": -0.3,
+        "view": {},
         "controls": {
             "contrast": 0.15,
             "contrast_on": 1.0,
