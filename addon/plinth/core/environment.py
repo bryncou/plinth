@@ -12,21 +12,24 @@ import math
 
 # A locked environment (custom property on the world) keeps its settings and can't be removed.
 KEY_LOCKED = "plinth_locked"
+# Set when the user wants the HDRI to keep lighting the product behind a colour or gradient.
+KEY_HDRI_LIGHTS = "plinth_hdri_lights"
 
 # ---------------------------------------------------------------------------
-# Background modes (what the camera sees; the HDRI lights the scene in every mode)
+# Background modes. Colour and Gradient replace the HDRI, or are only a backdrop for the
+# camera while the HDRI keeps lighting the product.
 
 MODE_LIGHTING = "LIGHTING"
 MODE_COLOUR = "COLOUR"
 MODE_GRADIENT = "GRADIENT"
 MODE_BACKPLATE = "BACKPLATE"
 BACKGROUND_MODES: tuple[tuple[str, str, str], ...] = (
-    (MODE_LIGHTING, "Lighting environment", "The camera sees the HDRI that lights the scene"),
-    (MODE_COLOUR, "Colour", "The camera sees one colour; the HDRI still lights the scene"),
+    (MODE_LIGHTING, "HDRI", "The HDRI surrounds and lights the product"),
+    (MODE_COLOUR, "Colour", "One colour surrounds and lights the product, instead of the HDRI"),
     (
         MODE_GRADIENT,
         "Gradient",
-        "The camera sees a bottom-to-top gradient; the HDRI still lights the scene",
+        "A bottom-to-top gradient surrounds and lights the product, instead of the HDRI",
     ),
     (
         MODE_BACKPLATE,

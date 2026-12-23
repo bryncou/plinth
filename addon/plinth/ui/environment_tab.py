@@ -99,7 +99,7 @@ def is_backdrop_world(world: Any) -> bool:
 
 def backdrop_ev(world: Any) -> float | None:
     """Return the real Backdrop strength in EV (``log2(strength)``) or None."""
-    node = backdrop_node(world)
+    node = rig.light_node(world)
     if node is None:
         return None
     try:
@@ -121,12 +121,14 @@ def set_brightness(world: Any, ev: float) -> None:
     """Write Brightness (EV) to the real world Background Strength node."""
     if not rig.adopt(world):
         return
-    node = backdrop_node(world)
+    node = rig.light_node(world)
     value = max(-10.0, min(10.0, float(ev)))
     try:
         node.inputs["Strength"].default_value = lighting_core.backdrop_strength_from_ev(value)
     except Exception:  # noqa: BLE001
         return
+    if rig.designed_lights(world):
+        return  # The HDRI keeps its own Brightness.
     try:
         world[lighting_core.KEY_BACKDROP_EV] = float(value)
         world[lighting_core.KEY_BACKDROP_ON] = True
@@ -163,7 +165,7 @@ def _pins_shown(world: Any) -> tuple:
         )
         for node in rig.light_pins(world)
     )
-    base = tuple(rig._pins_base_colour(world)) if environment_image(world) is None else ()
+    base = rig.base_look(world)
     rotation = rotation_radians(world)
     return (
         get_brightness(world),
@@ -449,7 +451,23 @@ def _background_mode_get(self: Any) -> int:
 
 
 def _background_mode_set(self: Any, value: int) -> None:
-    rig.set_background_mode(_world(), _MODE_IDS[value])
+    world = _world()
+    if world is None or _MODE_IDS[value] == rig.background_mode(world):
+        return
+    keep = bool(world.get(env_core.KEY_HDRI_LIGHTS, False))
+    rig.set_background_mode(world, _MODE_IDS[value], hdri_lights=keep)
+
+
+def _hdri_lights_get(self: Any) -> bool:
+    return not rig.designed_lights(_world())
+
+
+def _hdri_lights_set(self: Any, value: bool) -> None:
+    world = _world()
+    if world is None:
+        return
+    world[env_core.KEY_HDRI_LIGHTS] = bool(value)
+    rig.set_background_mode(world, rig.background_mode(world), hdri_lights=bool(value))
 
 
 def _background_colour_get(self: Any) -> Any:
@@ -562,7 +580,8 @@ class PLINTH_PG_environment(bpy.types.PropertyGroup):
     )
     background_on: bpy.props.BoolProperty(  # type: ignore[valid-type]
         name="Light the scene",
-        description="The HDRI lights the scene and shows in reflections",
+        description="The HDRI lights the scene and shows in reflections. "
+        "Light pins have their own switch",
         get=_get_background_on,
         set=_set_background_on,
     )
@@ -596,10 +615,17 @@ class PLINTH_PG_environment(bpy.types.PropertyGroup):
     )
     background_mode: bpy.props.EnumProperty(  # type: ignore[valid-type]
         name="Background",
-        description="What the camera sees behind the product",
+        description="What surrounds the product",
         items=env_core.BACKGROUND_MODES,
         get=_background_mode_get,
         set=_background_mode_set,
+    )
+    hdri_lights: bpy.props.BoolProperty(  # type: ignore[valid-type]
+        name="Light with the HDRI",
+        description="Only the camera sees the colour or gradient; the hidden HDRI lights the "
+        "product and shows in reflections",
+        get=_hdri_lights_get,
+        set=_hdri_lights_set,
     )
     background_colour: _colour_property(  # type: ignore[valid-type]
         "Colour", "Background colour", _background_colour_get, _background_colour_set
@@ -613,7 +639,7 @@ class PLINTH_PG_environment(bpy.types.PropertyGroup):
     flatten_ground: bpy.props.BoolProperty(  # type: ignore[valid-type]
         name="Flatten ground",
         description="Lay the floor in the HDRI flat under the product so it looks like it is "
-        "standing there. Needs Background set to Lighting environment",
+        "standing there. Needs Background set to HDRI",
         get=_flatten_get,
         set=_flatten_set,
     )
@@ -945,6 +971,37 @@ class PLINTH_OT_env_open_hdri(_OpenImage, bpy.types.Operator):
             return {"CANCELLED"}
         rig.set_hdri(context.scene, image)
         sync_index(context)
+        return {"FINISHED"}
+
+
+class PLINTH_OT_env_remove_hdri(bpy.types.Operator):
+    """Replace the HDRI with plain white."""
+
+    bl_idname = "plinth.env_remove_hdri"
+    bl_label = "Remove HDRI"
+    bl_description = (
+        "Surround and light the product with plain white instead of the HDRI. "
+        "Pick another colour, or the HDRI again, under Background"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        world = context.scene.world
+        return (
+            _studio_poll()
+            and _writable(context)
+            and environment_image(world) is not None
+            and not rig.is_locked(world)
+        )
+
+    def execute(self, context: Any):
+        world = context.scene.world
+        rig.set_background_mode(world, env_core.MODE_COLOUR, hdri_lights=False)
+        if not rig.designed_lights(world):
+            return {"CANCELLED"}
+        world[env_core.KEY_HDRI_LIGHTS] = False
+        rig.set_background_colour(world, lighting_core.SHADER_WHITE)
         return {"FINISHED"}
 
 
@@ -1328,7 +1385,12 @@ class PLINTH_FH_hdri(bpy.types.FileHandler):
 
 
 def follow_scene(scene: Any) -> None:
-    """Keep the backplate crop on the render frame and the flat floor under the model."""
+    """Keep the backplate crop on the render frame and the flat floor under the model.
+
+    Files from older builds also get their light pins separated from the HDRI's Brightness.
+    """
+    for item in bpy.data.worlds:
+        rig.separate_pins(item)
     world = scene.world
     if world is None or world.library is not None:
         return
@@ -1339,7 +1401,7 @@ def follow_scene(scene: Any) -> None:
 
 @bpy.app.handlers.persistent
 def _on_depsgraph_update(scene: Any, *_args: Any) -> None:
-    # Only in the Studio: opening a file elsewhere in Blender changes nothing. Both calls
+    # Only in the Studio: opening a file elsewhere in Blender changes nothing. These calls
     # write only when a value is stale, so the update they cause ends here.
     if not _studio_poll() or bpy.app.is_job_running("RENDER"):
         return
@@ -1448,7 +1510,8 @@ class PLINTH_PT_environments(bpy.types.Panel):
         env = context.window_manager.plinth_env
         col = layout.column(align=True)
         col.use_property_decorate = False
-        if image is not None or rig.light_pins(world):
+        designed = rig.designed_lights(world)
+        if image is not None or designed or rig.light_pins(world):
             icon_id = preview_icon_id(world)
             if icon_id:
                 _draw_picture(layout, context, world, icon_id)
@@ -1460,14 +1523,19 @@ class PLINTH_PT_environments(bpy.types.Panel):
         if env.page != PAGE_SETTINGS:
             return
         row = layout.row(align=True)
-        if image is not None:
+        if designed:
+            gradient = env.background_mode == env_core.MODE_GRADIENT
+            row.label(text="Gradient, no HDRI" if gradient else "Plain colour, no HDRI")
+        elif image is not None:
             name = row.row(align=True)
             name.enabled = not rig.is_locked(world)
             name.prop(image, "name", text="")
         else:
             row.label(text="No HDRI")
         row.operator("plinth.env_open_hdri", text="", icon=icons.OPEN_FILE)
-        row.operator("plinth.env_reload_hdri", text="", icon=icons.RELOAD)
+        if image is not None and not designed:
+            row.operator("plinth.env_reload_hdri", text="", icon=icons.RELOAD)
+            row.operator("plinth.env_remove_hdri", text="", icon=icons.CLEAR)
 
 
 class _EnvironmentPanel:
@@ -1506,11 +1574,14 @@ class PLINTH_PT_environment_adjustments(_EnvironmentPanel, bpy.types.Panel):
         env = context.window_manager.plinth_env
         col = self.column()
         col.enabled = not rig.is_locked(world)
+        designed = rig.designed_lights(world)
         sub = col.column()
-        sub.active = env.background_on
+        sub.active = env.background_on or designed
         # Signed EV (Stage 05 presets sit below 0 EV): a plain number field, not a slider.
         sub.prop(context.window_manager.plinth_ui, "environment_brightness", text="Brightness")
         sub = sub.column()
+        if designed:
+            return  # Contrast and the switch belong to the HDRI.
         sub.enabled = environment_image(world) is not None
         sub.prop(env, "contrast", slider=True)
         col.prop(env, "background_on")
@@ -1527,7 +1598,8 @@ class PLINTH_PT_environment_transform(_EnvironmentPanel, bpy.types.Panel):
         world = context.scene.world
         env = context.window_manager.plinth_env
         col = self.column()
-        has_picture = environment_image(world) is not None or bool(rig.light_pins(world))
+        has_hdri = environment_image(world) is not None and not rig.designed_lights(world)
+        has_picture = has_hdri or bool(rig.light_pins(world))
         col.enabled = has_picture and not rig.is_locked(world)
         # A Cycles world is infinitely large: these need the flat floor to mean anything.
         sub = col.column()
@@ -1538,7 +1610,7 @@ class PLINTH_PT_environment_transform(_EnvironmentPanel, bpy.types.Panel):
 
 
 class PLINTH_PT_environment_background(_EnvironmentPanel, bpy.types.Panel):
-    """Background: what the camera sees behind the product."""
+    """Background: what surrounds the product, or only what the camera sees behind it."""
 
     bl_idname = "PLINTH_PT_environment_background"
     bl_label = "Background"
@@ -1553,11 +1625,6 @@ class PLINTH_PT_environment_background(_EnvironmentPanel, bpy.types.Panel):
         self.layout.enabled = not rig.is_locked(world)
         self.layout.column(align=True).prop(env, "background_mode", expand=True)
         mode = env.background_mode
-        if mode != env_core.MODE_LIGHTING:
-            self.layout.label(
-                text="The HDRI still lights the product, but is hidden behind it",
-                icon=icons.INFO,
-            )
         col = self.column()
         if mode == env_core.MODE_COLOUR:
             col.prop(env, "background_colour")
@@ -1572,6 +1639,9 @@ class PLINTH_PT_environment_background(_EnvironmentPanel, bpy.types.Panel):
             else:
                 row.label(text="No picture")
             row.operator("plinth.env_open_backplate", text="", icon=icons.OPEN_FILE)
+        designed = mode in (env_core.MODE_COLOUR, env_core.MODE_GRADIENT)
+        if designed and environment_image(world) is not None:
+            col.prop(env, "hdri_lights")
 
 
 class PLINTH_PT_environment_ground(_EnvironmentPanel, bpy.types.Panel):
@@ -1677,6 +1747,7 @@ _CLASSES: tuple[type[Any], ...] = (
     PLINTH_OT_env_lock,
     PLINTH_OT_env_remove,
     PLINTH_OT_env_open_hdri,
+    PLINTH_OT_env_remove_hdri,
     PLINTH_OT_env_reload_hdri,
     PLINTH_OT_env_open_backplate,
     PLINTH_OT_env_add_ground,

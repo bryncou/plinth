@@ -179,6 +179,7 @@ def check_background_modes() -> None:
     lit = render(scene, "mode_lighting")
     assert np.allclose(lit[edge][:, :3], 0.4, atol=0.01)
 
+    env.hdri_lights = True  # Colour and Gradient are only a backdrop for the camera.
     env.background_mode = "COLOUR"
     env.background_colour = (0.8, 0.1, 0.05)
     colour = render(scene, "mode_colour")
@@ -598,6 +599,158 @@ def check_light_pins() -> None:
     print("ENVIRONMENT_PINS_OK")
 
 
+def check_colour_environment() -> None:
+    """Colour and Gradient can take the HDRI's place: light, reflections, picture and pins."""
+    scene = reset()
+    rig, tab, builder, core = modules()
+    tab._studio_poll = lambda: True
+    ui = bpy.context.window_manager.plinth_ui
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Red HDRI", np.full((32, 64, 3), 0.5) * (1.0, 0.1, 0.1)))
+    world = scene.world
+    ui.environment_brightness = -1.0
+    red = render(scene, "env_red")[:, :, :3]
+    product = product_mask(scene)
+
+    # Removing the HDRI gives white: behind the product, on it and in the picture.
+    assert bpy.ops.plinth.env_remove_hdri() == {"FINISHED"}
+    assert rig.designed_lights(world) and not env.hdri_lights
+    assert env.background_mode == "COLOUR" and ui.environment_brightness == 0.0
+    white = render(scene, "env_white")[:, :, :3]
+    assert np.abs(white[0, 0] - 1.0).max() < 0.01, white[0, 0]
+    lit = white[product].mean(axis=0)
+    assert np.ptp(lit) < 0.01 and lit[1] > 0.5, lit
+    assert rig.thumbnail_with_pins(world)[:, :, :3].min() > 0.99
+
+    # Brightness belongs to the colour now; the HDRI keeps its own.
+    ui.environment_brightness = -2.0
+    dim = render(scene, "env_dim")[:, :, :3]
+    assert np.abs(dim[0, 0] - 0.25).max() < 0.01, dim[0, 0]
+    assert np.allclose(dim[product].mean(axis=0), lit / 4.0, atol=0.02)
+    ui.environment_brightness = -10.0
+
+    # A pin sits on top of the colour, in light and for the camera, and leaves again.
+    assert bpy.ops.plinth.env_pin_add() == {"FINISHED"}
+    tab.active_pin(world).inputs["Brightness"].default_value = 20.0
+    pinned = render(scene, "env_pin")[:, :, :3]
+    assert pinned[product].mean() > 0.1, pinned[product].mean()
+    env.background_mode = "GRADIENT"
+    env.background_mode = "COLOUR"
+    assert rig.designed_lights(world)
+    again = render(scene, "env_pin_again")[:, :, :3]
+    assert np.abs(again - pinned).max() < 1.0e-3
+    assert bpy.ops.plinth.env_pin_remove() == {"FINISHED"}
+    assert rig.designed_lights(world) and env.background_mode == "COLOUR"
+
+    # A gradient lights from its own top and bottom; the camera sees it over the frame.
+    ui.environment_brightness = 0.0
+    env.background_mode = "GRADIENT"
+    env.gradient_bottom = (0.0, 0.0, 1.0)
+    env.gradient_top = (1.0, 0.0, 0.0)
+    shown = render(scene, "env_gradient")[:, :, :3]
+    assert shown[0, 0, 2] > 0.9 and shown[-1, 0, 0] > 0.9, (shown[0, 0], shown[-1, 0])
+    rows = np.nonzero(product.any(axis=1))[0]
+    top = shown[rows[-1] - 2][product[rows[-1] - 2]].mean(axis=0)
+    assert top[0] > 2.0 * top[2], top  # The top of the box faces the red half.
+    picture = rig.thumbnail_with_pins(world)
+    assert picture[-1, 0, 0] > 0.98 and picture[0, 0, 2] > 0.98
+
+    # Ticked, the HDRI lights the product again and the camera keeps the gradient.
+    env.hdri_lights = True
+    assert env.background_mode == "GRADIENT" and not rig.designed_lights(world)
+    kept = render(scene, "env_kept")[:, :, :3]
+    assert np.abs(kept[0, 0] - shown[0, 0]).max() < 0.01
+    assert np.abs(kept[product] - red[product]).mean() < 0.005
+    env.hdri_lights = False
+    assert rig.designed_lights(world)
+
+    # Back to the HDRI: as it was. A new HDRI takes over from a colour too.
+    env.background_mode = "LIGHTING"
+    assert ui.environment_brightness == -1.0
+    assert np.abs(render(scene, "env_back")[:, :, :3] - red).max() < 1.0e-3
+    env.background_mode = "COLOUR"
+    rig.set_hdri(scene, image_from("Next HDRI", np.full((32, 64, 3), 0.5)))
+    assert env.background_mode == "LIGHTING" and not rig.designed_lights(world)
+
+    # A studio preset keeps its backdrop and HDRI light until a mode is picked.
+    scene.world = world = builder.ensure_preset_world(core.PRESETS[0])
+    assert env.background_mode in ("COLOUR", "GRADIENT") and env.hdri_lights
+    assert bpy.ops.plinth.env_remove_hdri() == {"FINISHED"}
+    assert rig.designed_lights(world) and env.background_mode == "COLOUR"
+    print("ENVIRONMENT_COLOUR_OK")
+
+
+def check_only_a_pin() -> None:
+    """A pin lights the product by itself, whatever the HDRI's Brightness is."""
+    scene = reset()
+    rig, tab, builder, _core = modules()
+    tab._studio_poll = lambda: True
+    ui = bpy.context.window_manager.plinth_ui
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Dark HDRI", np.full((32, 64, 3), 0.5)))
+    world = scene.world
+    env.hdri_lights = True
+    env.background_mode = "COLOUR"
+    env.background_colour = (0.0, 0.0, 0.0)
+    assert not [obj for obj in scene.objects if obj.type == "LIGHT"]
+
+    def product(name: str) -> float:
+        pixels = render(scene, name)[:, :, :3]
+        middle = SIZE // 4
+        return float(pixels[middle:-middle, middle:-middle].mean())
+
+    ui.environment_brightness = -10.0
+    assert product("pin_none") < 0.005
+    assert bpy.ops.plinth.env_pin_add() == {"FINISHED"}
+    pin = tab.active_pin(world)
+    pin.inputs["Brightness"].default_value = 20.0
+    dark = product("pin_dark_hdri")
+    assert dark > 0.1, dark
+    env.background_on = False
+    off = product("pin_hdri_off")
+    assert abs(off - dark) < 0.02, (off, dark)
+    pin.mute = True
+    assert product("pin_off") < 0.001
+    pin.mute = False
+
+    # A file from build v11 or older has the pins in the HDRI's own Background.
+    tree = world.node_tree
+    env.background_on = True
+    tab._studio_poll = lambda: False  # Or the Studio repairs it before the render.
+    background = rig.background_node(world)
+    source = background.inputs["Color"].links[0].from_socket
+    rig._remove_pin_background(world)
+    tree.links.new(source, pin.inputs["Color"])
+    tree.links.new(pin.outputs["Color"], background.inputs["Color"])
+    old = product("pin_old_file")
+    strength = background.inputs["Strength"].default_value
+    assert old < 0.1 * dark, (old, dark, strength)
+    tab._studio_poll = lambda: True
+    tab.follow_scene(scene)
+    assert background.inputs["Color"].links[0].from_socket == source
+    assert not pin.inputs["Color"].is_linked and rig.light_pins(world) == [pin]
+    fixed = product("pin_old_file_fixed")
+    assert abs(fixed - dark) < 0.02, (fixed, dark)
+    assert not rig.separate_pins(world)
+
+    # The camera sees pin and HDRI together again, and a preset's world works the same.
+    env.background_mode = "LIGHTING"
+    mix = tree.nodes[rig.CAMERA_MIX_NODE]
+    assert {mix.inputs[1].links[0].from_node, mix.inputs[2].links[0].from_node} == {
+        tree.nodes[rig.PIN_ADD_NODE]
+    }
+    scene.world = builder.ensure_preset_world(_core.PRESETS[0])
+    env.hdri_lights = True
+    ui.environment_brightness = -10.0
+    env.background_mode = "COLOUR"
+    env.background_colour = (0.0, 0.0, 0.0)
+    assert bpy.ops.plinth.env_pin_add() == {"FINISHED"}
+    tab.active_pin(scene.world).inputs["Brightness"].default_value = 20.0
+    preset = product("pin_preset")
+    assert preset > 0.1, preset
+    print("ENVIRONMENT_ONLY_A_PIN_OK")
+
+
 def check_live_thumbnail() -> None:
     """Every HDRI and pin setting changes the picture and makes the tab redraw it."""
     scene = reset()
@@ -768,6 +921,8 @@ check_ground_from_below()
 check_worlds_and_preview()
 check_lock()
 check_light_pins()
+check_colour_environment()
+check_only_a_pin()
 check_live_thumbnail()
 check_picture_rotation()
 check_studio_defaults_keep_preset_world()
