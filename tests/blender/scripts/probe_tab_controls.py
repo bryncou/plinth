@@ -147,6 +147,7 @@ def check_image(scene: Any) -> None:
     assert bpy.ops.plinth.image_style_delete() == FINISHED
     assert len(styles.styles) == 2
     styles.index = 0
+
     print("TAB_CONTROLS_IMAGE_OK")
 
 
@@ -197,6 +198,25 @@ def check_effects(scene: Any, folder: Path) -> None:
     values = rig.image_controls(scene)
     assert _near(values["contrast"], 0.3) and values["vignette_on"] == 1.0
     image.vignette = False
+    image.contrast = 0.0
+
+    # A saved file whose group has the old version is rebuilt in place on the next write,
+    # keeping its values and getting the live-view Noise mix gate.
+    core_rig = _module("core.image_rig")
+    image.contrast = 0.3
+    group = bpy.data.node_groups["Plinth Image"]
+    group[core_rig.KEY_IMAGE_VERSION] = 1
+    assert rig._group_is_valid(group) is False
+    image.vignette_strength = 0.75
+    rebuilt = bpy.data.node_groups["Plinth Image"]
+    assert rebuilt == group
+    assert int(rebuilt[core_rig.KEY_IMAGE_VERSION]) == core_rig.IMAGE_GROUP_VERSION
+    assert rig._group_is_valid(rebuilt) is True
+    values = rig.image_controls(scene)
+    assert _near(values["contrast"], 0.3) and _near(values["vignette_strength"], 0.75)
+    assert "Noisy Image Present" in rebuilt.nodes
+    assert "Denoise Blend Amount Live" in rebuilt.nodes
+    image.vignette_strength = 0.5
     image.contrast = 0.0
     print("TAB_CONTROLS_EFFECTS_OK")
 

@@ -216,6 +216,10 @@ GROUP_INPUT_NOISY = "Noisy Image"
 GROUP_OUTPUT_IMAGE = "Image"
 KEY_RESPONSE_CURVE = "plinth_response_curve"
 KEY_IMAGE_GROUP = "plinth_image_group"
+# Bumped whenever the group's internal wiring changes, so a saved file's older group is
+# rebuilt in place the next time a control is written.
+KEY_IMAGE_VERSION = "plinth_image_version"
+IMAGE_GROUP_VERSION = 2
 
 # Linear contrast pivots around mid-grey (Rec.709 diffuse white is 1.0, mid-grey 0.18).
 CONTRAST_PIVOT = 0.18

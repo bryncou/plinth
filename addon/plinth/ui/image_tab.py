@@ -18,8 +18,8 @@ Gap G7:
   checkbox plus the real ``denoiser`` / ``denoising_prefilter`` / ``denoising_quality``.
 * **Look** (Layout-spec §5.4): Contrast, Saturation and Vibrance on the ``Plinth Image``
   compositor group, with **Bloom**, **Vignette** and **Chromatic aberration** on the same
-  group below it, and the Denoise blend in the Denoise panel. The compositor runs
-  on the final render, not in the live viewport.
+  group below it, and the Denoise blend in the Denoise panel. The compositor runs in the
+  Studio live view and the final render.
 * **Region render**: the real ``scene.render`` border settings with Draw Region / Clear
   and the Left / Top / Width / Height px readout.
 * Blender's own **Format** (``RENDER_PT_format``) and **Output** (``RENDER_PT_output``)
@@ -392,10 +392,10 @@ class PLINTH_PG_image(bpy.types.PropertyGroup):
     whites: _shortcut("whites")  # type: ignore[valid-type]
     highlights: _shortcut("highlights")  # type: ignore[valid-type]
     contrast: _control(  # type: ignore[valid-type]
-        "contrast", "Contrast", "Contrast of the final render", on_key="contrast_on"
+        "contrast", "Contrast", "Contrast of the image", on_key="contrast_on"
     )
     saturation: _control(  # type: ignore[valid-type]
-        "saturation", "Saturation", "Colour strength of the final render", on_key="saturation_on"
+        "saturation", "Saturation", "Colour strength of the image", on_key="saturation_on"
     )
     vibrance: _control(  # type: ignore[valid-type]
         "vibrance",
@@ -406,11 +406,11 @@ class PLINTH_PG_image(bpy.types.PropertyGroup):
     denoise_blend: _control(  # type: ignore[valid-type]
         "denoise_blend",
         "Noise mix",
-        "Mix some of the noisy image back in to keep fine texture",
+        "Only shows in the final render",
         on_key="denoise_on",
     )
     bloom: _switch(  # type: ignore[valid-type]
-        "bloom_on", "Bloom", "Glow around the bright parts of the final render"
+        "bloom_on", "Bloom", "Glow around the bright parts of the image"
     )
     bloom_intensity: _control(  # type: ignore[valid-type]
         "bloom_intensity", "Intensity", "Strength of the glow"
@@ -420,7 +420,7 @@ class PLINTH_PG_image(bpy.types.PropertyGroup):
         "bloom_threshold", "Threshold", "Only parts brighter than this glow"
     )
     vignette: _switch(  # type: ignore[valid-type]
-        "vignette_on", "Vignette", "Darken the final render towards its corners"
+        "vignette_on", "Vignette", "Darken the image towards its corners"
     )
     vignette_strength: _control(  # type: ignore[valid-type]
         "vignette_strength", "Strength", "How dark the corners become"
@@ -615,7 +615,7 @@ class PLINTH_PT_image_curves(bpy.types.Panel):
 
 
 class PLINTH_PT_image_look(bpy.types.Panel):
-    """Look: contrast, saturation and vibrance of the final render."""
+    """Look: contrast, saturation and vibrance of the image."""
 
     bl_idname = "PLINTH_PT_image_look"
     bl_label = "Look"
@@ -641,11 +641,10 @@ class PLINTH_PT_image_look(bpy.types.Panel):
         for key in ("contrast", "saturation", "vibrance"):
             col.prop(image, key, slider=True)
         layout.operator("plinth.image_reset", text="Reset Image Effects", icon=icons.CLEAR)
-        layout.label(text="Shows in the final render", icon=icons.INFO)
 
 
 class PLINTH_PT_image_bloom(bpy.types.Panel):
-    """Bloom: glow around bright parts of the final render."""
+    """Bloom: glow around bright parts of the image."""
 
     bl_idname = "PLINTH_PT_image_bloom"
     bl_label = "Bloom"

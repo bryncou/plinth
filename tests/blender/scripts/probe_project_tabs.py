@@ -566,6 +566,16 @@ def main() -> None:
     assert "DEFAULT_CLOSED" not in _options(image_tab.PLINTH_PT_image_resolution)
     assert "DEFAULT_CLOSED" in _options(image_tab.PLINTH_PT_image_curves)
     assert "DEFAULT_CLOSED" in _options(image_tab.PLINTH_PT_image_denoise)
+    # The Studio centre view runs the compositor, limited to the camera frame so the vignette
+    # corners land on the image corners. Other workspaces keep their own setting.
+    centre = next(area for area in screen.areas if area.type == "VIEW_3D")
+    assert centre.spaces.active.shading.use_compositor == "CAMERA"
+    layout_workspace = bpy.data.workspaces.get("Layout")
+    if layout_workspace is not None:
+        for layout_screen in layout_workspace.screens:
+            for area in layout_screen.areas:
+                if area.type == "VIEW_3D":
+                    assert area.spaces.active.shading.use_compositor == "DISABLED"
     # Blender's own render presets menu is available for the Resolution header.
     assert getattr(bpy.types, "RENDER_PT_format_presets", None) is not None
     format_panel = getattr(bpy.types, "RENDER_PT_format", None)
