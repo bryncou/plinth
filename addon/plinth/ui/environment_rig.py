@@ -43,6 +43,7 @@ DESIGNED_NODE = "Designed Backdrop"
 GRADIENT_NODE = "Backdrop Gradient"
 CAMERA_MIX_NODE = "Camera Backdrop Mix"
 CAMERA_RAY_NODE = "Camera Ray"
+GRADIENT_HEIGHT_NODE = "Backdrop Gradient Height"
 BACKPLATE_NODE = "Plinth Backplate"
 BACKPLATE_IMAGE_NODE = "Plinth Backplate Image"
 BACKPLATE_FIT_NODE = "Plinth Backplate Fit"
@@ -258,6 +259,32 @@ def lighting_on(world: Any) -> bool:
     return node is None or float(node.inputs["Strength"].default_value) > 1.0e-5
 
 
+def designed_lights(world: Any) -> bool:
+    """Whether the colour or gradient surrounds and lights the product, not the HDRI."""
+    if _camera_mix(world) is None:
+        return False
+    node = light_node(world)
+    return node is not None and node.name == DESIGNED_NODE
+
+
+def _designed_picture(world: Any) -> np.ndarray:
+    """The colour or gradient that lights the product, by height (linear, 1 x 1 or rows x 1)."""
+    if background_mode(world) != core.MODE_GRADIENT:
+        return np.array(background_colour(world), dtype=np.float32)[None, None, :]
+    ramp = _node(world, GRADIENT_NODE, "ShaderNodeValToRGB").color_ramp
+    height = THUMB_SIZE[1]
+    up = np.sin(np.pi * ((np.arange(height) + 0.5) / height - 0.5))
+    rows = [tuple(ramp.evaluate(0.5 + 0.5 * float(value)))[:3] for value in up]
+    return np.array(rows, dtype=np.float32)[:, None, :]
+
+
+def base_look(world: Any) -> tuple:
+    """What lights the product besides the pins when that is not the HDRI, to compare."""
+    if designed_lights(world):
+        return tuple(_designed_picture(world).ravel().tolist())
+    return tuple(_pins_base_colour(world)) if hdri_image(world) is None else ()
+
+
 def thumbnail_with_pins(
     world: Any, active: Any = None, brightness: float = 0.0
 ) -> np.ndarray | None:
@@ -268,7 +295,11 @@ def thumbnail_with_pins(
     """
     image = hdri_image(world)
     width, height = THUMB_SIZE
-    if image is not None:
+    designed = designed_lights(world)
+    if designed:
+        look = (_designed_picture(world) * 2.0 ** float(brightness)).clip(0.0, 1.0)
+        picture = np.broadcast_to(look ** (1.0 / 2.2), (height, width, 3)).astype(np.float32)
+    elif image is not None:
         linear = _linear_thumbnail(image)
         if linear is None:
             return None
@@ -288,7 +319,7 @@ def thumbnail_with_pins(
     if mapping is not None:
         rotation = float(mapping.inputs["Rotation"].default_value[2])
     picture = _roll_columns(picture, rotation / (2.0 * np.pi) * width)
-    if not lighting_on(world):
+    if not designed and not lighting_on(world):
         picture = picture * 0.25
     pins = light_pins(world)
     ring = np.zeros((height, width), dtype=bool)
@@ -521,7 +552,21 @@ def lighting_output(world: Any) -> Any:
     node = _node(world, PIN_ADD_NODE, "ShaderNodeAddShader")
     if node is not None:
         return node.outputs["Shader"]
-    return background_node(world).outputs["Background"]
+    return light_node(world).outputs["Background"]
+
+
+def light_node(world: Any) -> Any:
+    """The Background node that lights the product besides the pins: the HDRI's, or the
+    colour or gradient that replaces it. Its Strength is the tab's Brightness."""
+    background = background_node(world)
+    if background is None:
+        return None
+    add = _node(world, PIN_ADD_NODE, "ShaderNodeAddShader")
+    mix = _camera_mix(world)
+    source = _source(add.inputs[0]) if add is not None else None
+    if add is None and mix is not None:
+        source = _source(mix.inputs[1])
+    return source if source is not None and source.name == DESIGNED_NODE else background
 
 
 def _ensure_pin_background(world: Any) -> Any:
@@ -533,7 +578,7 @@ def _ensure_pin_background(world: Any) -> Any:
     if node is not None:
         return node
     tree = world.node_tree
-    source = background_node(world).outputs["Background"]
+    source = light_node(world).outputs["Background"]
     targets = [link.to_socket for link in source.links]
     node = _new(tree, "ShaderNodeBackground", PIN_BACKGROUND_NODE, (140.0, 340.0))
     node.label = "Light pins"
@@ -553,7 +598,7 @@ def _remove_pin_background(world: Any) -> None:
     tree = world.node_tree
     add = _node(world, PIN_ADD_NODE, "ShaderNodeAddShader")
     if add is not None:
-        source = background_node(world).outputs["Background"]
+        source = light_node(world).outputs["Background"]
         for link in list(add.outputs["Shader"].links):
             tree.links.new(source, link.to_socket)
         tree.nodes.remove(add)
@@ -710,37 +755,89 @@ def _ensure_designed(world: Any) -> Any:
 def background_mode(world: Any) -> str:
     mix = _camera_mix(world)
     source = _source(mix.inputs[2]) if mix is not None else None
-    name = source.name if source is not None else ""
-    if name == BACKPLATE_NODE:
+    if source is not None and source.name == BACKPLATE_NODE:
         return core.MODE_BACKPLATE
-    if source is not None and name == DESIGNED_NODE:
+    if designed_lights(world):
+        source = light_node(world)
+    if source is not None and source.name == DESIGNED_NODE:
         linked = source.inputs["Color"].is_linked
         return core.MODE_GRADIENT if linked else core.MODE_COLOUR
     return core.MODE_LIGHTING
 
 
-def set_background_mode(world: Any, mode: str) -> None:
+def set_background_mode(world: Any, mode: str, *, hdri_lights: bool = True) -> None:
+    """Choose what surrounds the product.
+
+    With ``hdri_lights`` off, Colour and Gradient take the HDRI's place: they light the
+    product and show in reflections, with the light pins on top. With it on, only the
+    camera sees them.
+    """
     mix = _ensure_camera_mix(world)
-    if mix is None or mode == background_mode(world):
+    if mix is None:
+        return
+    replaces = mode in (core.MODE_COLOUR, core.MODE_GRADIENT) and not hdri_lights
+    if mode == background_mode(world) and replaces == designed_lights(world):
         return
     tree = world.node_tree
-    if mode == core.MODE_LIGHTING:
-        tree.links.new(lighting_output(world), mix.inputs[2])
-        return
+    background = background_node(world)
+    source = None
     if mode == core.MODE_BACKPLATE:
         source = _ensure_backplate(world)
-    else:
+    elif mode != core.MODE_LIGHTING:
         source = _ensure_designed(world)
-        colour = source.inputs["Color"]
-        if mode == core.MODE_GRADIENT:
-            tree.links.new(_ensure_gradient(world).outputs["Color"], colour)
-        elif colour.is_linked:
-            # Start from the colour the bottom of the gradient showed.
-            ends = _gradient_ends(world)
-            if ends is not None:
-                colour.default_value = ends[0].color
-            tree.links.remove(colour.links[0])
-    tree.links.new(source.outputs["Background"], mix.inputs[2])
+        _show_gradient(world, source, mode == core.MODE_GRADIENT)
+        if replaces != designed_lights(world):
+            source.inputs["Strength"].default_value = 1.0  # Shows the colour as picked.
+        if replaces and mode == core.MODE_GRADIENT:
+            _gradient_all_around(world)
+    light_source = source if replaces and source is not None else background
+    light = light_source.outputs["Background"]
+    add = _node(world, PIN_ADD_NODE, "ShaderNodeAddShader")
+    if add is not None:
+        tree.links.new(light, add.inputs[0])
+        light = add.outputs["Shader"]
+    tree.links.new(light, mix.inputs[1])
+    seen = light if replaces or source is None else source.outputs["Background"]
+    tree.links.new(seen, mix.inputs[2])
+
+
+def _show_gradient(world: Any, designed: Any, gradient: bool) -> None:
+    tree = world.node_tree
+    colour = designed.inputs["Color"]
+    if gradient:
+        tree.links.new(_ensure_gradient(world).outputs["Color"], colour)
+    elif colour.is_linked:
+        # Start from the colour the bottom of the gradient showed.
+        ends = _gradient_ends(world)
+        if ends is not None:
+            colour.default_value = ends[0].color
+        tree.links.remove(colour.links[0])
+
+
+def _gradient_all_around(world: Any) -> None:
+    """The camera keeps seeing the gradient over the frame; light and reflections get it
+    from straight down to straight up, so it does not depend on the camera."""
+    tree = world.node_tree
+    if tree.nodes.get(GRADIENT_HEIGHT_NODE) is not None:
+        return
+    fac = _node(world, GRADIENT_NODE, "ShaderNodeValToRGB").inputs["Fac"]
+    if not fac.is_linked:
+        return
+    height = _new(tree, "ShaderNodeMix", GRADIENT_HEIGHT_NODE, (-440.0, -480.0))
+    height.data_type = "FLOAT"
+    height.label = "Camera: frame height, light: direction"
+    coords = _new(tree, "ShaderNodeTexCoord", COORDS_NODE, (-900.0, 160.0))
+    separate = _new(tree, "ShaderNodeSeparateXYZ", "Backdrop Direction", (-800.0, -480.0))
+    half = _new(tree, "ShaderNodeMath", "Backdrop Direction Height", (-620.0, -480.0))
+    half.operation = "MULTIPLY_ADD"
+    half.inputs[1].default_value = half.inputs[2].default_value = 0.5
+    rays = _new(tree, "ShaderNodeLightPath", CAMERA_RAY_NODE, (-360.0, -620.0))
+    tree.links.new(coords.outputs["Generated"], separate.inputs["Vector"])
+    tree.links.new(separate.outputs["Z"], half.inputs[0])
+    tree.links.new(rays.outputs["Is Camera Ray"], height.inputs["Factor"])
+    tree.links.new(half.outputs["Value"], height.inputs["A"])
+    tree.links.new(fac.links[0].from_socket, height.inputs["B"])
+    tree.links.new(height.outputs["Result"], fac)
 
 
 def background_colour(world: Any) -> tuple[float, float, float]:
@@ -749,7 +846,8 @@ def background_colour(world: Any) -> tuple[float, float, float]:
 
 
 def set_background_colour(world: Any, colour: Any) -> None:
-    set_background_mode(world, core.MODE_COLOUR)
+    if background_mode(world) != core.MODE_COLOUR:
+        set_background_mode(world, core.MODE_COLOUR)
     if background_mode(world) == core.MODE_COLOUR:
         _ensure_designed(world).inputs["Color"].default_value = (*tuple(colour)[:3], 1.0)
 
@@ -1097,6 +1195,8 @@ def set_hdri(scene: Any, image: Any) -> Any:
         return world
     adopt(world)
     separate_pins(world)
+    if designed_lights(world):
+        set_background_mode(world, core.MODE_LIGHTING)  # Or the new HDRI would do nothing.
     texture = hdri_node(world)
     if texture is None:
         tree = world.node_tree
