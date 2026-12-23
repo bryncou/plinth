@@ -24,7 +24,7 @@ BLENDER ?= $(shell $(PYTHON) tools/fetch_blender.py 2>/dev/null | tail -n 1)
 endif
 
 .PHONY: help setup test test-unit test-blender lint lint-ruff lint-mypy reuse \
-	notices notices-check startup assets lighting-assets package clean
+	notices notices-check startup assets lighting-assets library-assets package clean
 
 help:
 	@echo "Plinth targets:"
@@ -36,6 +36,7 @@ help:
 	@echo "  make startup      regenerate startup.blend into the addon and app_template mirror"
 	@echo "  make assets       rebuild finish_types.blend, finishes.blend and the rendered thumbnails"
 	@echo "  make lighting-assets  rebuild lighting.blend, preset thumbnails, contact sheet and exposure metrics"
+	@echo "  make library-assets  rebuild the Library's environments, backplates, models and colours"
 	@echo "  make package      build and validate the extension zip into dist/"
 	@echo "  make notices      regenerate THIRD_PARTY_NOTICES.md"
 
@@ -83,6 +84,14 @@ lighting-assets:
 	@test -n "$(BLENDER)" || { echo "Could not locate Blender. Run: $(PYTHON) tools/fetch_blender.py" >&2; exit 1; }
 	"$(BLENDER)" -b --factory-startup --python-exit-code 1 --python tools/build_lighting.py
 	"$(BLENDER)" -b --factory-startup --python-exit-code 1 --python tools/render_lighting.py
+
+library-assets:
+	@test -n "$(BLENDER)" || { echo "Could not locate Blender. Run: $(PYTHON) tools/fetch_blender.py" >&2; exit 1; }
+	"$(BLENDER)" -b --factory-startup --python-exit-code 1 --python tools/build_colours.py
+	"$(BLENDER)" -b --factory-startup --python-exit-code 1 --python tools/build_environments.py
+	"$(BLENDER)" -b --factory-startup --python-exit-code 1 --python tools/build_backplates.py
+	"$(BLENDER)" -b --factory-startup --python-exit-code 1 --python tools/build_models.py
+	$(PYTHON) tools/gen_library_sources.py
 
 package:
 	$(PYTHON) tools/package_extension.py
