@@ -211,16 +211,21 @@ def _check_defaults_and_inspector(core, defaults, ops, shell) -> None:
     view_layer.objects.active = None
     bpy.data.objects.remove(light, do_unlink=True)
 
-    # Keymaps: F frames all, double-click frames selection; Ctrl+Z/S/O remain in stock keymaps.
+    # Keymaps: F frames all, Shift+F the selection, a double-click edits the part's material;
+    # Ctrl+Z/S/O remain in stock keymaps.
     assert shell._KEYMAP_ITEMS
     assert any(
         item.type == "F" and item.idname == "plinth.frame_all"
         for item in shell._KEYMAP_ITEMS
     )
     assert any(
+        item.type == "F" and item.shift and item.idname == "plinth.frame_selected"
+        for item in shell._KEYMAP_ITEMS
+    )
+    assert any(
         item.type == "LEFTMOUSE"
         and item.value == "DOUBLE_CLICK"
-        and item.idname == "plinth.frame_selected"
+        and item.idname == "plinth.material_edit_at"
         for item in shell._KEYMAP_ITEMS
     )
     # The stock keymap table in background mode is lazy, so verify the operators remain

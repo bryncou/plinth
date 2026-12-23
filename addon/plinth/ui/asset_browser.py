@@ -11,16 +11,17 @@ Plinth asset library. Plinth adds:
   copy), drawn inside the Display popover;
 * the **Import** button (``plinth.import_cad``).
 
-The **category buttons** — All, Materials, Environments, Lighting, Backplates, Models and
-Favourites — are the same kind of big, labelled (icon AND name) grid as the six Project tabs
+The **category buttons** — All, Materials, Colours, Environments, Lighting, Backplates, Models
+and Favourites — are the same kind of big, labelled (icon AND name) grid as the six Project tabs
 on the right (ui-v3 KeyShot pass): ``wm.plinth_ui.library_category`` drawn with Blender's
 expanded-enum ``grid_flow`` (two per row, ``scale_y`` 1.3) by the Studio-only headerless
 ``PLINTH_PT_library_categories`` panel in the Library's catalog (left ``TOOLS``) region. Each
 category sets ``params.catalog_id`` to that category's root catalog and
-``params.filter_asset_id`` to its ID type. The panel polls :func:`is_plinth_asset_browser`, so
-the stock Asset Browser (and plain Blender) draws no Plinth grid. Blender draws its own
-catalog-tree panel first in the TOOLS region whatever ``bl_order`` a Python panel asks for;
-the grid is the first Plinth panel and sits directly under the tree.
+``params.filter_asset_id`` to its ID type; Favourites shows the user's own Favourites library
+(:mod:`plinth.ui.favourites`), and the star button under the grid adds to it. The panel polls
+:func:`is_plinth_asset_browser`, so the stock Asset Browser (and plain Blender) draws no Plinth
+grid. Blender draws its own catalog-tree panel first in the TOOLS region whatever ``bl_order`` a
+Python panel asks for; the grid is the first Plinth panel and sits directly under the tree.
 
 The header stays one row and never wraps. When the Library area is narrow the header buttons
 drop their word labels (``text=""`` / ``icon_only=True``) with their names in the tooltip.
@@ -38,9 +39,7 @@ import bpy
 
 from ..core import catalog as catalog_core
 from ..core import drops as drops_core
-
-# The asset tag used for favourites (Blender has no native favourites; spec §2.1).
-FAVOURITE_TAG = "Favourite"
+from . import favourites, library
 
 # Width (in pixels of the rendered header, i.e. 2x points on a Retina display) below which
 # the header row drops the word labels and uses icon-only buttons. The 30% Studio Library is
@@ -82,6 +81,13 @@ CATEGORY_BUTTONS: tuple[CategoryButton, ...] = (
         "filters": ("material",),
     },
     {
+        "id": "COLOURS",
+        "category": catalog_core.CATEGORY_COLOURS,
+        "label": "Colours",
+        "icon": "COLOR",
+        "filters": ("material",),
+    },
+    {
         "id": "ENVIRONMENTS",
         "category": catalog_core.CATEGORY_ENVIRONMENTS,
         "label": "Environments",
@@ -113,7 +119,7 @@ CATEGORY_BUTTONS: tuple[CategoryButton, ...] = (
         "id": "FAVOURITES",
         "category": "",
         "label": "Favourites",
-        "icon": "BOOKMARKS",
+        "icon": favourites.ICON_ON,
         "filters": ("all",),
     },
 )
@@ -198,9 +204,7 @@ def category_target(key: str) -> tuple[str, tuple[str, ...]]:
     """Return ``(catalog_id, id_filters)`` a category button sets.
 
     ``id_filters`` is a tuple of :data:`ID_FILTER_FLAGS` short names; ``("all",)`` enables
-    every ID type (All and Favourites). ``ALL`` clears the catalog; ``FAVOURITES`` keeps
-    every catalog visible and leaves the Asset Browser's own search to filter on the
-    ``Favourite`` asset tag.
+    every ID type (All and Favourites). Both clear the catalog.
     """
     button_for_key = button_for(key)
     if button_for_key is None or button_for_key["id"] == "FAVOURITES":
@@ -225,6 +229,20 @@ def _apply_id_filters(params, names: tuple[str, ...]) -> None:
             setattr(id_filter, flag, flag in wanted)
         except Exception:  # noqa: BLE001 - a flag may not exist on another Blender build
             pass
+
+
+def library_for_category(key: str, current: str) -> str:
+    """The asset library a category shows: Favourites has its own, the rest keep ``current``."""
+    if str(key).upper() == "FAVOURITES":
+        return favourites.LIBRARY_NAME
+    return library.PLINTH_LIBRARY_NAME if current == favourites.LIBRARY_NAME else current
+
+
+def _refresh_favourites(context) -> None:
+    """Re-read the Favourites folder when something was added since it was last shown."""
+    area = getattr(context, "area", None) if context is not None else None
+    if area is not None and area.type == "FILE_BROWSER":
+        favourites.refresh_if_stale(context)
 
 
 def catalog_id_for_path(catalog_path: str) -> str:
@@ -324,13 +342,17 @@ def apply_category(context, key: str) -> dict[str, Any]:
     if params is None:
         return result
     try:
+        current = str(params.asset_library_reference)
+        shown = library_for_category(text, current)
+        if shown != current:
+            params.asset_library_reference = shown
         params.catalog_id = catalog_id
         params.asset_catalog_visibility = "CATALOG" if catalog_id else "ALL"
         _apply_id_filters(params, filters)
-        if text == "FAVOURITES":
-            params.filter_search = FAVOURITE_TAG
-        elif text == "ALL":
+        if text in ("ALL", "FAVOURITES"):
             params.filter_search = ""
+        if text == "FAVOURITES":
+            _refresh_favourites(context)
         result["applied"] = True
     except Exception:  # noqa: BLE001 - never break the header on a different Blender build
         result["applied"] = False
@@ -356,9 +378,9 @@ def select_catalog(context, catalog_path: str) -> bool:
 def draw_category_grid(layout, context) -> None:
     """Draw the Library categories as a grid of big buttons with icon AND name.
 
-    ``wm.plinth_ui.library_category`` is an expanded enum of All, Materials, Environments,
-    Lighting, Backplates, Models and Favourites; Blender's ``grid_flow`` sizes two equal
-    buttons per row at the 240 pt catalog tree width and highlights the active one (the same
+    ``wm.plinth_ui.library_category`` is an expanded enum of All, Materials, Colours,
+    Environments, Lighting, Backplates, Models and Favourites; Blender's ``grid_flow`` sizes two
+    equal buttons per row at the 240 pt catalog tree width and highlights the active one (the same
     mechanism as the six Project tabs on the right). Never icon-only, never truncated.
     """
     wm = getattr(context, "window_manager", None)
@@ -395,6 +417,7 @@ class PLINTH_PT_library_categories(bpy.types.Panel):
 
     def draw(self, context) -> None:
         draw_category_grid(self.layout, context)
+        favourites.draw_button(self.layout, context)
 
 
 def draw_asset_header(layout, context) -> None:

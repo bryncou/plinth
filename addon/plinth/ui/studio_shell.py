@@ -16,7 +16,6 @@ from ..core import studio as studio_core
 from . import (
     defaults,
     draw_hooks,
-    finish_inspector,
     ground_lock,
     icons,
     panel_whitelist,
@@ -700,13 +699,7 @@ def _all_screens() -> list:
 
 def _studio_screens() -> list:
     """Screens belonging to the Studio workspace (never the stock Layout fallback)."""
-    try:
-        workspace = bpy.data.workspaces.get(studio_core.STUDIO_NAME)
-        if workspace is not None:
-            return list(workspace.screens)
-    except Exception:  # noqa: BLE001
-        pass
-    return []
+    return screen_contract.studio_screens()
 
 
 # Layout-spec §2.4 / §3 rule 5: other add-ons stay out of Plinth workspaces.
@@ -951,7 +944,10 @@ _SHORTCUTS: tuple[tuple[str, str, tuple[tuple[str, str, str, dict[str, bool]], .
     (
         "Object Mode",
         "EMPTY",
-        (("plinth.place_highlight", "H", "PRESS", {}),),
+        (
+            ("plinth.place_highlight", "H", "PRESS", {}),
+            ("plinth.material_edit_at", "LEFTMOUSE", "DOUBLE_CLICK", {}),
+        ),
     ),
     (
         "Object Non-modal",
@@ -963,7 +959,7 @@ _SHORTCUTS: tuple[tuple[str, str, tuple[tuple[str, str, str, dict[str, bool]], .
         "VIEW_3D",
         (
             ("plinth.frame_all", "F", "PRESS", {}),
-            ("plinth.frame_selected", "LEFTMOUSE", "DOUBLE_CLICK", {}),
+            ("plinth.frame_selected", "F", "PRESS", {"shift": True}),
             # Stage 05: scroll over a selected Softbox changes brightness, Ctrl+scroll its size.
             ("plinth.light_scroll_up", "WHEELUPMOUSE", "PRESS", {}),
             ("plinth.light_scroll_down", "WHEELDOWNMOUSE", "PRESS", {}),
@@ -1220,8 +1216,6 @@ def _activate_active_window() -> None:
     else:
         _ensure_studio_workspace()
         apply_loaded_file_device()
-    # A Shader Editor dock opened by Open graph turns back into its Studio viewport.
-    finish_inspector.restore_studio_areas()
     ground_lock.enter()
     apply_studio_viewports()
     for studio_screen in _studio_screens():

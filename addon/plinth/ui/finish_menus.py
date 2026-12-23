@@ -5,6 +5,7 @@
 Layout-spec §2.3 (Step C item 2): append to ``OUTLINER_MT_object`` and
 ``VIEW3D_MT_object_context_menu``:
 
+* **Edit Material** — ``plinth.part_edit_finish`` (opens the Material tab)
 * **Link finish** — ``plinth.part_finish_link`` (Stage 01b Material tab)
 * **Unlink finish** — ``plinth.part_finish_unlink`` (single-user copy)
 * **Select parts with this finish** — ``plinth.select_parts_with_finish`` (new operator)
@@ -32,6 +33,7 @@ MENU_OWNERS = ("OUTLINER_MT_object", "VIEW3D_MT_object_context_menu")
 
 # (operator idname, label) in the order the spec lists them.
 MENU_ENTRIES: tuple[tuple[str, str], ...] = (
+    ("plinth.part_edit_finish", "Edit Material"),
     ("plinth.part_finish_link", "Link finish"),
     ("plinth.part_finish_unlink", "Unlink finish"),
     ("plinth.select_parts_with_finish", "Select parts with this finish"),
@@ -40,6 +42,7 @@ MENU_ENTRIES: tuple[tuple[str, str], ...] = (
 )
 
 _MENU_ICONS = {
+    "plinth.part_edit_finish": icons.EDIT,
     "plinth.part_finish_link": icons.LINKED,
     "plinth.part_finish_unlink": icons.UNLINK,
     "plinth.select_parts_with_finish": icons.PART,

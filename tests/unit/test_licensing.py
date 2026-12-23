@@ -40,9 +40,12 @@ def test_reuse_toml_annotates_verbatim_and_generated_files() -> None:
     assert data["version"] == 1
     annotated: set[str] = set()
     for annotation in data["annotations"]:
-        assert annotation["SPDX-License-Identifier"] == "GPL-3.0-or-later"
-        assert annotation["SPDX-FileCopyrightText"]
         paths = annotation["path"]
+        # Only the Library content that ends up in users' pictures is CC0.
+        library = all(str(path).startswith("addon/plinth/assets/") for path in paths)
+        allowed = ("CC0-1.0", "CC0-1.0 AND GPL-3.0-or-later") if library else ()
+        assert annotation["SPDX-License-Identifier"] in ("GPL-3.0-or-later", *allowed)
+        assert annotation["SPDX-FileCopyrightText"]
         annotated.update([paths] if isinstance(paths, str) else paths)
     for required in (
         "LICENSE",

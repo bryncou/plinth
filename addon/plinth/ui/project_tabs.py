@@ -253,14 +253,10 @@ def tab_target(tab: str, context) -> tuple[str, object | None]:
 
 
 def studio_screens() -> list:
-    """Screens of the Plinth Studio workspace."""
-    try:
-        workspace = bpy.data.workspaces.get("Studio")
-        if workspace is not None:
-            return list(workspace.screens)
-    except Exception:  # noqa: BLE001
-        pass
-    return []
+    """Screens laid out as the Plinth Studio."""
+    from . import screen_contract
+
+    return screen_contract.studio_screens()
 
 
 def is_studio_screen(screen) -> bool:
@@ -612,7 +608,7 @@ class PLINTH_PG_window(bpy.types.PropertyGroup):
         name="Page", items=material_tab.PAGE_ITEMS
     )
     material_view: bpy.props.EnumProperty(  # type: ignore[valid-type]
-        name="View", items=material_tab.VIEW_ITEMS
+        name="View", items=material_tab.VIEW_ITEMS, default=material_tab.VIEW_GRID
     )
     material_filter: bpy.props.StringProperty(  # type: ignore[valid-type]
         name="Filter",

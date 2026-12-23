@@ -381,111 +381,74 @@ def _redraw_areas(context=None) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Open graph: the Shader Editor dock
+# Material Graph: Blender's Shader Editor in a window of its own
 
 
-def graph_area(screen):
-    """Return the Studio dock that hosts the Shader Editor (the Library dock on the left)."""
-    if screen is None:
-        return None
-    from . import screen_contract
-
-    return screen_contract.library_area(screen)
-
-
-def _studio_screens() -> list[Any]:
-    """Screens of the Studio workspace (the only screens Open graph / Studio touch)."""
-    try:
-        workspace = bpy.data.workspaces.get(studio_core.STUDIO_NAME)
-        if workspace is not None:
-            return list(workspace.screens)
-    except Exception:  # noqa: BLE001
-        pass
-    return []
+def graph_window() -> Any:
+    """The open Material Graph window, or ``None``."""
+    for window in bpy.context.window_manager.windows:
+        screen = window.screen
+        if screen.is_temporary and [area.type for area in screen.areas] == ["NODE_EDITOR"]:
+            return window
+    return None
 
 
 def open_graph(context, material) -> bool:
-    """Open ``material``'s node tree in a Shader Editor dock and lift the Studio shell.
+    """Show ``material``'s nodes in a separate window; the Studio stays as it is.
 
-    The Library dock (the left Studio viewport) becomes Blender's real Shader Editor focused
-    on the material's node tree; the Studio override is lifted for the session so the node
-    editor and its menus work. ``plinth.back_to_studio`` (or :func:`restore_studio_areas`)
-    turns the dock back into a viewport and re-applies the Studio layout.
+    The graph follows the picked part, like the Material tab. Only the graph of a material that
+    is not on the picked part is pinned.
     """
-    if material is None or getattr(material, "node_tree", None) is None:
+    if bpy.app.background or getattr(material, "node_tree", None) is None:
         return False
-    window = getattr(context, "window", None)
-    screen = getattr(context, "screen", None)
+    manager = context.window_manager
+    shown = graph_window()
+    if shown is not None:
+        # Python can't bring a window to the front, so one hidden behind the Studio is replaced.
+        with context.temp_override(window=shown):
+            bpy.ops.wm.window_close()
+    # Blender has no call for "new window with this editor", but its Preferences window has the
+    # right size and is temporary, so that one is opened and switched over.
+    main = next(item for item in manager.windows if item.parent is None)
+    with context.temp_override(window=main):
+        bpy.ops.screen.userpref_show("INVOKE_DEFAULT")
+    window = next(
+        (
+            item
+            for item in manager.windows
+            if [area.type for area in item.screen.areas] == ["PREFERENCES"]
+        ),
+        None,
+    )
     if window is None:
-        try:
-            window = bpy.context.window_manager.windows[0]
-        except Exception:  # noqa: BLE001
-            window = None
-    if window is not None and screen is None:
-        screen = window.screen
-    if window is None or screen is None:
         return False
-    area = graph_area(screen)
-    if area is None:
-        return False
-    from . import studio_shell
-
-    if studio_shell.is_studio_mode():
-        studio_shell.set_studio_mode(False, context)
-    region = next((item for item in area.regions if item.type == "WINDOW"), None)
-    try:
-        with bpy.context.temp_override(window=window, screen=screen, area=area, region=region):
-            area.type = "NODE_EDITOR"
-            space = area.spaces.active
-            space.tree_type = "ShaderNodeTree"
-            space.shader_type = "OBJECT"
-            # Pin before assigning the tree: pinning afterwards makes Blender re-resolve the
-            # tree from the active material instead of keeping the requested one.
-            space.pin = True
-            space.node_tree = material.node_tree
-            space.show_region_ui = False
-    except Exception:  # noqa: BLE001
-        return False
-    # Frame the graph so the material's output and group node are visible in the dock.
-    window_region = next((item for item in area.regions if item.type == "WINDOW"), None)
-    if window_region is not None:
-        try:
-            with bpy.context.temp_override(
-                window=window, screen=screen, area=area, region=window_region
-            ):
-                bpy.ops.node.view_all()
-        except Exception:  # noqa: BLE001
-            pass
-    _redraw_areas(context)
+    area = window.screen.areas[0]
+    area.type = "NODE_EDITOR"
+    area.ui_type = "ShaderNodeTree"
+    header = next(region for region in area.regions if region.type == "HEADER")
+    if header.alignment == "BOTTOM":
+        with context.temp_override(window=window, area=area, region=header):
+            bpy.ops.screen.region_flip()
+    space = area.spaces.active
+    space.show_region_ui = False
+    space.shader_type = "OBJECT"
+    space.pin = material != active_material(context)
+    if space.pin:
+        # Pin first: pinning afterwards makes Blender go back to the picked part's material.
+        space.node_tree = material.node_tree
+    bpy.app.timers.register(_frame_graph, first_interval=0.1)
     return True
 
 
-def restore_studio_areas() -> int:
-    """Turn the Shader Editor dock opened by Open graph back into the Library area."""
-    from . import screen_contract
-
-    restored = 0
-    for screen in _studio_screens():
-        dock = screen_contract.library_area(screen)
-        if dock is None or dock.type != "NODE_EDITOR":
-            continue
-        region = next((item for item in dock.regions if item.type == "WINDOW"), None)
-        try:
-            window = None
-            for candidate in bpy.context.window_manager.windows:
-                if candidate.screen == screen:
-                    window = candidate
-                    break
-            override = {"screen": screen, "area": dock, "region": region}
-            if window is not None:
-                override["window"] = window
-            with bpy.context.temp_override(**override):
-                dock.type = "OUTLINER"  # placeholder; the contract makes it ASSETS
-            screen_contract.apply(screen)
-            restored += 1
-        except Exception:  # noqa: BLE001
-            continue
-    return restored
+def _frame_graph() -> None:
+    """Show the whole graph, once Blender has laid the window out."""
+    window = graph_window()
+    if window is None:
+        return
+    area = window.screen.areas[0]
+    region = next(item for item in area.regions if item.type == "WINDOW")
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.node.view_all()
 
 
 # ---------------------------------------------------------------------------
@@ -645,14 +608,13 @@ class PLINTH_OT_finish_edit_colour(bpy.types.Operator):
 
 
 class PLINTH_OT_open_graph(bpy.types.Operator):
-    """Open the selected finish's node graph in Blender's Shader Editor."""
+    """Open the material's nodes in a window of their own."""
 
     bl_idname = "plinth.open_graph"
-    bl_label = "Open Graph"
-    bl_description = (
-        "Open this finish in Blender's Shader Editor; Back to Studio restores the layout"
-    )
-    bl_options = {"REGISTER", "UNDO"}
+    bl_label = "Material Graph"
+    bl_description = "Edit this material's nodes in a separate window"
+    # A window is no change to the project, so there is nothing to undo.
+    bl_options = {"REGISTER"}
 
     material: bpy.props.StringProperty(name="Material", default="")  # type: ignore[valid-type]
 
@@ -668,9 +630,8 @@ class PLINTH_OT_open_graph(bpy.types.Operator):
             self.report({"ERROR"}, "Select a part with a finish first")
             return {"CANCELLED"}
         if not open_graph(context, material):
-            self.report({"ERROR"}, "Open graph needs the Plinth Studio window layout")
+            self.report({"WARNING"}, "The Material Graph window could not be opened")
             return {"CANCELLED"}
-        self.report({"INFO"}, f"Opened {material.name} in the Shader Editor")
         return {"FINISHED"}
 
 

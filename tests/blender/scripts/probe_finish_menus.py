@@ -97,6 +97,7 @@ def main() -> None:
     finishes = importlib.import_module(f"{module_name}.core.finishes")
 
     expected = [
+        ("plinth.part_edit_finish", "Edit Material"),
         ("plinth.part_finish_link", "Link finish"),
         ("plinth.part_finish_unlink", "Unlink finish"),
         ("plinth.select_parts_with_finish", "Select parts with this finish"),

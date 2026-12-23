@@ -48,7 +48,7 @@ def test_library_categories_are_a_labelled_grid_panel_in_the_catalog_region() ->
 
 def test_all_named_categories_and_all_are_in_the_enum_grid() -> None:
     text = ASSET_BROWSER.read_text(encoding="utf-8")
-    # All + the six categories, each with an icon and a readable label (never icon-only).
+    # All + the seven categories, each with an icon and a readable label (never icon-only).
     assert '("ALL", "All", "Show every asset in the current library", "ASSET_MANAGER", 0)' in text
     expected = {
         "MATERIALS": ("Materials", "MATERIAL"),
@@ -56,12 +56,13 @@ def test_all_named_categories_and_all_are_in_the_enum_grid() -> None:
         "LIGHTING": ("Lighting", "LIGHT"),
         "BACKPLATES": ("Backplates", "IMAGE_BACKGROUND"),
         "MODELS": ("Models", "OBJECT_DATA"),
-        "FAVOURITES": ("Favourites", "BOOKMARKS"),
+        "COLOURS": ("Colours", "COLOR"),
     }
     for key, (label, icon) in expected.items():
         assert f'"id": "{key}"' in text, key
         assert f'"label": "{label}"' in text, (key, label)
         assert f'"icon": "{icon}"' in text, (key, icon)
+    assert '"id": "FAVOURITES"' in text and '"icon": favourites.ICON_ON' in text
     # The enum items built from those buttons carry both label and icon.
     assert "CATEGORY_ENUM_ITEMS" in text
     assert '("ALL", "All"' in text

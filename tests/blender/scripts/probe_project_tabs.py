@@ -875,13 +875,14 @@ def main() -> None:
         screen=screen,
     )
     assert library_panel.poll(files_ctx) is False
-    # The grid is wm.plinth_ui.library_category (All + six categories) as an expanded enum
+    # The grid is wm.plinth_ui.library_category (All + seven categories) as an expanded enum
     # in a grid_flow of two or three equal buttons per row, taller (scale_y 1.3).
     category_items = list(wm.plinth_ui.bl_rna.properties["library_category"].enum_items)
     category_labels = [(item.identifier, item.name, item.icon) for item in category_items]
     assert [item.identifier for item in category_items] == [
         "ALL",
         "MATERIALS",
+        "COLOURS",
         "ENVIRONMENTS",
         "LIGHTING",
         "BACKPLATES",
@@ -891,6 +892,7 @@ def main() -> None:
     assert [item.name for item in category_items] == [
         "All",
         "Materials",
+        "Colours",
         "Environments",
         "Lighting",
         "Backplates",
