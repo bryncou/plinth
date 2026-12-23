@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 from plinth.core import environment as env
 
@@ -44,3 +46,29 @@ def test_pin_angles_and_names() -> None:
     assert env.pin_angles((0.0, 2.0, 0.0)) == pytest.approx((1.5707963, 0.0))
     assert env.next_pin_name([]) == "Pin 1"
     assert env.next_pin_name(["Pin 1", "Rim", "Pin 3"]) == "Pin 2"
+
+
+def test_picture_uv_and_angles_are_inverse() -> None:
+    for rotation in (0.0, 0.5, math.pi / 2.0, -2.0):
+        for azimuth in (0.0, 0.9, -2.0, math.pi - 0.01, -math.pi + 0.01):
+            for elevation in (0.0, 0.4, -1.2, math.pi / 2.0):
+                u, v = env.picture_uv(azimuth, elevation, rotation)
+                assert 0.0 <= u < 1.0 and 0.0 <= v <= 1.0
+                got = env.picture_angles(u, v, rotation)
+                assert got[0] == pytest.approx(env.wrap_angle(azimuth), abs=1.0e-9)
+                assert got[1] == pytest.approx(elevation, abs=1.0e-9)
+
+
+def test_picture_rotation_moves_content_and_pins() -> None:
+    # No rotation: the middle of the HDRI sits in the middle of the picture.
+    assert env.picture_uv(0.0, 0.0, 0.0) == pytest.approx((0.5, 0.5))
+    assert env.picture_angles(0.5, 0.5, 0.0) == pytest.approx((0.0, 0.0))
+    # A quarter turn moves HDRI azimuth 0 a quarter of the width to the right.
+    assert env.picture_uv(0.0, 0.0, math.pi / 2.0) == pytest.approx((0.75, 0.5))
+    # Pressing the middle of a turned picture sets the pin where that pixel shows.
+    assert env.picture_angles(0.5, 0.5, math.pi / 2.0) == pytest.approx((math.pi / 2.0, 0.0))
+    # Horizontal wraps, vertical is limited to -90..90 degrees.
+    assert env.picture_angles(1.25, 0.5, 0.0)[0] == pytest.approx(math.pi / 2.0)
+    assert env.picture_angles(-0.25, 0.5, 0.0)[0] == pytest.approx(-math.pi / 2.0)
+    assert env.picture_angles(0.5, 2.0, 0.0)[1] == pytest.approx(math.pi / 2.0)
+    assert env.picture_angles(0.5, -2.0, 0.0)[1] == pytest.approx(-math.pi / 2.0)

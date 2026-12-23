@@ -137,3 +137,29 @@ def next_pin_name(names: list[str]) -> str:
     while f"Pin {number}" in names:
         number += 1
     return f"Pin {number}"
+
+
+# ---------------------------------------------------------------------------
+# Picture: the HDRI as the product sees it, with the world's rotation rolled in.
+# A world azimuth ``a`` shows HDRI azimuth ``a + rotation``, so an HDRI angle appears
+# in the picture at ``azimuth - rotation``. Pixels are bottom row first.
+
+
+def wrap_angle(angle: float) -> float:
+    """The angle in -pi..pi."""
+    return (angle + math.pi) % (2.0 * math.pi) - math.pi
+
+
+def picture_uv(azimuth: float, elevation: float, rotation: float) -> tuple[float, float]:
+    """Picture position (u, v) of an HDRI azimuth and elevation (radians)."""
+    u = (0.5 - (azimuth - rotation) / (2.0 * math.pi)) % 1.0
+    v = 0.5 + elevation / math.pi
+    return u, v
+
+
+def picture_angles(u: float, v: float, rotation: float) -> tuple[float, float]:
+    """HDRI azimuth (-pi..pi) and elevation (-pi/2..pi/2) at picture position (u, v)."""
+    azimuth = wrap_angle(2.0 * math.pi * (0.5 - u) + rotation)
+    limit = math.pi / 2.0
+    elevation = max(-limit, min(limit, (v - 0.5) * math.pi))
+    return azimuth, elevation
