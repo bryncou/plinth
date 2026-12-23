@@ -319,12 +319,20 @@ def _response_set(self: Any, value: int) -> None:
     image_rig.set_response_curve(self.id_data, image_core.RESPONSE_CURVES[int(value)])
 
 
-def _switch(key: str, name: str, description: str) -> Any:
+def _switch(key: str, name: str, description: str, *, strength_key: str = "") -> Any:
+    def setter(self: Any, value: bool) -> None:
+        scene = self.id_data
+        image_rig.set_image_control(scene, key, value=1.0 if value else 0.0)
+        if value and strength_key:
+            if abs(image_rig.image_controls(scene)[strength_key]) <= 1.0e-9:
+                default = image_core.IMAGE_CONTROL_BY_KEY[strength_key].default
+                image_rig.set_image_control(scene, strength_key, value=default)
+
     return bpy.props.BoolProperty(
         name=name,
         description=description,
         get=lambda self: image_rig.image_controls(self.id_data)[key] > 0.5,
-        set=_control_set(key),
+        set=setter,
     )
 
 
@@ -410,29 +418,49 @@ class PLINTH_PG_image(bpy.types.PropertyGroup):
         on_key="denoise_on",
     )
     bloom: _switch(  # type: ignore[valid-type]
-        "bloom_on", "Bloom", "Glow around the bright parts of the image"
+        "bloom_on",
+        "Bloom",
+        "Glow around the bright parts of the image",
+        strength_key="bloom_intensity",
     )
     bloom_intensity: _control(  # type: ignore[valid-type]
-        "bloom_intensity", "Intensity", "Strength of the glow"
+        "bloom_intensity", "Intensity", "Strength of the glow", on_key="bloom_on"
     )
-    bloom_radius: _control("bloom_radius", "Radius", "Size of the glow")  # type: ignore[valid-type]
+    bloom_radius: _control(  # type: ignore[valid-type]
+        "bloom_radius", "Radius", "Size of the glow", on_key="bloom_on"
+    )
     bloom_threshold: _control(  # type: ignore[valid-type]
-        "bloom_threshold", "Threshold", "Only parts brighter than this glow"
+        "bloom_threshold",
+        "Threshold",
+        "Only parts brighter than this glow",
+        on_key="bloom_on",
     )
     vignette: _switch(  # type: ignore[valid-type]
-        "vignette_on", "Vignette", "Darken the image towards its corners"
+        "vignette_on",
+        "Vignette",
+        "Darken the image towards its corners",
+        strength_key="vignette_strength",
     )
     vignette_strength: _control(  # type: ignore[valid-type]
-        "vignette_strength", "Strength", "How dark the corners become"
+        "vignette_strength", "Strength", "How dark the corners become", on_key="vignette_on"
     )
     vignette_size: _control(  # type: ignore[valid-type]
-        "vignette_size", "Size", "How much of the middle stays clear"
+        "vignette_size",
+        "Size",
+        "How much of the middle stays clear",
+        on_key="vignette_on",
     )
     aberration: _switch(  # type: ignore[valid-type]
-        "aberration_on", "Chromatic aberration", "Coloured edges towards the corners, like a lens"
+        "aberration_on",
+        "Chromatic aberration",
+        "Coloured edges towards the corners, like a lens",
+        strength_key="aberration",
     )
     aberration_strength: _control(  # type: ignore[valid-type]
-        "aberration", "Strength", "How far the colours are pulled apart"
+        "aberration",
+        "Strength",
+        "How far the colours are pulled apart",
+        on_key="aberration_on",
     )
 
 
@@ -670,7 +698,6 @@ class PLINTH_PT_image_bloom(bpy.types.Panel):
         layout.use_property_decorate = False
         image = context.scene.plinth_image
         col = layout.column(align=True)
-        col.active = bool(image.bloom)
         for key in ("bloom_intensity", "bloom_radius", "bloom_threshold"):
             col.prop(image, key, slider=key != "bloom_threshold")
 
@@ -701,7 +728,6 @@ class _EffectPanel:
         layout.use_property_decorate = False
         image = context.scene.plinth_image
         col = layout.column(align=True)
-        col.active = bool(getattr(image, self.switch))
         for key in self.settings:
             col.prop(image, key, slider=True)
 

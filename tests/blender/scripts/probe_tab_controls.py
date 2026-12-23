@@ -148,6 +148,65 @@ def check_image(scene: Any) -> None:
     assert len(styles.styles) == 2
     styles.index = 0
 
+    # Sliders of Bloom, Vignette and Chromatic aberration switch their effect on.
+    rig = _module("ui.image_rig")
+    core_rig = _module("core.image_rig")
+
+    def controls() -> dict[str, float]:
+        return rig.image_controls(scene)
+
+    for prop_name, on_key, slider_name, slider_key in (
+        ("bloom", "bloom_on", "bloom_intensity", "bloom_intensity"),
+        ("bloom", "bloom_on", "bloom_radius", "bloom_radius"),
+        ("bloom", "bloom_on", "bloom_threshold", "bloom_threshold"),
+        ("vignette", "vignette_on", "vignette_strength", "vignette_strength"),
+        ("vignette", "vignette_on", "vignette_size", "vignette_size"),
+        ("aberration", "aberration_on", "aberration_strength", "aberration"),
+    ):
+        setattr(image, prop_name, False)
+        assert controls()[on_key] == 0.0, on_key
+        setattr(image, slider_name, 0.6)
+        values = controls()
+        assert values[on_key] == 1.0, slider_name
+        assert _near(values[slider_key], 0.6), (slider_name, values[slider_key])
+
+    # Ticking a box whose strength is 0 gives its default strength, so the tick always shows.
+    for prop_name, on_key, strength_name, strength_key in (
+        ("bloom", "bloom_on", "bloom_intensity", "bloom_intensity"),
+        ("vignette", "vignette_on", "vignette_strength", "vignette_strength"),
+        ("aberration", "aberration_on", "aberration_strength", "aberration"),
+    ):
+        setattr(image, strength_name, 0.0)
+        setattr(image, prop_name, False)
+        assert controls()[on_key] == 0.0, on_key
+        setattr(image, prop_name, True)
+        default = core_rig.IMAGE_CONTROL_BY_KEY[strength_key].default
+        values = controls()
+        assert values[on_key] == 1.0, on_key
+        assert _near(values[strength_key], default), (strength_key, values[strength_key])
+
+    # Choosing another style resets the effects without switching them on, and the old style
+    # keeps its own effects when selected again.
+    image.bloom = True
+    image.vignette = True
+    image.aberration = True
+    previous = styles.active
+    assert bpy.ops.plinth.image_style_add() == FINISHED
+    values = controls()
+    assert values["bloom_on"] == 0.0, values
+    assert values["vignette_on"] == 0.0, values
+    assert values["aberration_on"] == 0.0, values
+    assert _near(values["bloom_intensity"], 1.0), values
+    assert _near(values["vignette_strength"], 0.5), values
+    assert _near(values["aberration"], 0.25), values
+    styles.index = previous
+    values = controls()
+    assert values["bloom_on"] == 1.0, values
+    assert values["vignette_on"] == 1.0, values
+    assert values["aberration_on"] == 1.0, values
+    image.bloom = False
+    image.vignette = False
+    image.aberration = False
     print("TAB_CONTROLS_IMAGE_OK")
 
 
