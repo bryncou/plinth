@@ -447,8 +447,26 @@ def check_setups(runner: Runner) -> None:
         bpy.context, runner.store, {"setup": setups[:1], "camera": cameras}
     )
     assert [job.picks["camera"] for job in jobs] == ["Camera", "Side"], jobs
-    status = runner.run(jobs[1], name="No Setups Yet")
+    status = runner.run(jobs[1], name="Setup Is Gone")
     assert status["state"] == "DONE" and "saved setup" in status["warnings"][0], status
+    # A real one: the image shows the setup, not what the scene showed when it was added.
+    saved = _module("ui.setups")
+    scene.camera = bpy.data.objects["Side"]
+    from_the_side = saved.add(scene, "From the Side")
+    scene.camera = bpy.data.objects["Camera"]
+    chosen = {"setup": picks.choices(scene)["setup"], "camera": cameras[:1]}
+    environments = [choice.label for choice in picks.choices(scene)["environment"]]
+    assert environments == ["First World", "Second World", "World"], environments
+    (job,) = snapshot.add_several(bpy.context, runner.store, chosen)
+    assert job.name == "Speaker - From the Side", job
+    status = runner.run(job)
+    assert status["state"] == "DONE" and not status["warnings"], (status, runner.log)
+    scene.camera = bpy.data.objects["Side"]
+    direct = runner.run(snapshot.job_for(scene, snapshot.freeze(scene, runner.store)))
+    scene.camera = bpy.data.objects["Camera"]
+    difference = np.abs(_pixels(status["output"]) - _pixels(direct["output"])).max()
+    assert difference < 0.01, difference
+    saved.delete(scene, from_the_side)
     print("RENDER_QUEUE_SETUPS_OK")
 
 

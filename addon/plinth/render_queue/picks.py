@@ -90,7 +90,7 @@ def _model_set_choices(scene: Any) -> list[Choice]:
 def _environment_choices(scene: Any) -> list[Choice]:
     return [
         Choice("environment", item.name_full, item.name, item == scene.world)
-        for item in bpy.data.worlds
+        for item in environment_rig.environments()
     ]
 
 
