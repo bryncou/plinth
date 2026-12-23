@@ -18,10 +18,10 @@ expanded-enum ``grid_flow`` (two per row, ``scale_y`` 1.3) by the Studio-only he
 ``PLINTH_PT_library_categories`` panel in the Library's catalog (left ``TOOLS``) region. Each
 category sets ``params.catalog_id`` to that category's root catalog and
 ``params.filter_asset_id`` to its ID type; Favourites shows the user's own Favourites library
-(:mod:`plinth.ui.favourites`), and the star button under the grid adds to it. The panel polls :func:`is_plinth_asset_browser`, so
-the stock Asset Browser (and plain Blender) draws no Plinth grid. Blender draws its own
-catalog-tree panel first in the TOOLS region whatever ``bl_order`` a Python panel asks for;
-the grid is the first Plinth panel and sits directly under the tree.
+(:mod:`plinth.ui.favourites`), and the star button under the grid adds to it. The panel polls
+:func:`is_plinth_asset_browser`, so the stock Asset Browser (and plain Blender) draws no Plinth
+grid. Blender draws its own catalog-tree panel first in the TOOLS region whatever ``bl_order`` a
+Python panel asks for; the grid is the first Plinth panel and sits directly under the tree.
 
 The header stays one row and never wraps. When the Library area is narrow the header buttons
 drop their word labels (``text=""`` / ``icon_only=True``) with their names in the tooltip.
@@ -379,8 +379,8 @@ def draw_category_grid(layout, context) -> None:
     """Draw the Library categories as a grid of big buttons with icon AND name.
 
     ``wm.plinth_ui.library_category`` is an expanded enum of All, Materials, Colours,
-    Environments, Lighting, Backplates, Models and Favourites; Blender's ``grid_flow`` sizes two equal
-    buttons per row at the 240 pt catalog tree width and highlights the active one (the same
+    Environments, Lighting, Backplates, Models and Favourites; Blender's ``grid_flow`` sizes two
+    equal buttons per row at the 240 pt catalog tree width and highlights the active one (the same
     mechanism as the six Project tabs on the right). Never icon-only, never truncated.
     """
     wm = getattr(context, "window_manager", None)

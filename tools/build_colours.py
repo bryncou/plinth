@@ -4,7 +4,7 @@
 
 Run inside the pinned Blender::
 
-    blender -b --factory-startup --python tools/build_colours.py [-- --output-dir DIR]
+    blender -b --factory-startup --python tools/build_colours.py
 
 Every entry of ``library_content.COLOURS`` becomes a plain material in that colour with a flat
 swatch as its thumbnail. In Blender without Plinth it is simply that material; in the Studio a

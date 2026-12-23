@@ -4,7 +4,7 @@
 
 Run inside the pinned Blender::
 
-    blender -b --factory-startup --python tools/build_backplates.py [-- --output-dir DIR]
+    blender -b --factory-startup --python tools/build_backplates.py
 
 Every entry of ``library_content.BACKPLATES`` is a small set modelled and rendered here, seen
 by a camera just above the table. Each becomes a World asset that shows the picture behind the
@@ -354,7 +354,8 @@ def _room_behind(film: Set, wall: str, window: str, window_glow: float) -> None:
 
 def _table(film: Set, spec: content.Backplate) -> None:
     film.camera(blur=0.2)
-    film.box((-9.0, -9.0, -0.1), (9.0, 0.95, 0.0), film.material(spec.floor, 0.5, saturation=1.5, value=2.6))
+    wood = film.material(spec.floor, 0.5, saturation=1.5, value=2.6)
+    film.box((-9.0, -9.0, -0.1), (9.0, 0.95, 0.0), wood)
     _room_behind(film, "#CFC8BD", "#F6F8FC", 0.62)
     film.world("#F2F5FA", 0.5)
     film.lamp((-3.4, 1.6, 2.8), (0.0, 0.0, 0.0), 1.8, 150.0, "#FFF7EC")
@@ -504,7 +505,8 @@ def main() -> int:
     output_dir = Path(
         _option(_cli_args(), "--output-dir", str(ROOT / "addon" / "plinth" / "assets"))
     )
-    build(bpy, output_dir, output_dir / "thumbnails" / "backplates")
+    with tempfile.TemporaryDirectory() as folder:
+        build(bpy, output_dir, Path(_option(_cli_args(), "--preview-dir", folder)))
     return 0
 
 

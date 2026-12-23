@@ -525,7 +525,7 @@ BACKPLATES: tuple[Backplate, ...] = (
 
 @dataclass(frozen=True)
 class Model(Item):
-    """A model at its real size, built by the function of the same name in ``build_models.py``.
+    """A model at its real size, built by its entry in ``build_models.SHAPES``.
 
     ``finishes`` are ids from the Materials section, one per material slot.
     """

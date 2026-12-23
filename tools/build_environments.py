@@ -4,7 +4,7 @@
 
 Run inside the pinned Blender::
 
-    blender -b --factory-startup --python tools/build_environments.py [-- --output-dir DIR]
+    blender -b --factory-startup --python tools/build_environments.py
 
 Every entry of ``library_content.ENVIRONMENTS`` becomes a World asset with one packed HDRI:
 
@@ -418,7 +418,8 @@ def main() -> int:
     output_dir = Path(
         _option(_cli_args(), "--output-dir", str(ROOT / "addon" / "plinth" / "assets"))
     )
-    build(bpy, output_dir, output_dir / "thumbnails" / "environments")
+    with tempfile.TemporaryDirectory() as folder:
+        build(bpy, output_dir, Path(_option(_cli_args(), "--preview-dir", folder)))
     return 0
 
 

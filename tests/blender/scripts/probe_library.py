@@ -23,6 +23,13 @@ from pathlib import Path
 import bpy
 
 HERE = Path(__file__).resolve().parent
+NO_DROPS: dict[str, list] = {
+    "materials": [],
+    "presets": [],
+    "colours": [],
+    "worlds": [],
+    "models": [],
+}
 
 
 def _args() -> list[str]:
@@ -146,10 +153,14 @@ def check_registration(module: str) -> None:
     assert library.register_asset_libraries() == [], "registering twice must not duplicate"
     assert len(prefs) == count, len(prefs)
     removed = library.unregister_asset_libraries()
-    assert sorted(removed) == ["My Finishes", "Plinth Finishes"], removed
+    assert sorted(removed) == ["My Finishes", "Plinth Favourites", "Plinth Finishes"], removed
     names = {entry.name for entry in prefs}
     assert "Plinth Finishes" not in names and "My Finishes" not in names, sorted(names)
-    assert library.register_asset_libraries() == ["Plinth Finishes", "My Finishes"]
+    assert library.register_asset_libraries() == [
+        "Plinth Finishes",
+        "My Finishes",
+        "Plinth Favourites",
+    ]
     names = {entry.name for entry in prefs}
     assert {"Plinth Finishes", "My Finishes"} <= names, sorted(names)
     index = library.get_index(force=True)
@@ -413,10 +424,7 @@ def check_native_drops(module: str) -> None:
     part_a = _cube("Native Part A", (0.0, 0.0, 0.0), [base])
     part_b = _cube("Native Part B", (3.0, 0.0, 0.0), [base])
     adapter.sync_snapshot(bpy.context)
-    assert adapter.adopt_native_drops(bpy.context, force=True) == {
-        "materials": [],
-        "presets": [],
-    }
+    assert adapter.adopt_native_drops(bpy.context, force=True) == NO_DROPS
 
     def native_material_drop(part, material_name: str) -> None:
         material = library.ensure_asset_material("Plinth Finishes", material_name)
@@ -438,10 +446,7 @@ def check_native_drops(module: str) -> None:
     assert part_a.get("plinth_finish_locked") is True
     assert not part_b.get("plinth_finish_locked")
     # The adapter finished the drop once; the next depsgraph tick has nothing left to do.
-    assert adapter.adopt_native_drops(bpy.context, force=True) == {
-        "materials": [],
-        "presets": [],
-    }
+    assert adapter.adopt_native_drops(bpy.context, force=True) == NO_DROPS
 
     # linked (Drop applies to: Same finish): a native drop of Black Matte on Part A replaces
     # the finish on every part that used White Gloss Plastic (Part A and Part B).
@@ -521,10 +526,7 @@ def check_native_drops(module: str) -> None:
     ground = bpy.data.objects.get(lighting_builder.GROUND_OBJECT_NAME)
     assert ground is not None and ground.get("plinth_preset_id") == "soft_grey"
     assert scene.world is not None and f" {preset.name}" in scene.world.name, scene.world.name
-    assert adapter.adopt_native_drops(bpy.context, force=True) == {
-        "materials": [],
-        "presets": [],
-    }
+    assert adapter.adopt_native_drops(bpy.context, force=True) == NO_DROPS
     print(
         "LIBRARY_NATIVE_DROPS_OK",
         "replace/linked/unique material drops + soft_grey preset collection",

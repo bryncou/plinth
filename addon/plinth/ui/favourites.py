@@ -155,9 +155,8 @@ class PLINTH_OT_library_favourite(bpy.types.Operator):
                 self.report({"ERROR"}, f"{asset.name}: {error}")
                 return {"CANCELLED"}
         what = names[0] if len(names) == 1 else f"{len(names)} assets"
-        self.report(
-            {"INFO"}, f"{what} added to Favourites" if adding else f"{what} is no longer a favourite"
-        )
+        done = "added to Favourites" if adding else "taken out of Favourites"
+        self.report({"INFO"}, f"{what} {done}")
         if _shows_favourites(context):
             refresh_if_stale(context)
         context.area.tag_redraw()

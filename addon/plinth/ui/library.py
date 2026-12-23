@@ -394,7 +394,12 @@ def read_catalogs(library_path: str | Path) -> dict[str, str]:
 
 
 def _blend_files(source: library_core.LibrarySource) -> list[Path]:
+    """The files of a library that hold finishes."""
     path = Path(source.path)
+    if path == favourites_dir():
+        return []  # copies of what the other libraries hold
+    if path == plinth_library_dir():
+        return [finishes_library_file()]  # the others are colours, models and worlds
     if source.kind == "file" or path.suffix.lower() == ".blend":
         return [path] if path.is_file() else []
     if not path.is_dir():

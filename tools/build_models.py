@@ -4,7 +4,7 @@
 
 Run inside the pinned Blender::
 
-    blender -b --factory-startup --python tools/build_models.py [-- --output-dir DIR]
+    blender -b --factory-startup --python tools/build_models.py
 
 Every entry of ``library_content.MODELS`` is one mesh object at real size, standing on z = 0,
 with finishes from ``finishes.blend`` in its material slots. Sizes below are millimetres.
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import sys
+import tempfile
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -775,7 +776,8 @@ def main() -> int:
     output_dir = Path(
         _option(_cli_args(), "--output-dir", str(ROOT / "addon" / "plinth" / "assets"))
     )
-    build(bpy, output_dir, output_dir / "thumbnails" / "models")
+    with tempfile.TemporaryDirectory() as folder:
+        build(bpy, output_dir, Path(_option(_cli_args(), "--preview-dir", folder)))
     return 0
 
 
