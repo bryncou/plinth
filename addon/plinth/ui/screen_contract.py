@@ -262,6 +262,23 @@ _REGION_FLAGS_BY_SPACE: dict[str, dict[str, str]] = {
 # Region types that are always present and visible, whatever the editor flags say.
 _ALWAYS_VISIBLE_REGIONS = {"WINDOW", "EXECUTE"}
 
+
+def library_space_flags() -> dict[str, bool]:
+    """The Library area's space flags, with the catalog column following the lib_folders choice.
+
+    Blender's catalog tree cannot be hidden on its own; the Folder list choice closes the whole
+    left column (``show_region_toolbar``). The table stays constant and this helper gives the
+    value every contract check and apply should expect.
+    """
+    flags = dict(AREA_TABLE[ROLE_LIBRARY]["space_flags"])
+    try:
+        from . import screen_choices
+
+        flags["show_region_toolbar"] = bool(screen_choices.choice("lib_folders"))
+    except Exception:  # noqa: BLE001 - fall back to the table default
+        pass
+    return flags
+
 def studio_screens() -> list:
     """Screens laid out as the Studio.
 
@@ -437,6 +454,9 @@ def region_visibility(area) -> dict[str, bool]:
 def _region_matches(area, role: str) -> bool:
     """Whether every observable region visibility matches the table for ``role``."""
     expected = AREA_TABLE[role].get("regions", {})
+    if role == ROLE_LIBRARY:
+        expected = dict(expected)
+        expected["TOOLS"] = bool(library_space_flags().get("show_region_toolbar", True))
     if not expected:
         return True
     space = getattr(area.spaces, "active", None)
@@ -659,7 +679,8 @@ def _apply_space(screen, area, role: str) -> bool:
     if space is None:
         return False
     changed = False
-    for flag, value in contract.get("space_flags", {}).items():
+    flags = library_space_flags() if role == ROLE_LIBRARY else contract.get("space_flags", {})
+    for flag, value in flags.items():
         if _apply_region_flag(screen, area, space, flag, bool(value)):
             changed = True
     for path, value in contract.get("settings", {}).items():
@@ -775,13 +796,14 @@ def _params_need_update(space, params) -> bool:
         str(getattr(params, "asset_catalog_visibility", "")) != settings["asset_catalog_visibility"]
     ):
         return True
+    flags = library_space_flags()
     for flag in (
         "show_region_ui",
         "show_region_tool_props",
         "show_region_toolbar",
         "show_region_header",
     ):
-        expected = bool(contract["space_flags"][flag])
+        expected = bool(flags[flag])
         if bool(getattr(space, flag, False)) != expected:
             return True
     return False

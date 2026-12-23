@@ -39,7 +39,8 @@ import bpy
 
 from ..core import catalog as catalog_core
 from ..core import drops as drops_core
-from . import favourites, library
+from ..core import screen_choices as choices_core
+from . import favourites, library, screen_choices
 
 # Width (in pixels of the rendered header, i.e. 2x points on a Retina display) below which
 # the header row drops the word labels and uses icon-only buttons. The 30% Studio Library is
@@ -177,6 +178,20 @@ DROP_MODE_SHORT_LABELS: dict[str, str] = {
     drops_core.MODE_UNIQUE: "New copy",
 }
 
+# Compact labels for the category dropdown that takes the category grid's place when the
+# Folder list is off: the header needs the width at the 1440 px Studio window size.
+CATEGORY_HEADER_LABELS: dict[str, str] = {
+    "ALL": "All",
+    "MATERIALS": "Materials",
+    "COLOURS": "Colours",
+    "ENVIRONMENTS": "Envs",
+    "LIGHTING": "Lighting",
+    "BACKPLATES": "Backplates",
+    "MODELS": "Models",
+    "FAVOURITES": "Favourites",
+}
+CATEGORY_ICONS: dict[str, str] = {item[0]: item[3] for item in CATEGORY_ENUM_ITEMS}
+
 DROP_MODE_ICONS: dict[str, str] = {item[0]: item[3] for item in DROP_MODE_ITEMS}
 
 
@@ -198,6 +213,28 @@ def button_for(key: str) -> CategoryButton | None:
         if button["id"] == text:
             return button
     return None
+
+
+def category_header_label(key: str) -> str:
+    """Short label for the header category dropdown (keeps the row from overflowing)."""
+    text = str(key or "ALL").upper()
+    return CATEGORY_HEADER_LABELS.get(text, CATEGORY_HEADER_LABELS["ALL"])
+
+
+def category_icon(key: str) -> str:
+    text = str(key or "ALL").upper()
+    return CATEGORY_ICONS.get(text, CATEGORY_ICONS["ALL"])
+
+
+def visible_category_entries(values: dict[str, bool] | None = None) -> list[str]:
+    """All plus each ticked category; empty when no category is ticked."""
+    state = values if values is not None else screen_choices.choices()
+    ticked = [
+        button["id"]
+        for button in CATEGORY_BUTTONS
+        if choices_core.category_choice_enabled(button["id"], state)
+    ]
+    return ["ALL", *ticked] if ticked else []
 
 
 def category_target(key: str) -> tuple[str, tuple[str, ...]]:
@@ -389,6 +426,9 @@ def draw_category_grid(layout, context) -> None:
     ui = getattr(wm, "plinth_ui", None) if wm is not None else None
     if ui is None:
         return
+    entries = visible_category_entries()
+    if not entries:
+        return
     flow = layout.grid_flow(
         row_major=True,
         columns=CATEGORY_GRID_COLUMNS,
@@ -396,7 +436,8 @@ def draw_category_grid(layout, context) -> None:
         even_rows=True,
     )
     flow.scale_y = CATEGORY_GRID_SCALE_Y
-    flow.prop(ui, "library_category", expand=True)
+    for key in entries:
+        flow.prop_enum(ui, "library_category", key)
 
 
 class PLINTH_PT_library_categories(bpy.types.Panel):
@@ -417,7 +458,24 @@ class PLINTH_PT_library_categories(bpy.types.Panel):
 
     def draw(self, context) -> None:
         draw_category_grid(self.layout, context)
-        favourites.draw_button(self.layout, context)
+        if screen_choices.choice("lib_add_favourite"):
+            favourites.draw_button(self.layout, context)
+
+
+class PLINTH_MT_library_category(bpy.types.Menu):
+    """Category dropdown shown at the start of the Library header while the column is off."""
+
+    bl_idname = "PLINTH_MT_library_category"
+    bl_label = "Library Category"
+
+    def draw(self, context) -> None:
+        layout = self.layout
+        wm = getattr(context, "window_manager", None)
+        ui = getattr(wm, "plinth_ui", None) if wm is not None else None
+        if ui is None:
+            return
+        for key in visible_category_entries():
+            layout.prop_enum(ui, "library_category", key)
 
 
 def draw_asset_header(layout, context) -> None:
@@ -428,7 +486,8 @@ def draw_asset_header(layout, context) -> None:
     buttons live in the catalog (TOOLS) region grid, not in the header, so the row has room
     for its widgets at the 30% Library width; in a narrow Library the labels drop away and
     every button is an icon with a tooltip, and the search field has a fixed ``ui_units_x``
-    so nothing expands and pushes the Import button off the right edge.
+    so nothing expands and pushes the Import button off the right edge. With the Folder
+    list off the column (and its grid) is gone, so a compact category dropdown starts the row.
     """
     params = getattr(getattr(context, "space_data", None), "params", None)
     if params is None:
@@ -436,7 +495,20 @@ def draw_asset_header(layout, context) -> None:
     region = getattr(context, "region", None)
     width = int(getattr(region, "width", 0) or 0)
     narrow = 0 < width < NARROW_WIDTH
+    wm = getattr(context, "window_manager", None)
+    ui = getattr(wm, "plinth_ui", None) if wm is not None else None
     row = layout.row(align=True)
+    if ui is not None and not screen_choices.choice("lib_folders"):
+        entries = visible_category_entries()
+        if entries:
+            current = str(getattr(ui, "library_category", "ALL") or "ALL").upper()
+            if current not in entries:
+                current = "ALL"
+            row.menu(
+                PLINTH_MT_library_category.bl_idname,
+                text="" if narrow else category_header_label(current),
+                icon=category_icon(current),
+            )
     # Blender's own library dropdown: Plinth Finishes, All, My Finishes and user libraries.
     if narrow:
         row.prop(params, "asset_library_reference", text="", icon="ASSET_MANAGER", icon_only=True)
@@ -448,8 +520,8 @@ def draw_asset_header(layout, context) -> None:
     search.ui_units_x = NARROW_SEARCH_UNITS if narrow else WIDE_SEARCH_UNITS
     search.prop(params, "filter_search", text="", icon="VIEWZOOM")
     row.popover(panel="FILEBROWSER_PT_display", text="", icon="IMAGE_DATA")
-    toggle = row.operator("screen.region_toggle", text="", icon="OUTLINER")
-    toggle.region_type = "TOOLS"
+    if ui is not None:
+        row.prop(ui.show, "lib_folders", icon="OUTLINER", text="")
     # Import (Stage 02 CAD import) lives in the Library header.
     row.operator("plinth.import_cad", text="" if narrow else "Import", icon="IMPORT")
 
@@ -553,6 +625,7 @@ asset_browser_operator_classes: tuple[type[Any], ...] = (
     PLINTH_OT_library_category,
     *CATEGORY_OPERATOR_CLASSES,
 )
+asset_browser_menu_classes: tuple[type[Any], ...] = (PLINTH_MT_library_category,)
 
 # The Studio-only Library category grid panel (catalog / TOOLS region of the Asset Browser).
 asset_browser_panel_classes: tuple[type[Any], ...] = (PLINTH_PT_library_categories,)

@@ -940,10 +940,12 @@ def main() -> None:
     assert grid_layout.grid_kwargs.get("even_columns") is True, grid_layout.grid_kwargs
     assert grid_layout.flow_obj.scale_y == asset_browser.CATEGORY_GRID_SCALE_Y > 1.2
     assert grid_layout.flow_obj.calls, "category grid did not draw library_category"
-    (category_args, category_kwargs) = grid_layout.flow_obj.calls[0]
-    assert category_args[1] == "library_category", category_args
-    assert category_kwargs.get("expand") is True, category_kwargs
-    assert "icon_only" not in category_kwargs, category_kwargs
+    expected_grid = [
+        ((wm.plinth_ui, "library_category", key), {})
+        for key in ("ALL", "MATERIALS", "COLOURS", "ENVIRONMENTS", "LIGHTING", "BACKPLATES",
+                    "MODELS", "FAVOURITES")
+    ]
+    assert grid_layout.flow_obj.calls == expected_grid, grid_layout.flow_obj.calls
     assert not grid_layout.rows
     # The one-row Library header no longer draws the old category buttons; search, Display
     # and Import stay.
