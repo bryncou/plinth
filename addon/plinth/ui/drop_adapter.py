@@ -34,6 +34,8 @@ Two entry points share that code:
 Undo: a native drop is Blender's own undo step and the adapter's finish step is a second one
 (one Ctrl-Z undoes the adapter, a second undoes the drop). A scripted drop never runs
 Blender's drop operator, so :func:`perform_drop` pushes a single step for the whole thing.
+A Lighting preset is different: Blender's steps hold the old lights and the dropped ones
+together, so an undo or redo that lands on one of them carries on to the far side of the drop.
 Undo and redo updates never count as a native drop: the ``undo_pre``/``undo_post`` (and redo)
 handlers make the adapter re-read its snapshot instead of finishing the restored material.
 """
@@ -59,6 +61,11 @@ KIND_LIGHTING_PRESET = "lighting_preset"
 # Material-slot snapshot for the depsgraph handler: object name -> (pointer ids, identities).
 _SNAPSHOT: dict[str, tuple[tuple[int, ...], tuple[str, ...]]] = {}
 _PRESET_COLLECTIONS: set[str] = set()
+# The active and selected parts at the last snapshot: Blender's collection drop deselects them.
+_PICKED: tuple[str, list[str]] = ("", [])
+# Session ids of the dropped preset collections that became an applied rig. Only the undo steps
+# Blender made for those drops still hold them.
+_ADOPTED_DROPS: set[int] = set()
 _BUSY = False
 _IN_UNDO = False
 
@@ -312,10 +319,16 @@ def dropped_preset_collections(scene, known: set[str]) -> list[tuple[Any, str]]:
     return found
 
 
-def adopt_lighting_preset(context, collection, preset_id: str) -> dict[str, Any] | None:
-    """Turn a native-dropped Lighting preset collection into ``apply_studio_preset``."""
+def adopt_lighting_preset(
+    context, collection, preset_id: str, picked: tuple[str, list[str]] = ("", [])
+) -> dict[str, Any] | None:
+    """Turn a native-dropped Lighting preset collection into ``apply_studio_preset``.
+
+    ``picked`` names the active and selected parts from before the drop; they are picked again.
+    """
     from . import lighting_builder
 
+    _ADOPTED_DROPS.add(int(collection.session_uid))
     try:
         for child in list(collection.objects):
             bpy.data.objects.remove(child, do_unlink=True)
@@ -323,9 +336,13 @@ def adopt_lighting_preset(context, collection, preset_id: str) -> dict[str, Any]
     except Exception:  # noqa: BLE001 - the preset apply replaces the rig anyway
         pass
     try:
-        return lighting_builder.apply_studio_preset(context, str(preset_id))
+        lighting_builder.restore_picked_parts(context, *picked)
+        summary = lighting_builder.apply_studio_preset(context, str(preset_id))
     except Exception:  # noqa: BLE001 - never break the drop on a missing preset
         return None
+    # Without a step of its own, undoing the next edit would bring the dropped lights back.
+    drops_ui.push_undo(context, "Apply Lighting Preset")
+    return summary
 
 
 def _studio_active() -> bool:
@@ -338,6 +355,10 @@ def _studio_active() -> bool:
 
 
 def _sync_snapshot(scene) -> None:
+    global _PICKED
+    from . import lighting_builder
+
+    _PICKED = lighting_builder.picked_parts(bpy.context)
     _SNAPSHOT.clear()
     _SNAPSHOT.update(slot_snapshot(scene))
     _PRESET_COLLECTIONS.clear()
@@ -395,6 +416,7 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
         _sync_snapshot(scene)
         return summary
     before = dict(_SNAPSHOT)
+    picked = _PICKED
     preset_known = set(_PRESET_COLLECTIONS)
     _sync_snapshot(scene)
     _BUSY = True
@@ -421,7 +443,7 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
             summary["materials"].append(result)
             break
         for collection, preset_id in dropped_preset_collections(scene, preset_known):
-            applied = adopt_lighting_preset(ctx, collection, preset_id)
+            applied = adopt_lighting_preset(ctx, collection, preset_id, picked)
             summary["presets"].append({"preset_id": preset_id, "applied": applied is not None})
         _sync_snapshot(scene)
     finally:
@@ -444,6 +466,36 @@ def _on_depsgraph_update(scene, *_args) -> None:
     adopt_native_drops(bpy.context)
 
 
+def _on_drop_step() -> bool:
+    """Whether the file is as Blender's preset drop left it, before Plinth finished the drop."""
+    return any(int(item.session_uid) in _ADOPTED_DROPS for item in bpy.data.collections)
+
+
+def _pass_drop_steps(step) -> None:
+    """Repeat ``step`` (undo or redo) until it is past the steps of a preset drop."""
+    window = next(iter(bpy.context.window_manager.windows), None)
+    if window is None:
+        return
+    with bpy.context.temp_override(window=window):
+        while _on_drop_step() and step.poll():
+            if "FINISHED" not in step():
+                break
+
+
+def _undo_past_drop() -> None:
+    _pass_drop_steps(bpy.ops.ed.undo)
+
+
+def _redo_past_drop() -> None:
+    _pass_drop_steps(bpy.ops.ed.redo)
+
+
+def _leave_drop_step(carry_on) -> None:
+    """Carry on once the running undo or redo is over; it cannot start another one itself."""
+    if _on_drop_step() and not bpy.app.timers.is_registered(carry_on):
+        bpy.app.timers.register(carry_on)
+
+
 @bpy.app.handlers.persistent
 def _on_undo_pre(*_args) -> None:
     global _IN_UNDO
@@ -458,6 +510,7 @@ def _on_undo_post(*_args) -> None:
     except Exception:  # noqa: BLE001
         pass
     _IN_UNDO = False
+    _leave_drop_step(_undo_past_drop)
 
 
 @bpy.app.handlers.persistent
@@ -474,6 +527,7 @@ def _on_redo_post(*_args) -> None:
     except Exception:  # noqa: BLE001
         pass
     _IN_UNDO = False
+    _leave_drop_step(_redo_past_drop)
 
 
 # Every handler is ``@bpy.app.handlers.persistent``: loading the Studio template (or any other
@@ -497,6 +551,7 @@ def register() -> None:
     _IN_UNDO = False
     _SNAPSHOT.clear()
     _PRESET_COLLECTIONS.clear()
+    _ADOPTED_DROPS.clear()
 
 
 def unregister() -> None:
@@ -512,6 +567,7 @@ def unregister() -> None:
     _IN_UNDO = False
     _SNAPSHOT.clear()
     _PRESET_COLLECTIONS.clear()
+    _ADOPTED_DROPS.clear()
 
 
 drop_adapter_functions: tuple[Any, ...] = (

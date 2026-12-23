@@ -114,7 +114,7 @@ def _check_studio_layout(core, shell) -> None:
     assert centre_space.overlay.show_ortho_grid is False
     assert centre_space.overlay.show_floor is False
     assert centre_space.overlay.show_cursor is False
-    assert centre_space.overlay.show_outline_selected is False
+    assert centre_space.overlay.show_outline_selected is True, "the picked part has no outline"
     assert centre_space.show_gizmo is True
 
     # Stock header draw methods are replaced while Studio is active; classes stay registered.

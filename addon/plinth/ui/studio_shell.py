@@ -17,6 +17,7 @@ from . import (
     defaults,
     draw_hooks,
     finish_inspector,
+    ground_lock,
     icons,
     panel_whitelist,
     screen_contract,
@@ -30,7 +31,7 @@ _OVERRIDE = None
 _TEMPLATE_ACTIVE = False
 _STUDIO_MODE = False
 _DRAW_HANDLE = None
-_KEYMAP = None
+_KEYMAPS: list[Any] = []
 _KEYMAP_ITEMS: list[Any] = []
 _MENU_FUNC = None
 _TIMER_PENDING = False
@@ -560,14 +561,14 @@ def pivot_studio_views(context=None) -> None:
 
 
 # Viewport overlays Studio switches off, with Blender's own default for each. Leaving Studio
-# puts these defaults back, so selection outlines, lights, cameras and the grid show again.
+# puts these defaults back, so lights, cameras and the grid show again. The selection outline
+# stays on: it shows which part is picked, and overlays never reach a render.
 _STUDIO_OVERLAYS_OFF: dict[str, bool] = {
     "show_ortho_grid": True,
     "show_floor": True,
     "show_axis_x": True,
     "show_axis_y": True,
     "show_axis_z": False,
-    "show_outline_selected": True,
     "show_object_origins": True,
     "show_object_origins_all": False,
     "show_relationship_lines": True,
@@ -626,9 +627,10 @@ def _apply_space_studio(space, *, rendered: bool) -> None:
     if overlay is not None:
         overlay.show_overlays = bool(rendered)
         if rendered:
-            # Keep only the native Cycles engine-info line ("Sample current/max"); all grid,
-            # axis, cursor, outline and selection overlays are off.
+            # Keep only the native Cycles engine-info line ("Sample current/max") and the
+            # outline round the picked parts; grid, axes, cursor and helpers are off.
             overlay.show_text = True
+            overlay.show_outline_selected = True
             for flag in _STUDIO_OVERLAYS_OFF:
                 if hasattr(overlay, flag):
                     try:
@@ -942,67 +944,67 @@ def _unregister_studio_classes() -> None:
         _REGISTERED_STUDIO_CLASSES.discard(cls)
 
 
+# Shortcuts Studio adds, per Blender keymap. A viewport click or key press goes through the
+# object keymaps before "3D View", so a key that Blender already uses there has to be added
+# there too: in "3D View" H would hide the picked part and Tab would open Edit Mode first.
+_SHORTCUTS: tuple[tuple[str, str, tuple[tuple[str, str, str, dict[str, bool]], ...]], ...] = (
+    (
+        "Object Mode",
+        "EMPTY",
+        (("plinth.place_highlight", "H", "PRESS", {}),),
+    ),
+    (
+        "Object Non-modal",
+        "EMPTY",
+        (("plinth.studio_locked", "TAB", "PRESS", {}),),
+    ),
+    (
+        "3D View",
+        "VIEW_3D",
+        (
+            ("plinth.frame_all", "F", "PRESS", {}),
+            ("plinth.frame_selected", "LEFTMOUSE", "DOUBLE_CLICK", {}),
+            # Stage 05: scroll over a selected Softbox changes brightness, Ctrl+scroll its size.
+            ("plinth.light_scroll_up", "WHEELUPMOUSE", "PRESS", {}),
+            ("plinth.light_scroll_down", "WHEELDOWNMOUSE", "PRESS", {}),
+            ("plinth.light_scroll_size_up", "WHEELUPMOUSE", "PRESS", {"ctrl": True}),
+            ("plinth.light_scroll_size_down", "WHEELDOWNMOUSE", "PRESS", {"ctrl": True}),
+            # Keep the toolbar, the N-panel and the region toggles hidden while in Studio.
+            # Ctrl-Space (maximise area) stays available.
+            ("plinth.studio_locked", "N", "PRESS", {}),
+            ("plinth.studio_locked", "T", "PRESS", {}),
+            ("plinth.studio_locked", "RIGHT_BRACKET", "PRESS", {"ctrl": True}),
+            ("plinth.studio_locked", "SPACE", "PRESS", {"ctrl": True, "alt": True}),
+        ),
+    ),
+)
+
+
 def _register_keymaps() -> None:
-    global _KEYMAP, _KEYMAP_ITEMS
-    if _KEYMAP is not None:
+    if _KEYMAP_ITEMS:
         return
     try:
         keyconfig = bpy.context.window_manager.keyconfigs.addon
         if keyconfig is None:
             return
-        keymap = keyconfig.keymaps.new(name="3D View", space_type="VIEW_3D")
-        items = [
-            keymap.keymap_items.new("plinth.frame_all", "F", "PRESS"),
-            keymap.keymap_items.new("plinth.frame_selected", "LEFTMOUSE", "DOUBLE_CLICK"),
-            # Stage 05: Place Highlight on H; scroll over a selected Softbox changes brightness
-            # and Ctrl+scroll changes its size.
-            keymap.keymap_items.new("plinth.place_highlight", "H", "PRESS"),
-            keymap.keymap_items.new("plinth.light_scroll_up", "WHEELUPMOUSE", "PRESS"),
-            keymap.keymap_items.new("plinth.light_scroll_down", "WHEELDOWNMOUSE", "PRESS"),
-            keymap.keymap_items.new(
-                "plinth.light_scroll_size_up", "WHEELUPMOUSE", "PRESS", ctrl=True
-            ),
-            keymap.keymap_items.new(
-                "plinth.light_scroll_size_down", "WHEELDOWNMOUSE", "PRESS", ctrl=True
-            ),
-            # Keep mode switching, the toolbar, the N-panel and the region toggles hidden
-            # while in Studio. Ctrl-Space (maximise area) stays available.
-            keymap.keymap_items.new("plinth.studio_locked", "TAB", "PRESS"),
-            keymap.keymap_items.new("plinth.studio_locked", "N", "PRESS"),
-            keymap.keymap_items.new("plinth.studio_locked", "T", "PRESS"),
-            keymap.keymap_items.new(
-                "plinth.studio_locked", "RIGHT_BRACKET", "PRESS", ctrl=True
-            ),
-            keymap.keymap_items.new(
-                "plinth.studio_locked", "SPACE", "PRESS", ctrl=True, alt=True
-            ),
-        ]
-        _KEYMAP = keymap
-        _KEYMAP_ITEMS = items
+        for name, space_type, shortcuts in _SHORTCUTS:
+            keymap = keyconfig.keymaps.new(name=name, space_type=space_type)
+            for idname, key, value, modifiers in shortcuts:
+                _KEYMAPS.append(keymap)
+                _KEYMAP_ITEMS.append(keymap.keymap_items.new(idname, key, value, **modifiers))
     except Exception:  # noqa: BLE001
-        _KEYMAP = None
-        _KEYMAP_ITEMS = []
+        _unregister_keymaps()
 
 
 def _unregister_keymaps() -> None:
-    global _KEYMAP, _KEYMAP_ITEMS
-    keymap = _KEYMAP
-    items = list(_KEYMAP_ITEMS)
-    _KEYMAP = None
-    _KEYMAP_ITEMS = []
-    if keymap is None:
-        return
-    for item in items:
+    # Only the items: the add-on's "3D View" keymap also holds the eyedropper and the cameras.
+    for keymap, item in zip(_KEYMAPS, _KEYMAP_ITEMS, strict=False):
         try:
             keymap.keymap_items.remove(item)
         except Exception:  # noqa: BLE001
             pass
-    try:
-        keyconfig = bpy.context.window_manager.keyconfigs.addon
-        if keyconfig is not None:
-            keyconfig.keymaps.remove(keymap)
-    except Exception:  # noqa: BLE001
-        pass
+    _KEYMAPS.clear()
+    _KEYMAP_ITEMS.clear()
 
 
 def _menu_back_to_studio(self, context) -> None:
@@ -1095,6 +1097,7 @@ def _teardown_studio_ui() -> None:
     from . import finish_menus
 
     finish_menus.detach()
+    ground_lock.leave()
     _restore_stock_panels()
     _unregister_keymaps()
     _unregister_studio_classes()
@@ -1219,6 +1222,7 @@ def _activate_active_window() -> None:
         apply_loaded_file_device()
     # A Shader Editor dock opened by Open graph turns back into its Studio viewport.
     finish_inspector.restore_studio_areas()
+    ground_lock.enter()
     apply_studio_viewports()
     for studio_screen in _studio_screens():
         screen_contract.apply(studio_screen)

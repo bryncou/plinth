@@ -268,6 +268,22 @@ def test_highlight_reflection_law_and_position() -> None:
     assert highlight.orient_normal((0.0, 0.0, -1.0), origin, point) == (0.0, 0.0, 1.0)
 
 
+def test_highlight_light_is_lifted_out_of_the_ground() -> None:
+    """The light keeps its side and its distance; only its height changes."""
+    point = (0.1, 0.2, 0.15)
+    buried = (0.5, 0.5, -0.3)
+    lifted = highlight.lift_above(buried, point, 0.3)
+    assert lifted[2] == pytest.approx(0.3)
+    assert highlight.length(highlight._sub(lifted, point)) == pytest.approx(
+        highlight.length(highlight._sub(buried, point))
+    )
+    # Same compass direction seen from the clicked point.
+    assert (lifted[0] - 0.1) * 0.3 == pytest.approx((lifted[1] - 0.2) * 0.4)
+    # A light nearer to the point than the wanted height goes straight above it.
+    near = highlight.lift_above((0.1, 0.25, 0.05), point, 5.0)
+    assert near == pytest.approx((0.1, 0.2, 0.15 + highlight.length((0.0, 0.05, -0.1))))
+
+
 def test_highlight_distance_defaults_and_clamp() -> None:
     assert highlight.default_distance(0.2) == pytest.approx(0.5)
     assert highlight.default_distance(0.001) == pytest.approx(0.05)
