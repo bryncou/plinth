@@ -351,6 +351,26 @@ def check_live_view() -> None:
     print("RENDER_QUEUE_RUNNER_LIVE_VIEW_OK")
 
 
+def check_keep_awake_on_windows() -> None:
+    """Windows is asked directly, without a helper program."""
+    store = _fresh()
+    asked: list[int] = []
+    set_state = keep_awake._set_windows_state
+    keep_awake._set_windows_state = lambda state: (asked.append(state), set_state(state))
+    awake = keep_awake._ES_CONTINUOUS | keep_awake._ES_SYSTEM_REQUIRED
+    _add(store, "slow 1")
+    runner.start()
+    assert asked == [awake], asked
+    for keep in (False, True):
+        with runner.edit() as queue:
+            queue.options.keep_awake = keep
+        runner.tick()
+    runner.stop()
+    assert asked == [awake, keep_awake._ES_CONTINUOUS] * 2, asked
+    keep_awake._set_windows_state = set_state
+    print("RENDER_QUEUE_RUNNER_KEEP_AWAKE_OK")
+
+
 def check_keep_awake() -> None:
     store = _fresh()
     helper_command = keep_awake.helper_command
@@ -460,7 +480,10 @@ else:
         check_stop()
         check_new_file()
         check_live_view()
-        check_keep_awake()
+        if os.name == "nt":
+            check_keep_awake_on_windows()
+        else:
+            check_keep_awake()
         check_elsewhere()
         check_crashed_blender()
     finally:

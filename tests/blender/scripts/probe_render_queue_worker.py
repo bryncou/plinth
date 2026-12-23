@@ -361,6 +361,8 @@ def check_nodes(folder: Path, runner: Runner, scene: Any) -> None:
         node.file_output_items.new("RGBA", "Image")
         tree.links.new(layers.outputs["Image"], node.inputs[0])
     scene.compositing_node_group = tree
+    # As in Plinth's own scenes: the Windows test machine has no graphics card to composite on.
+    scene.render.compositor_device = "CPU"
     scene.render.use_multiview = True
     status = runner.run(snapshot.job_for(scene, snapshot.freeze(scene, runner.store)), name="Two")
     scene.render.use_multiview = False
