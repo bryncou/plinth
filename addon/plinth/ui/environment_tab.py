@@ -131,7 +131,7 @@ def _preview_name(image: Any) -> str:
 
 
 def _pins_shown(world: Any) -> tuple:
-    """Everything about the pins that the preview draws."""
+    """Everything that the preview draws: the HDRI settings and the pins."""
     active = active_pin(world)
     pins = tuple(
         (
@@ -143,7 +143,16 @@ def _pins_shown(world: Any) -> tuple:
         for node in rig.light_pins(world)
     )
     base = tuple(rig._pins_base_colour(world)) if environment_image(world) is None else ()
-    return (pins, base)
+    rotation = rotation_radians(world)
+    return (
+        get_brightness(world),
+        rig.contrast(world),
+        rig.contrast_gain(world),
+        rig.lighting_on(world),
+        0.0 if rotation is None else float(rotation),
+        pins,
+        base,
+    )
 
 
 def build_preview(world: Any) -> int:
@@ -154,7 +163,7 @@ def build_preview(world: Any) -> int:
     shown = _pins_shown(world)
     preview = _PREVIEWS.get(name)
     if preview is None or _SHOWN.get(name) != shown:
-        pixels = rig.thumbnail_with_pins(world, active_pin(world))
+        pixels = rig.thumbnail_with_pins(world, active_pin(world), get_brightness(world))
         if pixels is None:
             return 0
         if preview is None:
