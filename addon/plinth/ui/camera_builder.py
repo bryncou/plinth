@@ -894,8 +894,11 @@ def is_unsaved(camera, scene=None) -> bool:
 
 def reset_camera(camera, scene=None, *, context=None) -> bool:
     saved = read_saved(camera)
-    if saved is None:
-        return False
+    return saved is not None and write_camera_state(camera, saved, context=context)
+
+
+def write_camera_state(camera, saved: dict[str, Any], *, context=None) -> bool:
+    """Write the values :func:`camera_state` read back to ``camera``."""
     data = camera.data
     try:
         write_matrix(camera, saved["matrix"])

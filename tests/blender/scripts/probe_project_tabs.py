@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Plinth contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Headless probe for the six Project tabs (Stage 01b criterion 7).
+"""Headless probe for the Project tabs (Stage 01b criterion 7) and Render Queue below them.
 
 Run as: blender -b --factory-startup --python probe_project_tabs.py -- <extension module>
 For each tab it selects ``wm.plinth_ui.project_tab`` and asserts the Studio Properties
@@ -60,7 +60,7 @@ def main() -> None:
     wm = bpy.context.window_manager
     screen, area, space = _studio_properties_space()
 
-    # All six tabs exist on wm.plinth_ui.project_tab.
+    # All seven tabs exist on wm.plinth_ui.project_tab; Render Queue came last.
     items = list(wm.plinth_ui.bl_rna.properties["project_tab"].enum_items)
     identifiers = [item.identifier for item in items]
     assert identifiers == list(project_tabs.TAB_ORDER), identifiers
@@ -71,7 +71,9 @@ def main() -> None:
         "ENVIRONMENT",
         "LIGHTING",
         "IMAGE",
+        "RENDER",
     ], identifiers
+    assert [item.value for item in items] == list(range(7))
     tab_icons = {
         "SCENE": icons.TAB_SCENE,
         "MATERIAL": icons.TAB_MATERIAL,
@@ -79,6 +81,7 @@ def main() -> None:
         "ENVIRONMENT": icons.TAB_ENVIRONMENT,
         "LIGHTING": icons.TAB_LIGHTING,
         "IMAGE": icons.TAB_IMAGE,
+        "RENDER": icons.TAB_RENDER,
     }
     valid_icons = set(
         bpy.types.UILayout.bl_rna.functions["prop"].parameters["icon"].enum_items.keys()
@@ -156,6 +159,12 @@ def main() -> None:
     # Image tab: OUTPUT, unpinned.
     _set_tab(wm, "IMAGE")
     assert space.context == "OUTPUT", space.context
+    assert space.pin_id is None, space.pin_id
+    assert space.use_pin_id is False
+
+    # Render Queue tab: VIEW_LAYER, unpinned.
+    _set_tab(wm, "RENDER")
+    assert space.context == "VIEW_LAYER", space.context
     assert space.pin_id is None, space.pin_id
     assert space.use_pin_id is False
 
@@ -710,7 +719,7 @@ def main() -> None:
     share = float(outliner.height) / float(total)
     assert abs(share - 0.30) < 0.03, share
     baseline = (int(outliner.height), int(properties.height), int(outliner.y))
-    for tab in ("SCENE", "MATERIAL", "CAMERA", "ENVIRONMENT", "LIGHTING", "IMAGE"):
+    for tab in project_tabs.TAB_ORDER:
         _set_tab(wm, tab)
         project_tabs.apply(bpy.context, tab)
         assert (int(outliner.height), int(properties.height), int(outliner.y)) == baseline, tab
@@ -739,7 +748,7 @@ def main() -> None:
     assert visibility.get("HEADER") is False, visibility
     assert visibility.get("NAVIGATION_BAR") is False, visibility
 
-    # Seven Studio-only headerless first panels draw the tabs for every Properties context.
+    # Eight Studio-only headerless first panels draw the tabs for every Properties context.
     expected_contexts = {
         "object",
         "scene",
@@ -748,6 +757,7 @@ def main() -> None:
         "world",
         "render",
         "output",
+        "view_layer",
     }
     panel_contexts = set()
     for panel in project_tabs.PROJECT_TAB_PANELS:
@@ -770,18 +780,21 @@ def main() -> None:
         def prop(self, *args, **kwargs) -> None:
             self.calls.append((args, kwargs))
 
+        prop_enum = prop
+
     class _FakeFlow(_FakeRow):
         pass
 
     class _FakeLayout:
         def __init__(self) -> None:
-            self.row_obj = _FakeRow()
+            self.rows: list[_FakeRow] = []
             self.flow_obj = _FakeFlow()
             self.grid_kwargs: dict | None = None
             self.scale_y = 1.0
 
         def row(self, align: bool = False) -> _FakeRow:
-            return self.row_obj
+            self.rows.append(_FakeRow())
+            return self.rows[-1]
 
         def grid_flow(self, **kwargs) -> _FakeFlow:
             self.grid_kwargs = kwargs
@@ -800,12 +813,13 @@ def main() -> None:
     assert layout.grid_kwargs.get("columns") == 3, layout.grid_kwargs
     assert layout.grid_kwargs.get("even_columns") is True, layout.grid_kwargs
     assert layout.flow_obj.scale_y == project_tabs.TAB_ROW_SCALE_Y > 1.2
-    assert layout.flow_obj.calls, "tab grid did not draw the Project tab enum"
-    (prop_args, prop_kwargs) = layout.flow_obj.calls[0]
-    assert prop_args[1] == "project_tab", prop_args
-    assert prop_kwargs.get("expand") is True, prop_kwargs
-    assert "icon_only" not in prop_kwargs, prop_kwargs
-    assert not layout.row_obj.calls
+    # Six enum buttons in the grid, with Blender's own text and icon for each.
+    six = [((wm.plinth_ui, "project_tab", tab), {}) for tab in project_tabs.TAB_ORDER[:6]]
+    assert layout.flow_obj.calls == six, layout.flow_obj.calls
+    # Render Queue: one row under them, full width, same height; its text tells the state.
+    queue_button = [((wm.plinth_ui, "project_tab", "RENDER"), {"text": "Render Queue"})]
+    assert [row.calls for row in layout.rows] == [queue_button], layout.rows
+    assert layout.rows[0].scale_y == project_tabs.TAB_ROW_SCALE_Y
     # Every enum item carries both a text label and an icon; none is truncated or icon-only.
     expected_labels = {
         "SCENE": "Scene",
@@ -814,12 +828,13 @@ def main() -> None:
         "ENVIRONMENT": "Environment",
         "LIGHTING": "Lighting",
         "IMAGE": "Image",
+        "RENDER": "Render Queue",
     }
     assert project_tabs._TAB_LABELS == expected_labels
     for tab, label in expected_labels.items():
         assert label in [item[1] for item in project_tabs._TAB_ITEMS]
         assert project_tabs._TAB_ICONS[tab] in valid_icons, tab
-    # A wide column gets one full-width row of all six tabs.
+    # A wide column gets one full-width row of six tabs, and Render Queue under it.
     wide_context = SimpleNamespace(
         screen=screen,
         area=properties,
@@ -829,11 +844,8 @@ def main() -> None:
     wide = _FakeLayout()
     project_tabs.draw_tab_row(wide, wide_context)
     assert wide.grid_kwargs is None
-    assert wide.row_obj.scale_y == project_tabs.TAB_ROW_SCALE_Y > 1.2
-    assert wide.row_obj.calls
-    (wide_args, wide_kwargs) = wide.row_obj.calls[0]
-    assert wide_args[1] == "project_tab" and wide_kwargs.get("expand") is True
-    assert "icon_only" not in wide_kwargs
+    assert [row.calls for row in wide.rows] == [six, queue_button], wide.rows
+    assert all(row.scale_y == project_tabs.TAB_ROW_SCALE_Y > 1.2 for row in wide.rows)
 
     # --- ui-v3 Library category grid: big labelled buttons in the catalog (TOOLS) region -- #
     asset_browser = importlib.import_module(f"{module_name}.ui.asset_browser")
@@ -900,7 +912,7 @@ def main() -> None:
     assert category_args[1] == "library_category", category_args
     assert category_kwargs.get("expand") is True, category_kwargs
     assert "icon_only" not in category_kwargs, category_kwargs
-    assert not grid_layout.row_obj.calls
+    assert not grid_layout.rows
     # The one-row Library header no longer draws the old category buttons; search, Display
     # and Import stay.
     header_source = Path(asset_browser.__file__).read_text(encoding="utf-8")

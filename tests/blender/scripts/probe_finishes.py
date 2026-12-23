@@ -441,13 +441,13 @@ def _assert_studio_layout(contract, screen) -> None:
     space = centre.spaces.active
     assert space.shading.type == "RENDERED"
     assert space.region_3d.view_perspective == "CAMERA"
-    # Overlays: Blender's own engine-info text only, no grid, floor, cursor or selection outline.
+    # Overlays: Blender's own engine-info text and selection outline; no grid, floor or cursor.
     assert space.overlay.show_overlays is True
     assert space.overlay.show_text is True
     assert space.overlay.show_ortho_grid is False
     assert space.overlay.show_floor is False
     assert space.overlay.show_cursor is False
-    assert space.overlay.show_outline_selected is False
+    assert space.overlay.show_outline_selected is True
     assert space.show_gizmo is True
     # Region visibility in the Studio VIEW_3D: header + HUD only.
     assert space.show_region_header is True

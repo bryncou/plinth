@@ -219,6 +219,17 @@ Extension permissions in `blender_manifest.toml`: `files` (CAD, Finish/asset lib
 and `network` (declared now with a comment because Stage 11 LiveLinks runs a local link server
 for CAD-side plugins; Stage 00 makes no network calls at runtime).
 
+## Render queue
+
+Adding a render writes a frozen copy of the scene (`render_queue/snapshot.py`,
+`bpy.data.libraries.write`), so later edits don't reach it and the open file is not touched.
+The list, the copies and the logs are in the extension's user folder (`render_queue/store.py`),
+shared by every open Blender. `render_queue/runner.py` is a timer that starts one background
+Blender at a time with `render_queue/worker.py`; that process applies the picks (camera, saved
+setup and so on, `render_queue/picks.py`), renders, and moves the image to its folder itself.
+A crash therefore costs one image. Names, ordering and progress are in `core/render_queue.py`,
+the tab is `ui/render_tab.py`.
+
 ## Planned stages 00–12
 
 | Stage | Name | Scope / key reuse |

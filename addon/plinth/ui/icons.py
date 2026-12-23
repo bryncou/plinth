@@ -9,13 +9,14 @@ adds the six Project tab icons and the icons used by the Scene, Material and Cam
 
 from __future__ import annotations
 
-# The six Project tabs (layout-spec §2.4 table, "Tab (icon)" column).
+# The Project tabs (layout-spec §2.4 table, "Tab (icon)" column), and Render Queue below them.
 TAB_SCENE = "SCENE_DATA"
 TAB_MATERIAL = "MATERIAL"
 TAB_CAMERA = "CAMERA_DATA"
 TAB_ENVIRONMENT = "WORLD"
 TAB_LIGHTING = "LIGHT"
 TAB_IMAGE = "IMAGE_DATA"
+TAB_RENDER = "RENDERLAYERS"
 
 # Scene tab.
 PART = "MESH_DATA"
@@ -84,4 +85,23 @@ SNAP_GROUND = "TRIA_DOWN_BAR"
 CENTRE = "PIVOT_BOUNDBOX"
 SELECT = "RESTRICT_SELECT_OFF"
 IMAGE_STYLE = "IMAGE_DATA"
+SETUP = "BOOKMARKS"
+SAVE_ALL = "DUPLICATE"
+MOVE_UP = "TRIA_UP"
+MOVE_DOWN = "TRIA_DOWN"
 SEARCH = "VIEWZOOM"
+MOVE_UP = "TRIA_UP"
+MOVE_DOWN = "TRIA_DOWN"
+MORE = "DOWNARROW_HLT"
+OPEN_FOLDER = "FILE_FOLDER"
+
+# Render Queue tab.
+RENDER_WAITING = "TIME"
+RENDER_RUNNING = "RENDER_STILL"
+RENDER_DONE = "CHECKMARK"
+RENDER_WARNING = "ERROR"
+RENDER_FAILED = "CANCEL"
+TICKED = "CHECKBOX_HLT"
+UNTICKED = "CHECKBOX_DEHLT"
+LOG = "TEXT"
+COPY_SETTINGS = "COPYDOWN"

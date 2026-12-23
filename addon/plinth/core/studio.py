@@ -129,6 +129,7 @@ PROJECT_OUTLINER_FRACTION = 0.30
 # The six tabs always show an icon and a text label. At the Studio 1440x900 Project column
 # width they do not fit in one row, so they are drawn as two rows of three (never truncated);
 # a wider user-resized column falls back to one row of six.
+# Render Queue, the seventh tab, has its own row under them.
 PROJECT_TAB_ROWS: tuple[tuple[str, ...], ...] = (
     ("SCENE", "MATERIAL", "CAMERA"),
     ("ENVIRONMENT", "LIGHTING", "IMAGE"),

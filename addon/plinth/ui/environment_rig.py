@@ -906,6 +906,14 @@ def new_environment(name: str, image: Any = None) -> Any:
     return world
 
 
+def environments() -> list[Any]:
+    """The environments of this file, without the hidden copies that saved setups keep.
+
+    Blender's own menus hide a name that starts with a dot too.
+    """
+    return [world for world in bpy.data.worlds if not world.name.startswith(".")]
+
+
 def is_locked(world: Any) -> bool:
     return world is not None and bool(world.get(core.KEY_LOCKED, False))
 

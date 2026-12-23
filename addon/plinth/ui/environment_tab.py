@@ -728,6 +728,16 @@ class PLINTH_UL_environments(bpy.types.UIList):
 
     bl_idname = "PLINTH_UL_environments"
 
+    def filter_items(self, _context: Any, data: Any, propname: str) -> tuple[list, list]:
+        worlds = getattr(data, propname)
+        shown = rig.environments()
+        flags = bpy.types.UI_UL_list.filter_items_by_name(
+            self.filter_name, self.bitflag_filter_item, worlds, "name"
+        ) or [self.bitflag_filter_item] * len(worlds)
+        return [
+            flag if world in shown else 0 for flag, world in zip(flags, worlds, strict=True)
+        ], []
+
     def draw_item(
         self,
         context: Any,
@@ -841,7 +851,7 @@ class PLINTH_OT_env_remove(bpy.types.Operator):
         return (
             _studio_poll()
             and _writable(context)
-            and len(bpy.data.worlds) > 1
+            and len(rig.environments()) > 1
             and getattr(context, "scene", None) is not None
             and context.scene.world is not None
             and not rig.is_locked(context.scene.world)
@@ -852,12 +862,12 @@ class PLINTH_OT_env_remove(bpy.types.Operator):
         world = scene.world
         if world is None:
             return {"CANCELLED"}
-        if len(bpy.data.worlds) <= 1:
+        if len(rig.environments()) <= 1:
             self.report({"INFO"}, "Keeping the last environment")
             return {"CANCELLED"}
         bpy.data.worlds.remove(world)
-        rig.activate(scene, bpy.data.worlds[0])
-        context.window_manager.plinth_ui.environment_index = 0
+        rig.activate(scene, rig.environments()[0])
+        sync_index(context)
         return {"FINISHED"}
 
 
