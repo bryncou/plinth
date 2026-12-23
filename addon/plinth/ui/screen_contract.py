@@ -749,12 +749,21 @@ def restore_stock_region_flags(screens=None) -> None:
                 pass
 
 
+def _library_reference(settings) -> str:
+    """The asset library the Library shows: the user's Favourites while that button is on."""
+    from . import asset_browser
+
+    ui = getattr(bpy.context.window_manager, "plinth_ui", None)
+    category = str(ui.library_category) if ui is not None else "ALL"
+    return asset_browser.library_for_category(category, settings["asset_library_reference"])
+
+
 def _params_need_update(space, params) -> bool:
     if params is None or space is None:
         return True
     contract = AREA_TABLE[ROLE_LIBRARY]
     settings = contract["settings"]
-    if str(getattr(params, "asset_library_reference", "")) != settings["asset_library_reference"]:
+    if str(getattr(params, "asset_library_reference", "")) != _library_reference(settings):
         return True
     if str(getattr(params, "display_type", "")) != settings["display_type"]:
         return True
@@ -789,7 +798,9 @@ def _configure_assets(screen, area) -> bool:
     if _assign(space, "browse_mode", settings["browse_mode"]):
         changed = True
     if params is not None:
-        for attr in ("asset_library_reference", "display_type", "display_size"):
+        if _assign(params, "asset_library_reference", _library_reference(settings)):
+            changed = True
+        for attr in ("display_type", "display_size"):
             if attr in settings and _assign(params, attr, settings[attr]):
                 changed = True
         # Only reset the catalog filter while no catalog is selected: a category button or

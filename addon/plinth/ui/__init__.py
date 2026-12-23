@@ -21,6 +21,7 @@ from . import (
     drop_adapter,
     drops,
     environment_tab,
+    favourites,
     file_compat,
     file_ops,
     finish_inspector,
@@ -77,6 +78,8 @@ classes: tuple[type[Any], ...] = (
     *finish_rules.finish_rules_operator_classes,
     *drops.drops_operator_classes,
     *library.asset_shelf_classes,
+    library.PLINTH_OT_library_message,
+    *favourites.favourites_operator_classes,
     *file_ops.file_operator_classes,
     *import_ops.import_operator_classes,
     *preferences.preferences_classes,
@@ -98,6 +101,7 @@ def register() -> None:
     library.invalidate_index()
     drops.register_keymaps()
     drop_adapter.register()
+    favourites.register()
     lighting_ops.register()
     lighting_inspector.register()
     camera_ops.register()
@@ -129,6 +133,7 @@ def unregister() -> None:
     screen_contract.unregister()
     finish_menus.detach()
     drop_adapter.unregister()
+    favourites.unregister()
     project_tabs.unregister()
     rounded_edges.unregister()
     scene_tab.unregister()

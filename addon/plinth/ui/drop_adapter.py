@@ -17,6 +17,8 @@ finishes it:
 * a dropped **Lighting** preset collection is replaced by ``apply_studio_preset`` so the rig
   is auto-scaled, replaces the previous rig and sets the backdrop, light groups and tone;
 * every part a drop touched gets ``plinth_finish_locked`` so Finish Rules leave it alone.
+* dropped **Colours**, **Environments**, **Backplates** and **Models** carry their own
+  ``plinth_asset_kind``; :mod:`plinth.ui.library_drops` says what the Studio does with them.
 
 Two entry points share that code:
 
@@ -32,7 +34,9 @@ Two entry points share that code:
   ``force=True``.
 
 Undo: a native drop is Blender's own undo step and the adapter's finish step is a second one
-(one Ctrl-Z undoes the adapter, a second undoes the drop). A scripted drop never runs
+(one Ctrl-Z undoes the adapter, a second undoes the drop). For a colour, environment, backplate
+or model the state in between is no use to anyone, so undo and redo go straight past it
+(:func:`_skip_half_a_drop`). A scripted drop never runs
 Blender's drop operator, so :func:`perform_drop` pushes a single step for the whole thing.
 Undo and redo updates never count as a native drop: the ``undo_pre``/``undo_post`` (and redo)
 handlers make the adapter re-read its snapshot instead of finishing the restored material.
@@ -59,8 +63,13 @@ KIND_LIGHTING_PRESET = "lighting_preset"
 # Material-slot snapshot for the depsgraph handler: object name -> (pointer ids, identities).
 _SNAPSHOT: dict[str, tuple[tuple[int, ...], tuple[str, ...]]] = {}
 _PRESET_COLLECTIONS: set[str] = set()
+# The material on every slot and the scene's world before a drop, by ``session_uid``: a dropped
+# colour or environment changes these instead of replacing them.
+_SLOT_MATERIALS: dict[str, tuple[int, ...]] = {}
+_WORLDS: dict[str, int] = {}
 _BUSY = False
 _IN_UNDO = False
+_UNFINISHED_BEFORE: set[tuple[str, str]] = set()
 
 
 def drop_mode(context=None) -> str:
@@ -337,9 +346,23 @@ def _studio_active() -> bool:
         return False
 
 
+def _uid(block: Any) -> int:
+    return int(block.session_uid) if block is not None else 0
+
+
+def _by_uid(blocks: Any, uid: int) -> Any:
+    return next((block for block in blocks if uid and block.session_uid == uid), None)
+
+
 def _sync_snapshot(scene) -> None:
     _SNAPSHOT.clear()
     _SNAPSHOT.update(slot_snapshot(scene))
+    _SLOT_MATERIALS.clear()
+    for obj in scene.objects:
+        if obj.type == "MESH":
+            _SLOT_MATERIALS[obj.name] = tuple(_uid(item) for item in part_slots.slot_materials(obj))
+    _WORLDS.clear()
+    _WORLDS[scene.name] = _uid(scene.world)
     _PRESET_COLLECTIONS.clear()
     _PRESET_COLLECTIONS.update(str(item.name) for item in bpy.data.collections)
 
@@ -376,11 +399,18 @@ def end_internal_drop(context=None, previous: bool = False) -> None:
 def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
     """Finish the native drops made since the last snapshot (the depsgraph handler's work).
 
-    Returns ``{"materials": [summary, ...], "presets": [{"preset_id": ..., "applied": bool}]}``.
+    Returns ``{"materials": [summary, ...], "presets": [{"preset_id": ..., "applied": bool}],
+    "colours": [summary, ...], "worlds": [kind, ...], "models": [name, ...]}``.
     ``force=True`` skips the background / Studio checks so a headless probe can drive it.
     """
     global _BUSY
-    summary: dict[str, Any] = {"materials": [], "presets": []}
+    summary: dict[str, Any] = {
+        "materials": [],
+        "presets": [],
+        "colours": [],
+        "worlds": [],
+        "models": [],
+    }
     ctx = context if context is not None else bpy.context
     scene = getattr(ctx, "scene", None)
     if _BUSY or scene is None:
@@ -391,10 +421,14 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
         _sync_snapshot(scene)
         return summary
     current = slot_snapshot(scene)
-    if not _SNAPSHOT:
+    if scene.name not in _WORLDS:
         _sync_snapshot(scene)
         return summary
+    from . import library_drops
+
     before = dict(_SNAPSHOT)
+    materials_before = dict(_SLOT_MATERIALS)
+    world_before = _WORLDS.get(scene.name)
     preset_known = set(_PRESET_COLLECTIONS)
     _sync_snapshot(scene)
     _BUSY = True
@@ -403,7 +437,16 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
             obj = bpy.data.objects.get(part)
             if obj is None or obj.data is None or slot >= len(obj.material_slots):
                 continue
+            if part not in before:
+                continue  # a new part brought its materials along
             material = obj.material_slots[slot].material
+            if library_drops.is_swatch(material):
+                uids = materials_before.get(part, ())
+                previous = _by_uid(bpy.data.materials, uids[slot] if slot < len(uids) else 0)
+                summary["colours"].append(
+                    library_drops.recolour(ctx, obj, slot, material, previous, drop_mode(ctx))
+                )
+                break
             if not is_plinth_material(material):
                 continue
             try:
@@ -423,10 +466,54 @@ def adopt_native_drops(context=None, *, force: bool = False) -> dict[str, Any]:
         for collection, preset_id in dropped_preset_collections(scene, preset_known):
             applied = adopt_lighting_preset(ctx, collection, preset_id)
             summary["presets"].append({"preset_id": preset_id, "applied": applied is not None})
+        world = scene.world
+        if world_before is not None and _uid(world) != world_before:
+            if library_drops.asset_kind(world):
+                previous_world = _by_uid(bpy.data.worlds, world_before)
+                summary["worlds"].append(library_drops.adopt_world(scene, world, previous_world))
+        models = [
+            obj.name
+            for obj in scene.objects
+            if obj.name not in before and library_drops.is_model(obj)
+        ]
+        summary["models"] = models
+        if models and bpy.app.background:
+            adopt_models(models)
+        elif models:
+            # Blender adds the object first and moves it under the mouse after this handler.
+            _soon(lambda: adopt_models(models))
+        if summary["colours"] or summary["worlds"]:
+            drops_ui.push_undo(ctx, "Drop from Library")
         _sync_snapshot(scene)
     finally:
         _BUSY = False
     return summary
+
+
+def adopt_models(names: list[str]) -> None:
+    """Finish the drop of the models called ``names``, now that they are in their place."""
+    from . import library_drops
+
+    context = bpy.context
+    previous = begin_internal_drop()
+    try:
+        for name in names:
+            obj = context.scene.objects.get(name)
+            if library_drops.is_model(obj):
+                library_drops.adopt_model(context, obj)
+        drops_ui.push_undo(context, "Drop from Library")
+    finally:
+        end_internal_drop(context, previous)
+
+
+def _soon(work: Any) -> None:
+    """Run ``work`` once Blender has finished what it is doing now."""
+
+    def run() -> None:
+        with bpy.context.temp_override(window=bpy.context.window_manager.windows[0]):
+            work()
+
+    bpy.app.timers.register(run, first_interval=0.0)
 
 
 @bpy.app.handlers.persistent
@@ -444,42 +531,71 @@ def _on_depsgraph_update(scene, *_args) -> None:
     adopt_native_drops(bpy.context)
 
 
+def _unfinished(scene: Any) -> set[tuple[str, str]]:
+    from . import library_drops
+
+    return library_drops.unfinished(scene) if scene is not None else set()
+
+
+def _skip_half_a_drop(step: str) -> None:
+    """Undo or redo once more when this one stopped between Blender's drop and Plinth's part."""
+    if bpy.app.background or not _studio_active():
+        return
+    if _unfinished(bpy.context.scene) - _UNFINISHED_BEFORE:
+        _soon(lambda: getattr(bpy.ops.ed, step)())
+
+
+def _begin_undo() -> None:
+    global _IN_UNDO, _UNFINISHED_BEFORE
+    _IN_UNDO = True
+    _UNFINISHED_BEFORE = _unfinished(bpy.context.scene)
+
+
+def _end_undo(step: str) -> None:
+    global _IN_UNDO
+    try:
+        sync_snapshot(bpy.context)
+        _skip_half_a_drop(step)
+    finally:
+        _IN_UNDO = False
+
+
 @bpy.app.handlers.persistent
 def _on_undo_pre(*_args) -> None:
-    global _IN_UNDO
-    _IN_UNDO = True
+    _begin_undo()
 
 
 @bpy.app.handlers.persistent
 def _on_undo_post(*_args) -> None:
-    global _IN_UNDO
-    try:
-        sync_snapshot(bpy.context)
-    except Exception:  # noqa: BLE001
-        pass
-    _IN_UNDO = False
+    _end_undo("undo")
 
 
 @bpy.app.handlers.persistent
 def _on_redo_pre(*_args) -> None:
-    global _IN_UNDO
-    _IN_UNDO = True
+    _begin_undo()
 
 
 @bpy.app.handlers.persistent
 def _on_redo_post(*_args) -> None:
-    global _IN_UNDO
-    try:
-        sync_snapshot(bpy.context)
-    except Exception:  # noqa: BLE001
-        pass
-    _IN_UNDO = False
+    _end_undo("redo")
+
+
+def _forget_snapshot() -> None:
+    for store in (_SNAPSHOT, _PRESET_COLLECTIONS, _SLOT_MATERIALS, _WORLDS):
+        store.clear()
+
+
+@bpy.app.handlers.persistent
+def _on_load_post(*_args) -> None:
+    """Another file's parts are not drops."""
+    _forget_snapshot()
 
 
 # Every handler is ``@bpy.app.handlers.persistent``: loading the Studio template (or any other
 # file) clears non-persistent Python handlers, and the adapter must keep working after that.
 _HANDLERS: tuple[tuple[str, Any], ...] = (
     ("depsgraph_update_post", _on_depsgraph_update),
+    ("load_post", _on_load_post),
     ("undo_pre", _on_undo_pre),
     ("undo_post", _on_undo_post),
     ("redo_pre", _on_redo_pre),
@@ -495,8 +611,7 @@ def register() -> None:
         if function not in handlers:
             handlers.append(function)
     _IN_UNDO = False
-    _SNAPSHOT.clear()
-    _PRESET_COLLECTIONS.clear()
+    _forget_snapshot()
 
 
 def unregister() -> None:
@@ -510,8 +625,7 @@ def unregister() -> None:
             except Exception:  # noqa: BLE001
                 pass
     _IN_UNDO = False
-    _SNAPSHOT.clear()
-    _PRESET_COLLECTIONS.clear()
+    _forget_snapshot()
 
 
 drop_adapter_functions: tuple[Any, ...] = (

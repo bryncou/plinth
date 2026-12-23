@@ -273,3 +273,29 @@ class ClipboardEntry:
 def toast_text(action: str, label: str) -> str:
     """Return the HUD toast text for pick/paste/drop feedback."""
     return f"{action}: {label}" if label else action
+
+
+# ---------------------------------------------------------------------------
+# Names of recoloured finishes
+
+# Colour words the library's finish names use, so "White Satin Plastic" can become
+# "Teal Satin Plastic".
+FINISH_COLOUR_WORDS: tuple[str, ...] = (
+    "Black",
+    "White",
+    "Grey",
+    "Red",
+    "Blue",
+    "Green",
+    "Yellow",
+    "Silver",
+)
+
+
+def recoloured_name(name: str, colour: str, previous_colour: str = "") -> str:
+    """The name of finish ``name`` in ``colour``; ``previous_colour`` is one it was given before."""
+    words = f" {name} "
+    for old in (previous_colour, *FINISH_COLOUR_WORDS):
+        if old and f" {old} " in words:
+            return words.replace(f" {old} ", f" {colour} ", 1).strip()
+    return f"{name}, {colour}"

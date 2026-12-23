@@ -43,6 +43,7 @@ LIGHTING_LIBRARY_NAME = "Plinth Lighting"
 LIGHTING_FILE = "lighting.blend"
 LIGHTING_THUMBNAILS = ("thumbnails", "lighting")
 MY_FINISHES_LIBRARY_NAME = "My Finishes"
+FAVOURITES_LIBRARY_NAME = "Plinth Favourites"
 ESSENTIALS_LIBRARY_NAME = "Essentials"
 CATALOG_FILE = finishes_core.CATALOG_FILE
 IMPORT_METHOD = "APPEND_REUSE"  # .blend libraries: reuse appended IDs by name
@@ -162,6 +163,13 @@ def rules_config_dir() -> Path:
     return folder
 
 
+def favourites_dir() -> Path:
+    """Return the plain folder of ``.blend`` files that is the Plinth Favourites library."""
+    target = _user_dir("DATAFILES", "plinth/Favourites")
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
 def favourites_path() -> Path:
     return config_dir() / FAVOURITES_FILENAME
 
@@ -215,7 +223,7 @@ def _set_import_method(entry, path: str) -> None:
 
 
 def register_asset_libraries() -> list[str]:
-    """Register Plinth Finishes and My Finishes as Blender asset libraries (idempotent).
+    """Register Plinth's libraries and the user's own two as asset libraries (idempotent).
 
     Only libraries Plinth itself adds (or a My Finishes entry that already points at
     Plinth's own folder) are remembered for removal on disable. An existing library with
@@ -228,7 +236,11 @@ def register_asset_libraries() -> list[str]:
     my_dir = my_finishes_dir()
     plinth_path = str(plinth_library_dir())
     added: list[str] = []
-    entries = [(PLINTH_LIBRARY_NAME, plinth_path), (MY_FINISHES_LIBRARY_NAME, str(my_dir))]
+    entries = [
+        (PLINTH_LIBRARY_NAME, plinth_path),
+        (MY_FINISHES_LIBRARY_NAME, str(my_dir)),
+        (FAVOURITES_LIBRARY_NAME, str(favourites_dir())),
+    ]
     for name, path in entries:
         is_file = path.lower().endswith(".blend")
         existing = next((item for item in libraries if item.name == name), None)
@@ -382,7 +394,12 @@ def read_catalogs(library_path: str | Path) -> dict[str, str]:
 
 
 def _blend_files(source: library_core.LibrarySource) -> list[Path]:
+    """The files of a library that hold finishes."""
     path = Path(source.path)
+    if path == favourites_dir():
+        return []  # copies of what the other libraries hold
+    if path == plinth_library_dir():
+        return [finishes_library_file()]  # the others are colours, models and worlds
     if source.kind == "file" or path.suffix.lower() == ".blend":
         return [path] if path.is_file() else []
     if not path.is_dir():
@@ -715,12 +732,17 @@ def _name_has_suffix(name: str) -> bool:
 
 
 def find_material_by_finish_id(finish_id: str):
-    """Return the existing material with ``plinth_finish_id == finish_id``, else ``None``."""
+    """Return the existing material with ``plinth_finish_id == finish_id``, else ``None``.
+
+    A part's own copy (another colour, or "New copy") is not the finish from the Library.
+    """
     if not finish_id:
         return None
     matches = []
     for material in bpy.data.materials:
         try:
+            if material.get(KEY_UNIQUE_COPY, False):
+                continue
             if str(material.get(finishes_core.KEY_FINISH_ID, "") or "") == finish_id:
                 matches.append(material)
         except Exception:  # noqa: BLE001
@@ -1153,6 +1175,32 @@ def show_toast(text: str, seconds: float = 2.0) -> None:
 
     _STATE.toast = str(text or "")
     _STATE.toast_until = time.monotonic() + float(seconds)
+
+
+def say(text: str) -> None:
+    """Tell the user something in Blender's status bar, also from inside a handler."""
+    show_toast(text)
+    if bpy.app.background:
+        return
+
+    def report() -> None:
+        bpy.ops.plinth.library_message("INVOKE_DEFAULT", text=text)
+
+    bpy.app.timers.register(report, first_interval=0.0)
+
+
+class PLINTH_OT_library_message(bpy.types.Operator):
+    """Show a message from the Library in the status bar."""
+
+    bl_idname = "plinth.library_message"
+    bl_label = "Library Message"
+    bl_options = {"INTERNAL"}
+
+    text: bpy.props.StringProperty()  # type: ignore[valid-type]
+
+    def execute(self, _context: Any):
+        self.report({"INFO"}, self.text)
+        return {"FINISHED"}
 
 
 def active_toast() -> str:
