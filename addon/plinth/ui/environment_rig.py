@@ -51,6 +51,8 @@ FLATTEN_NODE = "Plinth Flatten Ground"
 CONTRAST_GROUP = "Plinth Contrast"
 FLATTEN_GROUP = "Plinth Flatten Ground"
 PIN_GROUP = "Plinth Light Pin"
+PIN_BACKGROUND_NODE = "Plinth Pin Light"
+PIN_ADD_NODE = "Plinth Add Pin Light"
 PIN_LIGHT_COLOUR = "Light Colour"
 
 DEFAULT_HDRI = "studio.exr"
@@ -514,12 +516,84 @@ def light_pins(world: Any) -> list[Any]:
     return [node for node in tree.nodes if is_pin(node)] if tree is not None else []
 
 
+def lighting_output(world: Any) -> Any:
+    """The shader socket with all the light of the environment: the HDRI plus the pins."""
+    node = _node(world, PIN_ADD_NODE, "ShaderNodeAddShader")
+    if node is not None:
+        return node.outputs["Shader"]
+    return background_node(world).outputs["Background"]
+
+
+def _ensure_pin_background(world: Any) -> Any:
+    """The Background node of the pins, added to the HDRI's.
+
+    Its Strength stays 1, so neither the HDRI's Brightness nor "Light the scene" dims them.
+    """
+    node = _node(world, PIN_BACKGROUND_NODE, "ShaderNodeBackground")
+    if node is not None:
+        return node
+    tree = world.node_tree
+    source = background_node(world).outputs["Background"]
+    targets = [link.to_socket for link in source.links]
+    node = _new(tree, "ShaderNodeBackground", PIN_BACKGROUND_NODE, (140.0, 340.0))
+    node.label = "Light pins"
+    node.inputs["Color"].default_value = lighting_core.SHADER_BLACK
+    node.inputs["Strength"].default_value = 1.0
+    add = _new(tree, "ShaderNodeAddShader", PIN_ADD_NODE, (260.0, 240.0))
+    add.label = "HDRI + light pins"
+    tree.links.new(source, add.inputs[0])
+    tree.links.new(node.outputs["Background"], add.inputs[1])
+    for socket in targets:
+        tree.links.new(add.outputs["Shader"], socket)
+    return node
+
+
+def _remove_pin_background(world: Any) -> None:
+    """Take the pins' Background out again and give its place back to the HDRI."""
+    tree = world.node_tree
+    add = _node(world, PIN_ADD_NODE, "ShaderNodeAddShader")
+    if add is not None:
+        source = background_node(world).outputs["Background"]
+        for link in list(add.outputs["Shader"].links):
+            tree.links.new(source, link.to_socket)
+        tree.nodes.remove(add)
+    node = _node(world, PIN_BACKGROUND_NODE, "ShaderNodeBackground")
+    if node is not None:
+        tree.nodes.remove(node)
+
+
+def separate_pins(world: Any) -> bool:
+    """Rewire a world from build v11 or older, where the HDRI's Brightness dimmed the pins.
+
+    True if it changed anything.
+    """
+    background = background_node(world)
+    if background is None or world.library is not None:
+        return False
+    colour = background.inputs["Color"]
+    last = first = _source(colour)
+    if not is_pin(last):
+        return False
+    adopt(world)
+    while is_pin(_source(first.inputs["Color"])):
+        first = _source(first.inputs["Color"])
+    tree = world.node_tree
+    base = first.inputs["Color"]
+    if base.is_linked:
+        tree.links.new(base.links[0].from_socket, colour)
+        tree.links.remove(base.links[0])
+    else:
+        tree.links.remove(colour.links[0])
+        colour.default_value = base.default_value
+    base.default_value = lighting_core.SHADER_BLACK
+    tree.links.new(last.outputs["Color"], _ensure_pin_background(world).inputs["Color"])
+    return True
+
+
 def _pins_base_colour(world: Any) -> np.ndarray:
     """The plain colour the pins are added to in a world without an HDRI."""
     background = background_node(world)
     socket = background.inputs["Color"] if background is not None else None
-    while socket is not None and socket.is_linked and is_pin(_source(socket)):
-        socket = _source(socket).inputs["Color"]
     if socket is None or socket.is_linked:
         return np.zeros(3, dtype=np.float32)
     return np.array(socket.default_value[:3], dtype=np.float32)
@@ -553,10 +627,11 @@ def add_pin(scene: Any, world: Any, copy_of: Any = None) -> Any:
     """Add a light pin at the end of the row, or a copy of ``copy_of``."""
     if not adopt(world):
         return None
+    separate_pins(world)
     tree = world.node_tree
     vector = _pin_vector(world)
     names = [pin.label for pin in light_pins(world)]
-    target = background_node(world).inputs["Color"]
+    target = _ensure_pin_background(world).inputs["Color"]
     node = tree.nodes.new("ShaderNodeGroup")
     node.node_tree = _pin_group()
     node.name = PIN_GROUP
@@ -580,6 +655,7 @@ def add_pin(scene: Any, world: Any, copy_of: Any = None) -> Any:
 
 def remove_pin(world: Any, node: Any) -> None:
     """Take one pin out of the row and join its neighbours."""
+    separate_pins(world)
     tree = world.node_tree
     source = node.inputs["Color"]
     for link in list(node.outputs["Color"].links):
@@ -590,6 +666,8 @@ def remove_pin(world: Any, node: Any) -> None:
             tree.links.remove(link)
             target.default_value = source.default_value
     tree.nodes.remove(node)
+    if not light_pins(world):
+        _remove_pin_background(world)
 
 
 # ---------------------------------------------------------------------------
@@ -606,14 +684,14 @@ def _ensure_camera_mix(world: Any) -> Any:
     if mix is not None or not adopt(world):
         return mix
     tree = world.node_tree
-    background = background_node(world)
-    targets = [link.to_socket for link in background.outputs["Background"].links]
+    source = lighting_output(world)
+    targets = [link.to_socket for link in source.links]
     mix = _new(tree, "ShaderNodeMixShader", CAMERA_MIX_NODE, (380.0, 0.0))
     mix.label = "Camera rays see the background"
     light_path = _new(tree, "ShaderNodeLightPath", CAMERA_RAY_NODE, (-360.0, -620.0))
     tree.links.new(light_path.outputs["Is Camera Ray"], mix.inputs["Fac"])
     for index in (1, 2):
-        tree.links.new(background.outputs["Background"], mix.inputs[index])
+        tree.links.new(source, mix.inputs[index])
     for socket in targets:
         tree.links.new(mix.outputs["Shader"], socket)
     return mix
@@ -647,8 +725,9 @@ def set_background_mode(world: Any, mode: str) -> None:
         return
     tree = world.node_tree
     if mode == core.MODE_LIGHTING:
-        source = background_node(world)
-    elif mode == core.MODE_BACKPLATE:
+        tree.links.new(lighting_output(world), mix.inputs[2])
+        return
+    if mode == core.MODE_BACKPLATE:
         source = _ensure_backplate(world)
     else:
         source = _ensure_designed(world)
@@ -994,6 +1073,8 @@ def activate(scene: Any, world: Any) -> None:
         # Blender drops a world nothing uses when the file is saved.
         if other is not None and other.library is None:
             other.use_fake_user = True
+    if world is not None:
+        separate_pins(world)
     scene.world = world
     if world is None or world.library is not None or world.lightgroup:
         return
@@ -1015,13 +1096,12 @@ def set_hdri(scene: Any, image: Any) -> Any:
         activate(scene, world)
         return world
     adopt(world)
+    separate_pins(world)
     texture = hdri_node(world)
     if texture is None:
         tree = world.node_tree
         texture = _new(tree, "ShaderNodeTexEnvironment", HDRI_NODE, (-260.0, 140.0))
         target = background.inputs["Color"]
-        while target.is_linked and is_pin(_source(target)):
-            target = _source(target).inputs["Color"]
         tree.links.new(texture.outputs["Color"], target)
         mapping = mapping_node(world)  # Pins may have added it already.
         if mapping is not None:

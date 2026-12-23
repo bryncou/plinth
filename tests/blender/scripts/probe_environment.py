@@ -598,6 +598,75 @@ def check_light_pins() -> None:
     print("ENVIRONMENT_PINS_OK")
 
 
+def check_only_a_pin() -> None:
+    """A pin lights the product by itself, whatever the HDRI's Brightness is."""
+    scene = reset()
+    rig, tab, builder, _core = modules()
+    tab._studio_poll = lambda: True
+    ui = bpy.context.window_manager.plinth_ui
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Dark HDRI", np.full((32, 64, 3), 0.5)))
+    world = scene.world
+    env.background_mode = "COLOUR"
+    env.background_colour = (0.0, 0.0, 0.0)
+    assert not [obj for obj in scene.objects if obj.type == "LIGHT"]
+
+    def product(name: str) -> float:
+        pixels = render(scene, name)[:, :, :3]
+        middle = SIZE // 4
+        return float(pixels[middle:-middle, middle:-middle].mean())
+
+    ui.environment_brightness = -10.0
+    assert product("pin_none") < 0.005
+    assert bpy.ops.plinth.env_pin_add() == {"FINISHED"}
+    pin = tab.active_pin(world)
+    pin.inputs["Brightness"].default_value = 20.0
+    dark = product("pin_dark_hdri")
+    assert dark > 0.1, dark
+    env.background_on = False
+    off = product("pin_hdri_off")
+    assert abs(off - dark) < 0.02, (off, dark)
+    pin.mute = True
+    assert product("pin_off") < 0.001
+    pin.mute = False
+
+    # A file from build v11 or older has the pins in the HDRI's own Background.
+    tree = world.node_tree
+    env.background_on = True
+    tab._studio_poll = lambda: False  # Or the Studio repairs it before the render.
+    background = rig.background_node(world)
+    source = background.inputs["Color"].links[0].from_socket
+    rig._remove_pin_background(world)
+    tree.links.new(source, pin.inputs["Color"])
+    tree.links.new(pin.outputs["Color"], background.inputs["Color"])
+    old = product("pin_old_file")
+    strength = background.inputs["Strength"].default_value
+    assert old < 0.1 * dark, (old, dark, strength)
+    tab._studio_poll = lambda: True
+    tab.follow_scene(scene)
+    assert background.inputs["Color"].links[0].from_socket == source
+    assert not pin.inputs["Color"].is_linked and rig.light_pins(world) == [pin]
+    fixed = product("pin_old_file_fixed")
+    assert abs(fixed - dark) < 0.02, (fixed, dark)
+    assert not rig.separate_pins(world)
+
+    # The camera sees pin and HDRI together again, and a preset's world works the same.
+    env.background_mode = "LIGHTING"
+    mix = tree.nodes[rig.CAMERA_MIX_NODE]
+    assert {mix.inputs[1].links[0].from_node, mix.inputs[2].links[0].from_node} == {
+        tree.nodes[rig.PIN_ADD_NODE]
+    }
+    scene.world = builder.ensure_preset_world(_core.PRESETS[0])
+    ui.environment_brightness = -10.0
+    env.background_mode = "COLOUR"
+    env.background_colour = (0.0, 0.0, 0.0)
+    assert bpy.ops.plinth.env_pin_add() == {"FINISHED"}
+    tab.active_pin(scene.world).inputs["Brightness"].default_value = 20.0
+    preset = product("pin_preset")
+    assert preset > 0.1, preset
+    print("ENVIRONMENT_ONLY_A_PIN_OK")
+
+
 def check_live_thumbnail() -> None:
     """Every HDRI and pin setting changes the picture and makes the tab redraw it."""
     scene = reset()
@@ -768,6 +837,7 @@ check_ground_from_below()
 check_worlds_and_preview()
 check_lock()
 check_light_pins()
+check_only_a_pin()
 check_live_thumbnail()
 check_picture_rotation()
 check_studio_defaults_keep_preset_world()

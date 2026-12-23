@@ -562,7 +562,8 @@ class PLINTH_PG_environment(bpy.types.PropertyGroup):
     )
     background_on: bpy.props.BoolProperty(  # type: ignore[valid-type]
         name="Light the scene",
-        description="The HDRI lights the scene and shows in reflections",
+        description="The HDRI lights the scene and shows in reflections. "
+        "Light pins have their own switch",
         get=_get_background_on,
         set=_set_background_on,
     )
@@ -1328,7 +1329,12 @@ class PLINTH_FH_hdri(bpy.types.FileHandler):
 
 
 def follow_scene(scene: Any) -> None:
-    """Keep the backplate crop on the render frame and the flat floor under the model."""
+    """Keep the backplate crop on the render frame and the flat floor under the model.
+
+    Files from older builds also get their light pins separated from the HDRI's Brightness.
+    """
+    for item in bpy.data.worlds:
+        rig.separate_pins(item)
     world = scene.world
     if world is None or world.library is not None:
         return
@@ -1339,7 +1345,7 @@ def follow_scene(scene: Any) -> None:
 
 @bpy.app.handlers.persistent
 def _on_depsgraph_update(scene: Any, *_args: Any) -> None:
-    # Only in the Studio: opening a file elsewhere in Blender changes nothing. Both calls
+    # Only in the Studio: opening a file elsewhere in Blender changes nothing. These calls
     # write only when a value is stale, so the update they cause ends here.
     if not _studio_poll() or bpy.app.is_job_running("RENDER"):
         return
