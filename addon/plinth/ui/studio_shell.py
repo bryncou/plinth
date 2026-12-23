@@ -265,14 +265,6 @@ class PLINTH_HT_topbar(bpy.types.Header):
         row.menu("PLINTH_MT_app", text="Plinth")
         row.menu("PLINTH_MT_project", text="Project")
         row.menu("TOPBAR_MT_file_import", text="Import")
-        row.separator(type="LINE")
-        row.operator("plinth.select", text="Select", icon="RESTRICT_SELECT_OFF")
-        row.operator("plinth.move", text="Move", icon="OBJECT_ORIGIN")
-        row.operator("plinth.place_highlight", text="Place Highlight", icon="LIGHT_SUN")
-        row.operator("plinth.cam_select", text="Camera", icon="CAMERA_DATA")
-        row.menu("PLINTH_MT_camera_target", text="Set target", icon="CURSOR")
-        row.operator("plinth.cam_frame", text="Frame", icon="ZOOM_ALL")
-        row.operator("plinth.cam_walk", text="Walkthrough", icon="FORWARD")
         try:
             if context is not None and context.scene.render.engine != "CYCLES":
                 row.separator(type="LINE")
@@ -301,7 +293,6 @@ class PLINTH_HT_topbar(bpy.types.Header):
     def _draw_right(layout) -> None:
         row = layout.row()
         row.alignment = "RIGHT"
-        row.operator("wm.search_menu", text="Search", icon="VIEWZOOM")
         row.operator("plinth.add_render", text="Add to Queue", icon=icons.ADD)
         row.operator("render.render", text="Render", icon="RENDER_STILL")
 
