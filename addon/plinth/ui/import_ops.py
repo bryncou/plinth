@@ -21,7 +21,7 @@ from ..importers import bootstrap
 from ..importers import cache as cache_core
 from ..importers import client as import_client
 from ..importers import errors as error_core
-from . import draw_hooks, part_slots, sample_scene, scene_collections
+from . import draw_hooks, part_slots, preferences, sample_scene, scene_collections
 
 IMPORT_LABEL = "STEP / IGES CAD…"
 IMPORT_EXTENSIONS = (".step", ".stp", ".iges", ".igs")
@@ -29,8 +29,21 @@ IMPORT_GLOB = "*.step;*.stp;*.iges;*.igs"
 QUALITY_PRESETS = ("draft", "standard", "high", "ultra")
 QUALITY_LABELS = ("Draft", "Standard", "High", "Ultra")
 SHARP_ANGLE_DEG = 30.0
+CAD_SETUP_TITLE = "Set Up CAD Import"
+IMPORT_ACTION_SETUP = "setup"
+IMPORT_ACTION_FILES = "files"
+IMPORT_ACTION_DIALOG = "dialog"
+SETUP_PROGRESS_TEXT = "Downloading and setting up CAD import..."
+SETUP_PROGRESS_NOTE = "Plinth carries on by itself when it is done."
 
 _IMPORT_MENU_FUNC: Any = None
+_SETUP_STATE: dict[str, Any] = {
+    "message": "Checking...",
+    "filepath": "",
+    "joined": False,
+}
+_SETUP_ERROR_DATA: dict[str, Any] = {}
+_PENDING_RESUME: list[str] = []
 _IMPORT_PROGRESS: dict[str, Any] = {
     "active": False,
     "stage": "",
@@ -163,6 +176,306 @@ def show_import_error(context, exc: BaseException) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
     return data
+
+
+def choose_import_action(*, worker_installed: bool, filepath: str) -> str:
+    """Which step Import starts: the setup popup, the file browser or the options dialog."""
+    if not worker_installed:
+        return IMPORT_ACTION_SETUP
+    if not str(filepath or "").strip():
+        return IMPORT_ACTION_FILES
+    return IMPORT_ACTION_DIALOG
+
+
+def import_path_problem(filepath: str) -> tuple[str, str] | None:
+    """Return ``(code, message)`` for a path the importer cannot read, else None."""
+    text = str(filepath or "").strip()
+    if not text:
+        return ("bad_request", "No STEP/IGES file selected")
+    path = Path(text).expanduser()
+    if not path.exists():
+        return ("not_found", f"The CAD file does not exist: {path}")
+    if path.is_dir():
+        return ("import_failed", f"That is a folder, not a STEP or IGES file: {path}")
+    if path.suffix.lower() not in IMPORT_EXTENSIONS:
+        return (
+            "import_failed",
+            f"Not a STEP or IGES file: {path.name} (expected .step, .stp, .iges or .igs)",
+        )
+    return None
+
+
+def _main_window() -> Any:
+    try:
+        windows = bpy.context.window_manager.windows
+        return windows[0] if len(windows) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _set_status_text(text: str | None) -> None:
+    """Set the status text; clearing also reaches workspaces that are not current now."""
+    workspaces: list[Any] = []
+    try:
+        current = getattr(bpy.context, "workspace", None)
+        if current is not None:
+            workspaces.append(current)
+        for window in bpy.context.window_manager.windows:
+            workspace = getattr(window, "workspace", None)
+            if workspace is not None and workspace not in workspaces:
+                workspaces.append(workspace)
+    except Exception:  # noqa: BLE001
+        pass
+    if text is None:
+        try:
+            for workspace in bpy.data.workspaces:
+                if workspace not in workspaces:
+                    workspaces.append(workspace)
+        except Exception:  # noqa: BLE001
+            pass
+    for workspace in workspaces:
+        try:
+            workspace.status_text_set(text)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _close_setup_progress() -> None:
+    """Close open popups (the setup progress popup) on the main window.
+
+    Blender 5.2 has no popup-dismiss call for timers; reassigning the window's workspace
+    to itself closes open popups, so the progress popup does not stay behind. The main
+    window is looked up here, at the moment of use, because opening another file frees
+    the window that existed when the install started.
+    """
+    win = _main_window()
+    if win is None:
+        return
+    try:
+        win.workspace = win.workspace
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _open_setup_dialog(context, filepath: str) -> Any:
+    """Open the setup popup from Import, carrying a dropped file through."""
+    _ = context
+    if filepath:
+        return bpy.ops.plinth.cad_setup("INVOKE_DEFAULT", filepath=filepath)
+    return bpy.ops.plinth.cad_setup("INVOKE_DEFAULT")
+
+
+def _open_setup_progress() -> None:
+    """Reopen the setup popup in progress mode so Studio users see the download."""
+
+    def _show() -> float | None:
+        # The install can finish before this timer runs; a popup opened then would never close.
+        if not preferences.worker_install_state().get("active"):
+            return None
+        win = _main_window()
+        if win is None:
+            return None
+        try:
+            with bpy.context.temp_override(window=win):
+                bpy.ops.plinth.cad_setup("INVOKE_DEFAULT", progress=True)
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    try:
+        bpy.app.timers.register(_show, first_interval=0.05, persistent=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _run_import_operator(filepath: str) -> None:
+    """Start plinth.import_cad in the main window, for the dropped file or the browser."""
+    win = _main_window()
+    if win is None:
+        return
+    try:
+        with bpy.context.temp_override(window=win):
+            if filepath:
+                bpy.ops.plinth.import_cad("INVOKE_DEFAULT", filepath=filepath)
+            else:
+                bpy.ops.plinth.import_cad("INVOKE_DEFAULT")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _resume_timer() -> float | None:
+    while _PENDING_RESUME:
+        filepath = _PENDING_RESUME.pop(0)
+        _run_import_operator(filepath)
+    return None
+
+
+def _schedule_resume_import(filepath: str) -> None:
+    """Carry on with the import from a fresh timer, once the setup popup has closed."""
+    _PENDING_RESUME.append(str(filepath or ""))
+    try:
+        bpy.app.timers.register(_resume_timer, first_interval=0.1, persistent=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def start_setup_install(context, *, filepath: str = "", repair: bool = False) -> bool:
+    """Start the shared background install for the Import flow; False if one already runs."""
+    _ = context
+    if preferences.worker_install_state().get("active") and _SETUP_STATE.get("joined"):
+        # This flow is already following the running install: show it, never start a second.
+        _open_setup_progress()
+        return False
+    target_filepath = str(filepath or "")
+    _SETUP_STATE["filepath"] = target_filepath
+    _SETUP_STATE["message"] = "Checking..."
+    _SETUP_STATE["joined"] = True
+
+    def _on_progress(word: str) -> None:
+        if word == _SETUP_STATE.get("message"):
+            return
+        _SETUP_STATE["message"] = word
+        _set_status_text(word)
+        _redraw_all()
+        preferences.redraw_windows()
+
+    def _on_done(error: BaseException | None) -> None:
+        _SETUP_STATE["joined"] = False
+        _close_setup_progress()
+        _set_status_text(None)
+        _redraw_all()
+        if error is None:
+            _schedule_resume_import(target_filepath)
+        else:
+            show_setup_error(error, filepath=target_filepath)
+
+    started = preferences.start_worker_install(
+        repair=bool(repair), consent=True, on_progress=_on_progress, on_done=_on_done
+    )
+    _open_setup_progress()
+    return started
+
+
+def last_setup_error_data() -> dict[str, Any]:
+    return dict(_SETUP_ERROR_DATA)
+
+
+def _draw_setup_error_popup(menu, _context) -> None:
+    data = _SETUP_ERROR_DATA
+    layout = menu.layout
+    lines = [line for line in str(data.get("message", "")).splitlines() if line.strip()]
+    if not lines:
+        layout.label(text="Setting up CAD import failed", icon="ERROR")
+    for index, line in enumerate(lines[:8]):
+        layout.label(text=line[:120], icon="ERROR" if index == 0 else "NONE")
+    layout.separator()
+    row = layout.row(align=True)
+    retry = row.operator("plinth.cad_setup_retry", text="Try Again")
+    retry.filepath = str(data.get("filepath", ""))
+    copy = row.operator("plinth.copy_worker_error", text=data.get("copy_button", "Copy details"))
+    copy.details = str(data.get("details", ""))
+    row.operator("plinth.dismiss_worker_error", text=data.get("close_button", "Close"))
+
+
+def show_setup_error(exc: BaseException, *, filepath: str = "") -> dict[str, Any]:
+    """Show the setup failure with the message, Try Again and the copy-details button."""
+    friendly = error_core.friendly_error(exc)
+    data = {
+        "message": str(friendly.get("message") or str(exc) or exc.__class__.__name__),
+        "details": str(friendly.get("details") or error_core.error_details_text(exc)),
+        "copy_button": str(friendly.get("copy_button") or "Copy details"),
+        "close_button": str(friendly.get("close_button") or "Close"),
+        "filepath": str(filepath or ""),
+    }
+    _SETUP_ERROR_DATA.clear()
+    _SETUP_ERROR_DATA.update(data)
+    try:
+        window_manager = getattr(bpy.context, "window_manager", None)
+        if window_manager is not None and not bpy.app.background:
+            win = _main_window()
+            overrides = {"window": win} if win is not None else {}
+            with bpy.context.temp_override(**overrides):
+                window_manager.popup_menu(
+                    _draw_setup_error_popup, title="CAD Import Setup Failed", icon="ERROR"
+                )
+    except Exception:  # noqa: BLE001
+        pass
+    return data
+
+
+class PLINTH_OT_cad_setup(bpy.types.Operator):
+    """Download the one-time CAD import worker so Plinth can read STEP and IGES files."""
+
+    bl_idname = "plinth.cad_setup"
+    bl_label = CAD_SETUP_TITLE
+    bl_description = "Download Plinth's CAD import worker (one time)"
+    bl_options = {"REGISTER"}
+
+    filepath: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="File Path",
+        description="CAD file that started this setup; imported after the download",
+        subtype="FILE_PATH",
+        options={"SKIP_SAVE"},
+    )
+    repair: bpy.props.BoolProperty(  # type: ignore[valid-type]
+        name="Repair",
+        description="Recreate the worker environment from scratch",
+        default=False,
+        options={"SKIP_SAVE"},
+    )
+    progress: bpy.props.BoolProperty(  # type: ignore[valid-type]
+        name="Progress",
+        description="Show the download progress instead of the Download button",
+        default=False,
+        options={"SKIP_SAVE"},
+    )
+
+    def invoke(self, context, event):
+        wm = context.window_manager
+        if self.progress or preferences.worker_install_state().get("active"):
+            # A second Import click while an install runs shows its progress, not a new dialog.
+            self.progress = True
+            return wm.invoke_popup(self, width=380)
+        return wm.invoke_props_dialog(
+            self, width=380, title=CAD_SETUP_TITLE, confirm_text="Download"
+        )
+
+    def draw(self, context):
+        layout = self.layout
+        if self.progress:
+            # One fixed line: Blender does not repaint an open popup, and reopening it for each
+            # step stacks popups.
+            layout.label(text=SETUP_PROGRESS_TEXT, icon="TIME")
+            layout.label(text=SETUP_PROGRESS_NOTE)
+            return
+        layout.label(text=preferences.SETUP_TEXT_ONE)
+        layout.label(text=preferences.SETUP_TEXT_TWO)
+
+    def execute(self, context):
+        # The click on Download is the consent: nothing was downloaded before it.
+        start_setup_install(context, filepath=str(self.filepath or ""), repair=bool(self.repair))
+        return {"FINISHED"}
+
+
+class PLINTH_OT_cad_setup_retry(bpy.types.Operator):
+    """Try the CAD import setup again, repairing a half-made environment."""
+
+    bl_idname = "plinth.cad_setup_retry"
+    bl_label = "Try Again"
+    bl_description = "Download and set up the CAD import worker again"
+    bl_options = {"REGISTER"}
+
+    filepath: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="File Path",
+        description="CAD file that started this setup; imported after the download",
+        subtype="FILE_PATH",
+        options={"SKIP_SAVE"},
+    )
+
+    def execute(self, context):
+        # A half-made venv already has its python file, so a plain install would skip it.
+        start_setup_install(context, filepath=str(self.filepath or ""), repair=True)
+        return {"FINISHED"}
 
 
 def _apply_sidecar_fallback(response: dict[str, Any], objects: list[Any] | None = None) -> None:
@@ -682,8 +995,7 @@ def _ensure_worker_for_sync() -> str | None:
     if bootstrap._bundled_wheels(wheels):
         return str(bootstrap.bootstrap_worker(wheels=wheels))
     raise import_client.WorkerError(
-        "Plinth's CAD worker is not installed. Open Preferences > Add-ons > "
-        "Plinth > Install / Repair worker, or set PLINTH_WORKER_PYTHON.",
+        "Plinth's CAD worker is not installed. Click Import to set up CAD import.",
         code="worker_not_installed",
     )
 
@@ -1048,6 +1360,13 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
     bl_options = {"REGISTER", "UNDO"}
     filename_ext = ".step"
     filter_glob: bpy.props.StringProperty(default=IMPORT_GLOB, options={"HIDDEN"})  # type: ignore[valid-type]
+    # SKIP_SAVE so the button never reuses the file from an earlier run; drag and drop sets it.
+    filepath: bpy.props.StringProperty(  # type: ignore[valid-type]
+        name="File Path",
+        description="STEP or IGES file to import",
+        subtype="FILE_PATH",
+        options={"SKIP_SAVE"},
+    )
     quality: bpy.props.EnumProperty(  # type: ignore[valid-type]
         name="Quality Preset",
         description="Tessellation quality preset",
@@ -1081,11 +1400,6 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
         min=0.0,
         max=90.0,
         precision=2,
-    )
-    allow_worker_download: bpy.props.BoolProperty(  # type: ignore[valid-type]
-        name="Allow one-time worker download",
-        description="Allow downloading the hash-locked OCP runtime from PyPI",
-        default=False,
     )
     apply_finish_rules: bpy.props.BoolProperty(  # type: ignore[valid-type]
         name="Apply Finish Rules",
@@ -1121,10 +1435,6 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
             box = layout.box()
             box.prop(self, "linear_mm")
             box.prop(self, "angular_deg")
-        if _worker_python_or_none() is None:
-            warn = layout.box()
-            warn.label(text="The CAD worker is not installed yet.", icon="ERROR")
-            warn.prop(self, "allow_worker_download")
 
     def _resolved_quality(self) -> str:
         if str(self.quality) != "standard":
@@ -1132,7 +1442,24 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
         return QUALITY_PRESETS[max(0, min(3, int(self.quality_level)))]
 
     def invoke(self, context, event):
-        return context.window_manager.invoke_props_dialog(self, width=380)
+        # The button starts with nothing set; only drag and drop sets filepath explicitly.
+        if not self.properties.is_property_set("filepath"):
+            self.filepath = ""
+        filepath = str(self.filepath or "")
+        action = choose_import_action(
+            worker_installed=_worker_python_or_none() is not None,
+            filepath=filepath,
+        )
+        if action == IMPORT_ACTION_SETUP:
+            _open_setup_dialog(context, filepath)
+            # The popup is its own operator; this one adds no modal handler, so it must end.
+            return {"CANCELLED"}
+        if action == IMPORT_ACTION_FILES:
+            context.window_manager.fileselect_add(self)
+            return {"RUNNING_MODAL"}
+        return context.window_manager.invoke_props_dialog(
+            self, width=380, confirm_text="Import"
+        )
 
     def _finish_cleanup(self, context) -> None:
         global _IMPORT_PROGRESS
@@ -1151,11 +1478,16 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
         except Exception:  # noqa: BLE001
             pass
 
-
     def execute(self, context):
         filepath = str(self.filepath or "")
-        if not filepath:
-            self.report({"ERROR"}, "No STEP/IGES file selected")
+        problem = import_path_problem(filepath)
+        if problem is not None:
+            code, message = problem
+            exc = import_client.WorkerError(
+                message, code=code, response={"error": {"message": message}}
+            )
+            show_import_error(context, exc)
+            self.report({"ERROR"}, message)
             return {"CANCELLED"}
         quality = self._resolved_quality()
         linear = self.linear_mm if self.linear_mm > 0.0 else None
@@ -1196,7 +1528,6 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
                 quality=quality,
                 linear_mm=linear,
                 angular_deg=angular,
-                allow_worker_download=bool(self.allow_worker_download),
                 apply_rules=bool(self.apply_finish_rules),
                 rule_set=_rule_set_name(self.rule_set),
             )
@@ -1279,6 +1610,8 @@ class PLINTH_FH_cad(bpy.types.FileHandler):
 
 import_operator_classes: tuple[type[Any], ...] = (
     PLINTH_OT_import_cad,
+    PLINTH_OT_cad_setup,
+    PLINTH_OT_cad_setup_retry,
     PLINTH_FH_cad,
     PLINTH_OT_copy_worker_error,
     PLINTH_OT_dismiss_worker_error,

@@ -240,6 +240,22 @@ def test_friendly_worker_error_popup_data() -> None:
     assert "stderr tail line" in data["details"]
     memory = errors.friendly_error(client.WorkerError("cap", code="out_of_memory"))
     assert "memory" in memory["title"].lower()
+    missing = errors.friendly_error(client.WorkerError("missing", code="worker_not_installed"))
+    assert missing["code"] == "worker_not_installed"
+    assert "Click Import to set up CAD import" in missing["hint"]
+    assert "Preferences" not in missing["hint"]
+    python_hint = errors.friendly_error(client.WorkerError("py", code="python_missing"))
+    assert python_hint["code"] == "python_missing"
+    assert "Install Python 3.13 from python.org" in python_hint["hint"]
+    assert "click Import to set up CAD import" in python_hint["hint"]
+    download = errors.friendly_error(client.WorkerError("pip failed", code="bootstrap_failed"))
+    assert download["code"] == "bootstrap_failed"
+    assert download["title"] == "The CAD import download did not finish."
+    assert download["hint"] == "Check your internet connection, then try again."
+    assert download["message"] == (
+        "The CAD import download did not finish.\n"
+        "Check your internet connection, then try again."
+    )
 
 
 def test_bundled_worker_package_matches_importer_service() -> None:
@@ -380,6 +396,291 @@ def test_memory_limit_helpers() -> None:
     sample = '"python.exe","1234","Console","1","12,345 K"'
     assert process_limit._parse_tasklist_rss_kb(sample) == 12345
     assert process_limit._parse_tasklist_rss_kb("INFO: No tasks are running") == 0
+
+
+def test_worker_commands_remove_python_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from plinth.importers import bootstrap
+
+    monkeypatch.setenv("PYTHONHOME", "/leaked/home")
+    monkeypatch.setenv("PYTHONPATH", "/leaked/path")
+    seen: list[dict[str, str]] = []
+
+    class _Completed:
+        returncode = 0
+        stdout = "3 13\nok\nOCP ready\n"
+        stderr = ""
+
+    def _fake_run(command, **kwargs):
+        seen.append(dict(kwargs.get("env") or {}))
+        return _Completed()
+
+    class _FakePopen:
+        def __init__(self, command, **kwargs) -> None:
+            seen.append(dict(kwargs.get("env") or {}))
+            self.stdout = io.StringIO("installed\n")
+            self.returncode = 0
+
+        def wait(self) -> int:
+            return 0
+
+    monkeypatch.setattr(bootstrap.subprocess, "run", _fake_run)
+    monkeypatch.setattr(bootstrap.subprocess, "Popen", _FakePopen)
+    assert bootstrap._python_version("/x/python") == (3, 13)
+    assert bootstrap._venv_usable("/x/python") is True
+    bootstrap._verify_worker(tmp_path / "python")
+    bootstrap._run_install(["/x/python", "-m", "venv", str(tmp_path / "venv")])
+    assert len(seen) == 4
+    for env in seen:
+        assert "PYTHONHOME" not in env
+        assert "PYTHONPATH" not in env
+
+
+def test_half_made_worker_venv_is_not_ready_and_checked_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from plinth.importers import bootstrap
+
+    monkeypatch.setattr(bootstrap, "_READY_CHECKS", {})
+    venv = tmp_path / "venv"
+    python = bootstrap.worker_venv_python(venv)
+    python.parent.mkdir(parents=True)
+    python.write_text("stub", encoding="utf-8")
+    calls: list[str] = []
+
+    def _failing_check(candidate, *, verify: bool = True) -> None:
+        calls.append(str(candidate))
+        raise bootstrap.BootstrapError("OCP missing", code="bootstrap_failed")
+
+    monkeypatch.setattr(bootstrap, "_verify_worker", _failing_check)
+    monkeypatch.setenv("PLINTH_WORKER_VENV", str(venv))
+    assert bootstrap.worker_venv_exists(venv) is False
+    assert bootstrap.worker_status()["ready"] is False
+    assert bootstrap.worker_venv_exists(venv) is False
+    # The one-time check is cached, so a redraw does not spawn Python again.
+    assert len(calls) == 1
+
+    # An old install without a marker passes once, is given the marker, then is not rechecked.
+    venv2 = tmp_path / "venv2"
+    python2 = bootstrap.worker_venv_python(venv2)
+    python2.parent.mkdir(parents=True)
+    python2.write_text("stub", encoding="utf-8")
+    passed: list[str] = []
+
+    def _passing_check(candidate, *, verify: bool = True) -> None:
+        passed.append(str(candidate))
+
+    monkeypatch.setattr(bootstrap, "_verify_worker", _passing_check)
+    assert bootstrap.worker_venv_exists(venv2) is True
+    assert (venv2 / bootstrap.READY_MARKER_NAME).is_file()
+    assert bootstrap.worker_venv_exists(venv2) is True
+    assert len(passed) == 1
+
+
+def test_bootstrap_rebuilds_half_made_worker_venv(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from plinth.importers import bootstrap
+
+    monkeypatch.setattr(bootstrap, "_READY_CHECKS", {})
+    venv = tmp_path / "venv"
+    python = bootstrap.worker_venv_python(venv)
+    python.parent.mkdir(parents=True)
+    python.write_text("broken", encoding="utf-8")
+    wheel_dir = tmp_path / "wheels"
+    wheel_dir.mkdir()
+    (wheel_dir / "stub-1.0-py3-none-any.whl").write_bytes(b"stub")
+    lock = tmp_path / "requirements.lock"
+    lock.write_text("stub==1.0 --hash=sha256:00\n", encoding="utf-8")
+    state = {"checks": 0, "existed_at_create": True}
+
+    def _check(candidate, *, verify: bool = True) -> None:
+        state["checks"] += 1
+        if state["checks"] == 1:
+            raise bootstrap.BootstrapError("OCP missing", code="bootstrap_failed")
+
+    def _fake_create(_base_python: str, target, progress=None) -> None:
+        from pathlib import Path
+
+        state["existed_at_create"] = Path(target).exists()
+        new_python = bootstrap.worker_venv_python(target)
+        new_python.parent.mkdir(parents=True, exist_ok=True)
+        new_python.write_text("stub", encoding="utf-8")
+
+    monkeypatch.setattr(bootstrap, "_verify_worker", _check)
+    monkeypatch.setattr(bootstrap, "find_python312", lambda preferred=None: "/opt/py313")
+    monkeypatch.setattr(bootstrap, "_create_venv", _fake_create)
+    monkeypatch.setattr(bootstrap, "_pip_install", lambda *_a, **_k: None)
+    result = bootstrap.bootstrap_worker(venv_dir=venv, wheels=wheel_dir, lock_path=lock)
+    assert result == python
+    assert state["existed_at_create"] is False
+    assert (venv / bootstrap.READY_MARKER_NAME).is_file()
+
+
+def test_worker_python_base_prefers_bundled_and_accepts_313(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from plinth.importers import bootstrap
+
+    monkeypatch.delenv("PLINTH_PYTHON312", raising=False)
+    monkeypatch.setattr(bootstrap, "_venv_usable", lambda _path: True)
+    monkeypatch.setattr(bootstrap.sys, "executable", "/venv/python")
+    monkeypatch.setattr(bootstrap, "_blender_python_candidates", lambda: [])
+    monkeypatch.setattr(bootstrap.shutil, "which", lambda _name: None)
+    versions = {
+        "/opt/py313": (3, 13),
+        "/usr/bin/python3.12": (3, 12),
+        "/usr/bin/python3.11": (3, 11),
+    }
+    monkeypatch.setattr(bootstrap, "_python_version", lambda path: versions.get(str(path)))
+
+    # 3.13 alone is accepted, so a machine with only Blender's Python works.
+    monkeypatch.setattr(
+        bootstrap.shutil, "which", lambda name: "/opt/py313" if name == "python3.13" else None
+    )
+    assert bootstrap.find_worker_python_base() == "/opt/py313"
+
+    # A bundled interpreter wins over system Pythons even when an older one is found first.
+    bundled = "/Applications/Blender.app/Contents/Resources/5.2/python/bin/python3.13"
+    versions[bundled] = (3, 13)
+    monkeypatch.setattr(bootstrap, "_blender_python_candidates", lambda: [bundled])
+    monkeypatch.setattr(
+        bootstrap.shutil,
+        "which",
+        lambda name: "/usr/bin/python3.12" if name in {"python3.12", "python3", "python"} else None,
+    )
+    assert bootstrap.find_worker_python_base() == bundled
+
+    # 3.11 is refused and the error code is kept.
+    monkeypatch.setattr(bootstrap, "_blender_python_candidates", lambda: [])
+    monkeypatch.setattr(
+        bootstrap.shutil, "which", lambda name: "/usr/bin/python3.11" if name else None
+    )
+    with pytest.raises(bootstrap.BootstrapError) as info:
+        bootstrap.find_worker_python_base()
+    assert info.value.code == "python_missing"
+    with pytest.raises(bootstrap.BootstrapError) as info:
+        bootstrap.find_worker_python_base("/usr/bin/python3.11")
+    assert info.value.code == "python_missing"
+    with pytest.raises(bootstrap.BootstrapError) as info:
+        bootstrap.find_worker_python_base("/usr/bin/python3.10")
+    assert info.value.code == "python_missing"
+    assert bootstrap.find_worker_python_base("/opt/py313") == "/opt/py313"
+    # The old name still resolves to the same function for patching tests.
+    assert bootstrap.find_python312 is bootstrap.find_worker_python_base
+
+
+def test_blender_python_candidates_finds_macos_app_layout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    import sys as sys_module
+    import types
+
+    from plinth.importers import bootstrap
+
+    resources = tmp_path / "Blender.app" / "Contents" / "Resources"
+    bundled = resources / "5.2" / "python" / "bin" / "python3.13"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_text("stub", encoding="utf-8")
+    binary = tmp_path / "Blender.app" / "Contents" / "MacOS" / "Blender"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("stub", encoding="utf-8")
+    other_prefix = tmp_path / "other"
+    other_prefix.mkdir()
+
+    fake_bpy = types.SimpleNamespace(
+        app=types.SimpleNamespace(binary_path=str(binary)),
+        utils=types.SimpleNamespace(resource_path=lambda _kind: str(resources / "5.2")),
+    )
+    monkeypatch.setitem(sys_module.modules, "bpy", fake_bpy)
+    monkeypatch.setattr(sys_module, "prefix", str(other_prefix))
+    assert str(bundled) in bootstrap._blender_python_candidates()
+
+    # Without bpy metadata, sys.prefix still points at the bundled Python home.
+    fake_bpy_no_paths = types.SimpleNamespace(
+        app=types.SimpleNamespace(binary_path=""),
+        utils=types.SimpleNamespace(resource_path=lambda _kind: ""),
+    )
+    monkeypatch.setitem(sys_module.modules, "bpy", fake_bpy_no_paths)
+    monkeypatch.setattr(sys_module, "prefix", str(resources / "5.2" / "python"))
+    assert str(bundled) in bootstrap._blender_python_candidates()
+
+
+def test_worker_verify_timeout_is_not_ready_and_does_not_raise(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from plinth.importers import bootstrap
+
+    monkeypatch.setattr(bootstrap, "_READY_CHECKS", {})
+    timeouts: list[object] = []
+
+    def _timed_out_run(command, **kwargs):
+        timeouts.append(kwargs.get("timeout"))
+        raise bootstrap.subprocess.TimeoutExpired(cmd=command, timeout=kwargs.get("timeout"))
+
+    monkeypatch.setattr(bootstrap.subprocess, "run", _timed_out_run)
+    venv = tmp_path / "venv"
+    python = bootstrap.worker_venv_python(venv)
+    python.parent.mkdir(parents=True)
+    python.write_text("stub", encoding="utf-8")
+    monkeypatch.setenv("PLINTH_WORKER_VENV", str(venv))
+    with pytest.raises(bootstrap.BootstrapError) as info:
+        bootstrap._verify_worker(python)
+    assert info.value.code == "bootstrap_failed"
+    # The UI entry points must report "not ready" instead of letting the
+    # TimeoutExpired escape.
+    assert bootstrap.worker_venv_exists(venv) is False
+    assert bootstrap.worker_status()["ready"] is False
+    # The first import after an install can be slow on macOS.
+    assert timeouts and timeouts[0] == 180
+
+
+def test_non_repair_install_keeps_unrelated_folder_contents(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from pathlib import Path
+
+    from plinth.importers import bootstrap
+
+    monkeypatch.setattr(bootstrap, "_READY_CHECKS", {})
+    venv = tmp_path / "venv"
+    venv.mkdir()
+    keep = venv / "notes.txt"
+    keep.write_text("keep me", encoding="utf-8")
+    wheel_dir = tmp_path / "wheels"
+    wheel_dir.mkdir()
+    (wheel_dir / "stub-1.0-py3-none-any.whl").write_bytes(b"stub")
+    lock = tmp_path / "requirements.lock"
+    lock.write_text("stub==1.0 --hash=sha256:00\n", encoding="utf-8")
+    state: dict[str, bool] = {"kept_at_create": False}
+
+    def _fake_create(_base_python: str, target, progress=None) -> None:
+        state["kept_at_create"] = (Path(target) / "notes.txt").is_file()
+        new_python = bootstrap.worker_venv_python(target)
+        new_python.parent.mkdir(parents=True, exist_ok=True)
+        new_python.write_text("stub", encoding="utf-8")
+
+    monkeypatch.setattr(bootstrap, "find_python312", lambda preferred=None: "/opt/py313")
+    monkeypatch.setattr(bootstrap, "_create_venv", _fake_create)
+    monkeypatch.setattr(bootstrap, "_pip_install", lambda *_a, **_k: None)
+    monkeypatch.setattr(bootstrap, "_verify_worker", lambda *_a, **_k: None)
+    result = bootstrap.bootstrap_worker(venv_dir=venv, wheels=wheel_dir, lock_path=lock)
+    assert result == bootstrap.worker_venv_python(venv)
+    # No python and no pyvenv.cfg: the folder is not a half-made venv, so it stays.
+    assert state["kept_at_create"] is True
+    assert keep.is_file()
+
+    # With repair the folder is replaced, as before.
+    venv2 = tmp_path / "venv2"
+    venv2.mkdir()
+    (venv2 / "notes.txt").write_text("replace me", encoding="utf-8")
+    state["kept_at_create"] = True
+    bootstrap.bootstrap_worker(
+        venv_dir=venv2, wheels=wheel_dir, lock_path=lock, repair=True
+    )
+    assert state["kept_at_create"] is False
+    assert not (venv2 / "notes.txt").exists()
 
 
 def test_rss_bytes_tree_samples_child_process() -> None:

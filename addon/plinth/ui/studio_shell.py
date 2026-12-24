@@ -208,10 +208,12 @@ class PLINTH_MT_app(bpy.types.Menu):
             layout.operator(
                 "plinth.screen_choices_show",
                 text="Choose What Shows...",
-                icon="PREFERENCES",
+                icon="HIDE_OFF",
             )
         else:
             layout.operator("plinth.back_to_studio", text="Back to Studio", icon="HOME")
+        # Studio hides Blender's Edit menu, so this is the visible way to Preferences.
+        layout.operator("screen.userpref_show", text="Blender Settings...", icon="PREFERENCES")
         layout.separator()
         layout.operator("plinth.studio_defaults", text="Studio Defaults")
         layout.operator("plinth.open_studio", text="Open Plinth Studio", icon="FILE_NEW")
