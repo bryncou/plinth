@@ -3,11 +3,11 @@
 """Create and locate the private OCP worker virtual environment (Stage 02).
 
 The add-on never imports OCCT into Blender. On first use it creates a real
-CPython 3.12 venv under Blender's extension user directory and installs the
-hash-locked ``requirements.lock`` from bundled wheels (offline) or PyPI (after
-explicit consent). The worker is always launched from that venv; we never fall
-back to Blender's bundled Python or a random ``python3`` because they do not
-contain OCP.
+CPython 3.12 or 3.13 venv under Blender's extension user directory and installs
+the hash-locked ``requirements.lock`` from bundled wheels (offline) or PyPI
+(after explicit consent). The worker is always launched from that venv; we
+never fall back to Blender's bundled Python or a random ``python3`` because
+they do not contain OCP.
 """
 
 from __future__ import annotations
@@ -24,8 +24,25 @@ from typing import Any
 ProgressCallback = Callable[[dict[str, Any]], None]
 ConsentCallback = Callable[[], bool]
 
-REQUIRED_PYTHON = (3, 12)
+# Blender 5.2 bundles CPython 3.13; 3.12 stays supported for older Blender builds.
+SUPPORTED_PYTHONS = ((3, 12), (3, 13))
 DEFAULT_LOCK_NAME = "requirements.lock"
+READY_MARKER_NAME = ".plinth-worker-ready"
+# Existing installs made before the marker existed are verified once per path,
+# never on every preferences redraw.
+_READY_CHECKS: dict[str, bool] = {}
+
+
+def _clean_env() -> dict[str, str]:
+    """Return a copy of the environment without Python path overrides.
+
+    A PYTHONHOME/PYTHONPATH inherited from a launcher would point the new venv,
+    pip or the check command at another interpreter's standard library.
+    """
+    env = os.environ.copy()
+    for key in ("PYTHONHOME", "PYTHONPATH"):
+        env.pop(key, None)
+    return env
 
 
 class BootstrapError(RuntimeError):
@@ -121,9 +138,32 @@ def worker_venv_python(venv_dir: str | Path | None = None) -> Path:
     return root / "bin" / "python"
 
 
+def _venv_ready(target: Path, python: Path) -> bool:
+    """Return whether the venv is fully installed (Python plus marker)."""
+    if not python.is_file():
+        return False
+    marker = target / READY_MARKER_NAME
+    if marker.is_file():
+        return True
+    key = str(target)
+    if key in _READY_CHECKS:
+        return _READY_CHECKS[key]
+    try:
+        _verify_worker(python, verify=True)
+    except BootstrapError:
+        ready = False
+    else:
+        ready = True
+        try:
+            marker.write_text("ok\n", encoding="utf-8")
+        except OSError:
+            pass
+    _READY_CHECKS[key] = ready
+    return ready
+
+
 def worker_venv_exists(venv_dir: str | Path | None = None) -> bool:
-    python = worker_venv_python(venv_dir)
-    return python.is_file()
+    return _venv_ready(worker_venv_dir(venv_dir), worker_venv_python(venv_dir))
 
 
 def requirements_lock_path() -> Path:
@@ -170,6 +210,7 @@ def _python_version(executable: str | Path) -> tuple[int, int] | None:
             text=True,
             timeout=15,
             check=False,
+            env=_clean_env(),
         )
         if result.returncode != 0:
             return None
@@ -189,6 +230,7 @@ def _venv_usable(executable: str | Path) -> bool:
             text=True,
             timeout=30,
             check=False,
+            env=_clean_env(),
         )
         return result.returncode == 0 and "ok" in result.stdout
     except Exception:  # noqa: BLE001
@@ -197,40 +239,83 @@ def _venv_usable(executable: str | Path) -> bool:
 
 def _blender_python_candidates() -> list[str]:
     candidates: list[str] = []
+    roots: list[Path] = []
+
+    def _add_root(root: Path) -> None:
+        try:
+            resolved = root.resolve()
+        except OSError:
+            return
+        if resolved != resolved.parent and resolved not in roots:
+            roots.append(resolved)
+
     try:
         import bpy
 
-        binary = Path(str(getattr(bpy.app, "binary_path", "") or "")).resolve()
-        resources = binary.parent.parent / "Resources"
-        for root in (resources, binary.parent, binary.parent.parent):
-            for pattern in ("python/bin/python3*", "python/bin/python", "python*/bin/python*"):
-                for candidate in sorted(root.glob(pattern)):
-                    if candidate.is_file() and str(candidate) not in candidates:
-                        candidates.append(str(candidate))
+        raw_binary = str(getattr(bpy.app, "binary_path", "") or "")
+        if raw_binary:
+            binary = Path(raw_binary).resolve()
+            _add_root(binary.parent.parent / "Resources")
+            _add_root(binary.parent)
+            _add_root(binary.parent.parent)
+        resource_path = getattr(getattr(bpy, "utils", None), "resource_path", None)
+        if callable(resource_path):
+            try:
+                local = Path(str(resource_path("LOCAL") or ""))
+            except Exception:  # noqa: BLE001
+                local = None
+            if local is not None and str(local) not in {"", "."}:
+                _add_root(local)
+                _add_root(local.parent)
     except Exception:  # noqa: BLE001
         pass
+    # Inside Blender sys.prefix is the bundled Python home, e.g.
+    # Blender.app/Contents/Resources/5.2/python on macOS.
+    prefix = Path(sys.prefix)
+    _add_root(prefix)
+    _add_root(prefix.parent)
+    patterns = (
+        "python/bin/python3*",
+        "python/bin/python",
+        "python*/bin/python*",
+        "*/python/bin/python3*",
+        "*/python/bin/python",
+        "bin/python3*",
+        "bin/python",
+    )
+    for root in roots:
+        for pattern in patterns:
+            try:
+                matches = sorted(root.glob(pattern))
+            except OSError:
+                continue
+            for candidate in matches:
+                if candidate.name.endswith("-config"):
+                    continue
+                if candidate.is_file() and str(candidate) not in candidates:
+                    candidates.append(str(candidate))
     return candidates
 
 
-def find_python312(preferred: str | Path | None = None) -> str:
-    """Find a real CPython 3.12 interpreter that can create a venv."""
+def find_worker_python_base(preferred: str | Path | None = None) -> str:
+    """Find a real CPython 3.12 or 3.13 interpreter that can create a venv."""
     if preferred:
         value = str(preferred)
-        if _python_version(value) == REQUIRED_PYTHON and _venv_usable(value):
+        if _python_version(value) in SUPPORTED_PYTHONS and _venv_usable(value):
             return value
         raise BootstrapError(
-            f"Python 3.12 is required for the Plinth worker, but {value!r} is not usable",
+            f"Python 3.12 or 3.13 is required for the Plinth worker, but {value!r} is not usable",
             code="python_missing",
         )
     env_python = os.environ.get("PLINTH_PYTHON312", "").strip()
     candidates: list[str] = []
+    # Blender's bundled Python needs no install and matches the running add-on.
+    candidates.extend(_blender_python_candidates())
     if env_python:
         candidates.append(env_python)
-    # Prefer Blender's bundled Python only when it is 3.12 and has a working venv.
-    candidates.extend(_blender_python_candidates())
-    if sys.version_info[:2] == REQUIRED_PYTHON:
+    if sys.version_info[:2] in SUPPORTED_PYTHONS:
         candidates.append(sys.executable)
-    for name in ("python3.12", "python3", "python"):
+    for name in ("python3.13", "python3.12", "python3", "python"):
         found = shutil.which(name)
         if found:
             candidates.append(found)
@@ -239,15 +324,20 @@ def find_python312(preferred: str | Path | None = None) -> str:
         if not candidate or candidate in seen:
             continue
         seen.add(candidate)
-        if _python_version(candidate) != REQUIRED_PYTHON:
+        if _python_version(candidate) not in SUPPORTED_PYTHONS:
             continue
         if _venv_usable(candidate):
             return candidate
     raise BootstrapError(
-        "Plinth's CAD worker needs CPython 3.12. Install Python 3.12 from "
+        "Plinth's CAD worker needs CPython 3.12 or 3.13. Install Python 3.12 or 3.13 from "
         "https://www.python.org/downloads/ (or your package manager) and retry.",
         code="python_missing",
     )
+
+
+# Kept as an alias because tests patch this name; bootstrap_worker calls it by
+# this name so the patch still takes effect.
+find_python312 = find_worker_python_base
 
 
 def _report(progress: ProgressCallback | None, **payload: Any) -> None:
@@ -274,6 +364,7 @@ def _run_install(
             encoding="utf-8",
             errors="replace",
             cwd=str(cwd) if cwd is not None else None,
+            env=_clean_env(),
         )
     except OSError as exc:
         raise BootstrapError(f"Could not run {command[0]}: {exc}", code="bootstrap_failed") from exc
@@ -333,19 +424,38 @@ def _pip_install(
 def _verify_worker(venv_python: Path, *, verify: bool = True) -> None:
     if not verify:
         return
-    result = subprocess.run(
-        [str(venv_python), "-c", "import OCP, numpy; print('OCP ready')"],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [str(venv_python), "-c", "import OCP, numpy; print('OCP ready')"],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+            env=_clean_env(),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise BootstrapError(
+            f"The worker venv could not be checked: {exc}", code="bootstrap_failed"
+        ) from exc
     if result.returncode != 0 or "OCP ready" not in result.stdout:
         tail = (result.stderr or result.stdout or "").strip()[-600:]
         raise BootstrapError(
             f"The worker venv was created but OCP could not be imported: {tail}",
             code="bootstrap_failed",
         )
+
+
+def _looks_like_venv(target: Path, python: Path) -> bool:
+    """Return whether ``target`` holds a (possibly half-made) venv.
+
+    A non-repair install must not delete a folder that merely happens to live at
+    the venv path: only a directory that already holds our Python or a
+    ``pyvenv.cfg`` is ours to replace.
+    """
+    try:
+        return python.is_file() or (target / "pyvenv.cfg").is_file()
+    except OSError:
+        return False
 
 
 def bootstrap_worker(
@@ -368,12 +478,14 @@ def bootstrap_worker(
     """
     target = worker_venv_dir(venv_dir)
     python = worker_venv_python(target)
-    marker = target / ".plinth-worker-ready"
-    if not repair and python.is_file() and (marker.is_file() or not verify):
-        return python
-    if repair and target.exists():
+    marker = target / READY_MARKER_NAME
+    if not repair and python.is_file():
+        if marker.is_file() or not verify or _venv_ready(target, python):
+            return python
+    if target.exists() and (repair or _looks_like_venv(target, python)):
         _report(progress, stage="remove", message="Removing existing worker environment")
         shutil.rmtree(target, ignore_errors=True)
+        _READY_CHECKS.pop(str(target), None)
 
     wheel_dir = Path(wheels).expanduser() if wheels is not None else wheels_dir()
     local_wheels = _bundled_wheels(wheel_dir)
@@ -415,7 +527,7 @@ def worker_status() -> dict[str, Any]:
     try:
         venv = worker_venv_dir()
         python = worker_venv_python(venv)
-        ready = python.is_file()
+        ready = worker_venv_exists(venv)
         return {
             "ready": ready,
             "venv": str(venv),

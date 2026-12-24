@@ -85,8 +85,7 @@ def find_worker_python() -> str:
         python = worker_venv_python()
         return str(python)
     raise WorkerError(
-        "Plinth's CAD worker is not installed. Open Preferences > Add-ons > "
-        "Plinth > Install / Repair worker, or set PLINTH_WORKER_PYTHON.",
+        "Plinth's CAD worker is not installed. Click Import to set up CAD import.",
         code="worker_not_installed",
     )
 

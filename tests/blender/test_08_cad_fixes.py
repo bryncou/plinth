@@ -463,6 +463,7 @@ def _run_bootstrap_test(bootstrap, client, tmp_path: Path) -> None:
         )
         assert Path(python).is_file()
         assert Path(python) == bootstrap.worker_venv_python(tmp_path / "worker-venv")
+        assert (tmp_path / "worker-venv" / bootstrap.READY_MARKER_NAME).is_file()
         assert calls["install"][2] == wheel_dir
         client.worker_venv_exists = lambda *_args, **_kwargs: True
         client.worker_venv_python = lambda *_args, **_kwargs: Path(python)
