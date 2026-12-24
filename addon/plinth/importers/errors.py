@@ -9,15 +9,15 @@ from typing import Any
 MESSAGES = {
     "worker_not_installed": (
         "The CAD importer worker is not installed yet.",
-        "Open Preferences > Add-ons > Plinth and click Install / Repair worker.",
+        "Click Import to set up CAD import.",
     ),
     "consent_required": (
         "Installing the CAD importer worker needs permission.",
         "Allow the one-time download from PyPI, or place wheels in the extension wheels folder.",
     ),
     "python_missing": (
-        "Python 3.12 is required for the CAD importer worker.",
-        "Install CPython 3.12 and retry from Preferences > Add-ons > Plinth.",
+        "Python 3.12 or 3.13 is required for the CAD importer worker.",
+        "Click Import to set up CAD import.",
     ),
     "import_failed": (
         "Plinth could not read this CAD file.",
@@ -46,11 +46,11 @@ MESSAGES = {
     ),
     "worker_start_failed": (
         "The CAD importer worker could not be started.",
-        "Repair the worker in Plinth preferences.",
+        "Click Import to set up CAD import.",
     ),
     "bad_response": (
         "The CAD importer worker returned an invalid response.",
-        "Repair the worker in Plinth preferences and try again.",
+        "Click Import to set up CAD import, then try again.",
     ),
 }
 
