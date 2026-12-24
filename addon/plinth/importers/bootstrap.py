@@ -429,11 +429,11 @@ def _verify_worker(venv_python: Path, *, verify: bool = True) -> None:
             [str(venv_python), "-c", "import OCP, numpy; print('OCP ready')"],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=180,
             check=False,
             env=_clean_env(),
         )
-    except OSError as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         raise BootstrapError(
             f"The worker venv could not be checked: {exc}", code="bootstrap_failed"
         ) from exc
@@ -443,6 +443,19 @@ def _verify_worker(venv_python: Path, *, verify: bool = True) -> None:
             f"The worker venv was created but OCP could not be imported: {tail}",
             code="bootstrap_failed",
         )
+
+
+def _looks_like_venv(target: Path, python: Path) -> bool:
+    """Return whether ``target`` holds a (possibly half-made) venv.
+
+    A non-repair install must not delete a folder that merely happens to live at
+    the venv path: only a directory that already holds our Python or a
+    ``pyvenv.cfg`` is ours to replace.
+    """
+    try:
+        return python.is_file() or (target / "pyvenv.cfg").is_file()
+    except OSError:
+        return False
 
 
 def bootstrap_worker(
@@ -469,7 +482,7 @@ def bootstrap_worker(
     if not repair and python.is_file():
         if marker.is_file() or not verify or _venv_ready(target, python):
             return python
-    if target.exists():
+    if target.exists() and (repair or _looks_like_venv(target, python)):
         _report(progress, stage="remove", message="Removing existing worker environment")
         shutil.rmtree(target, ignore_errors=True)
         _READY_CHECKS.pop(str(target), None)

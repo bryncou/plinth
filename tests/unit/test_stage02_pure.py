@@ -246,7 +246,8 @@ def test_friendly_worker_error_popup_data() -> None:
     assert "Preferences" not in missing["hint"]
     python_hint = errors.friendly_error(client.WorkerError("py", code="python_missing"))
     assert python_hint["code"] == "python_missing"
-    assert "Click Import to set up CAD import" in python_hint["hint"]
+    assert "Install Python 3.13 from python.org" in python_hint["hint"]
+    assert "click Import to set up CAD import" in python_hint["hint"]
 
 
 def test_bundled_worker_package_matches_importer_service() -> None:
@@ -596,6 +597,82 @@ def test_blender_python_candidates_finds_macos_app_layout(
     monkeypatch.setitem(sys_module.modules, "bpy", fake_bpy_no_paths)
     monkeypatch.setattr(sys_module, "prefix", str(resources / "5.2" / "python"))
     assert str(bundled) in bootstrap._blender_python_candidates()
+
+
+def test_worker_verify_timeout_is_not_ready_and_does_not_raise(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from plinth.importers import bootstrap
+
+    monkeypatch.setattr(bootstrap, "_READY_CHECKS", {})
+    timeouts: list[object] = []
+
+    def _timed_out_run(command, **kwargs):
+        timeouts.append(kwargs.get("timeout"))
+        raise bootstrap.subprocess.TimeoutExpired(cmd=command, timeout=kwargs.get("timeout"))
+
+    monkeypatch.setattr(bootstrap.subprocess, "run", _timed_out_run)
+    venv = tmp_path / "venv"
+    python = bootstrap.worker_venv_python(venv)
+    python.parent.mkdir(parents=True)
+    python.write_text("stub", encoding="utf-8")
+    monkeypatch.setenv("PLINTH_WORKER_VENV", str(venv))
+    with pytest.raises(bootstrap.BootstrapError) as info:
+        bootstrap._verify_worker(python)
+    assert info.value.code == "bootstrap_failed"
+    # The UI entry points must report "not ready" instead of letting the
+    # TimeoutExpired escape.
+    assert bootstrap.worker_venv_exists(venv) is False
+    assert bootstrap.worker_status()["ready"] is False
+    # The first import after an install can be slow on macOS.
+    assert timeouts and timeouts[0] == 180
+
+
+def test_non_repair_install_keeps_unrelated_folder_contents(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from pathlib import Path
+
+    from plinth.importers import bootstrap
+
+    monkeypatch.setattr(bootstrap, "_READY_CHECKS", {})
+    venv = tmp_path / "venv"
+    venv.mkdir()
+    keep = venv / "notes.txt"
+    keep.write_text("keep me", encoding="utf-8")
+    wheel_dir = tmp_path / "wheels"
+    wheel_dir.mkdir()
+    (wheel_dir / "stub-1.0-py3-none-any.whl").write_bytes(b"stub")
+    lock = tmp_path / "requirements.lock"
+    lock.write_text("stub==1.0 --hash=sha256:00\n", encoding="utf-8")
+    state: dict[str, bool] = {"kept_at_create": False}
+
+    def _fake_create(_base_python: str, target, progress=None) -> None:
+        state["kept_at_create"] = (Path(target) / "notes.txt").is_file()
+        new_python = bootstrap.worker_venv_python(target)
+        new_python.parent.mkdir(parents=True, exist_ok=True)
+        new_python.write_text("stub", encoding="utf-8")
+
+    monkeypatch.setattr(bootstrap, "find_python312", lambda preferred=None: "/opt/py313")
+    monkeypatch.setattr(bootstrap, "_create_venv", _fake_create)
+    monkeypatch.setattr(bootstrap, "_pip_install", lambda *_a, **_k: None)
+    monkeypatch.setattr(bootstrap, "_verify_worker", lambda *_a, **_k: None)
+    result = bootstrap.bootstrap_worker(venv_dir=venv, wheels=wheel_dir, lock_path=lock)
+    assert result == bootstrap.worker_venv_python(venv)
+    # No python and no pyvenv.cfg: the folder is not a half-made venv, so it stays.
+    assert state["kept_at_create"] is True
+    assert keep.is_file()
+
+    # With repair the folder is replaced, as before.
+    venv2 = tmp_path / "venv2"
+    venv2.mkdir()
+    (venv2 / "notes.txt").write_text("replace me", encoding="utf-8")
+    state["kept_at_create"] = True
+    bootstrap.bootstrap_worker(
+        venv_dir=venv2, wheels=wheel_dir, lock_path=lock, repair=True
+    )
+    assert state["kept_at_create"] is False
+    assert not (venv2 / "notes.txt").exists()
 
 
 def test_rss_bytes_tree_samples_child_process() -> None:

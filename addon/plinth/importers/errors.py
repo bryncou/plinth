@@ -17,7 +17,7 @@ MESSAGES = {
     ),
     "python_missing": (
         "Python 3.12 or 3.13 is required for the CAD importer worker.",
-        "Click Import to set up CAD import.",
+        "Install Python 3.13 from python.org, then click Import to set up CAD import.",
     ),
     "import_failed": (
         "Plinth could not read this CAD file.",
