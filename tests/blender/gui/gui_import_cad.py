@@ -3,12 +3,16 @@
 """Click through Import CAD setup and import in a real Studio window.
 
 With no CAD worker installed, a real click on the Library's Import button opens the Set Up CAD
-Import popup. A real click on its Download button starts a fake two-second install (no network):
+Import popup. A real click on its Download button starts a fake three-second install (no network):
 the progress popup shows plain words and repaints when they change, the status text is set and
 cleared, and when the install finishes plinth.import_cad starts again by itself and opens the
-file browser. The test picks tests/data/simple_box.igs in that browser and the real worker
-(through PLINTH_WORKER_PYTHON) imports it, so the parts appear in the Studio scene.
-Saves screenshots of the popup, the two progress steps, the file browser and the imported part.
+file browser. The test picks tests/data/simple_box.igs in that browser (with the browser pointed
+at tests/data first) and the real worker (through PLINTH_WORKER_PYTHON) imports it, so the parts
+appear in the Studio scene. Saves screenshots of the popup, the two progress steps, the file
+browser and the imported part.
+Set PLINTH_GUI_MODE=open-file to run the second mode instead: while the fake install runs, open
+another file with read_homefile and assert Blender survives, the status text is cleared and the
+install state is no longer active.
 Run it like gui_screen_choices.py (with --enable-event-simulate) in a throw-away
 BLENDER_USER_RESOURCES directory. Exit status 0 and IMPORT_CAD_GUI_OK mean every step held.
 """
@@ -35,8 +39,9 @@ WORKER_STEPS = (
     (0.25, {"stage": "install", "message": "Collecting ocp\n  Downloading ocp-7.x.whl (80 MB)"}),
     (1.50, {"stage": "venv", "message": "Creating worker environment"}),
 )
-INSTALL_SECONDS = 2.0
+INSTALL_SECONDS = 3.0
 PLAIN_WORDS = {"Checking...", "Downloading CAD import..."}
+MODE = os.environ.get("PLINTH_GUI_MODE", "import").strip() or "import"
 
 
 def mod(name: str):
@@ -232,6 +237,42 @@ def fake_install(install_calls):
     return _run
 
 
+def open_file_while_installing(win, ops, statuses, install_calls):
+    """Open another file during the fake install; Blender must survive and clean up."""
+    prefs = mod("ui.preferences")
+    reached = False
+    for _ in range(30):
+        if ops._SETUP_STATE.get("message") == "Downloading CAD import...":
+            reached = True
+            break
+        yield
+    assert reached, f"progress never showed the download word: {ops._SETUP_STATE}"
+    assert prefs.worker_install_state().get("active"), "the fake install already finished"
+    assert not install_calls[0]["state"]["done"], "the fake install already finished"
+    result = bpy.ops.wm.read_homefile(use_empty=True)
+    assert result == FINISHED, result
+    # The persistent install timer must keep running after the old window is gone.
+    survived = False
+    for _ in range(120):
+        state = prefs.worker_install_state()
+        if not state.get("active") and state.get("done"):
+            survived = True
+            break
+        assert bpy.context.window_manager is not None
+        yield
+    assert survived, (
+        f"the install did not finish after opening another file: {prefs.worker_install_state()}"
+    )
+    assert ops._SETUP_STATE.get("joined") is False, ops._SETUP_STATE
+    assert prefs.worker_install_state().get("active") is False
+    assert statuses and statuses[-1] is None, f"status text was not cleared: {statuses}"
+    # Let the resume timer fire in the new file; Blender must still be alive.
+    for _ in range(5):
+        yield
+    assert bpy.context.window_manager is not None
+    assert len(bpy.context.window_manager.windows) >= 1
+
+
 def steps():
     win = gui.window()
     ops = mod("ui.import_ops")
@@ -326,6 +367,12 @@ def steps():
         assert install_calls[0]["consent"] is True, "Download is not the consent"
         assert install_calls[0]["repair"] is False
 
+        if MODE == "open-file":
+            yield from open_file_while_installing(win, ops, statuses, install_calls)
+            print(f"[import-cad] open-file status words: {statuses}", flush=True)
+            return
+        assert MODE == "import", f"unknown PLINTH_GUI_MODE: {MODE!r}"
+
         reached = False
         for _ in range(30):
             if ops._SETUP_STATE.get("message") == "Downloading CAD import...":
@@ -392,13 +439,13 @@ def steps():
         print(f"[import-cad] file browser {fb_win.width}x{fb_win.height}", flush=True)
         assert statuses and statuses[-1] is None, f"status text was not cleared: {statuses}"
         assert not ops._PENDING_RESUME, ops._PENDING_RESUME
+        for _ in range(3):
+            redraw(win)
+            yield
+        after_setup = screenshot(win, work / "after_setup.png")
+        assert find_popup_rect(after_setup) is None, "a popup was left after setup"
         props_region = next((r for r in fb_area.regions if r.type == "TOOL_PROPS"), None)
         assert props_region is not None and props_region.width > 100, "no side panel in the browser"
-        for _ in range(3):
-            redraw(fb_win)
-            yield
-        capture(fb_win, "file_browser", keep="file-browser.png")
-        yield
 
         params = fb_area.spaces.active.params
         for value in (str(data_dir) + os.sep, (str(data_dir) + os.sep).encode()):
@@ -409,11 +456,18 @@ def steps():
             if str(params.directory).find(str(data_dir)) >= 0:
                 break
         params.filename = source.name
-        assert str(params.directory).find(str(data_dir)) >= 0, params.directory
+        raw_directory = params.directory
+        directory_text = (
+            raw_directory.decode() if isinstance(raw_directory, bytes) else str(raw_directory)
+        )
+        assert directory_text.find(str(data_dir)) >= 0, raw_directory
+        assert Path(directory_text).resolve() == data_dir.resolve(), raw_directory
+        assert Path(directory_text).resolve() != Path.home().resolve(), raw_directory
         assert params.filename == source.name, params.filename
-        redraw(fb_win)
-        yield
-        fb_pixels = capture(fb_win, "file_browser_chosen")
+        for _ in range(3):
+            redraw(fb_win)
+            yield
+        fb_pixels = capture(fb_win, "file_browser", keep="file-browser.png")
         yield
         execute = execute_button_spot(fb_pixels, fb_area)
         print(f"[import-cad] file browser execute button at {execute}", flush=True)
@@ -437,7 +491,8 @@ def steps():
         yield
         redraw(win)
         yield
-        capture(win, "imported", keep="imported.png")
+        imported = capture(win, "imported", keep="imported.png")
+        assert find_popup_rect(imported) is None, "a popup was left in the imported picture"
         yield
         names = sorted(
             obj.name.rsplit(".", 1)[0] if obj.name.rsplit(".", 1)[-1].isdigit() else obj.name

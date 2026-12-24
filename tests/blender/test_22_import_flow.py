@@ -240,10 +240,207 @@ def test_setup_popup_text_and_buttons() -> None:
         ops.PLINTH_OT_cad_setup.invoke(progress_tool, _context(manager), None)
         assert len(manager.popups) == 2
         ops.PLINTH_OT_cad_setup.draw(progress_tool, None)
-        assert progress_tool.layout.labels == [ops.setup_progress_text()]
+        assert progress_tool.layout.labels == [
+            ops.setup_progress_text(),
+            ops.SETUP_PROGRESS_NOTE,
+        ]
+        assert ops.SETUP_PROGRESS_NOTE == "Plinth carries on by itself when it is done."
     finally:
         prefs._WORKER_INSTALL_STATE.clear()
         prefs._WORKER_INSTALL_STATE.update(original_state)
+
+
+def test_status_text_clear_reaches_every_workspace() -> None:
+    _name, ops, _prefs, _bootstrap = _mods()
+    calls: dict[str, str | None] = {}
+
+    class _Workspace:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def status_text_set(self, text: str | None) -> None:
+            calls[self.name] = text
+
+    current = _Workspace("current")
+    window_workspace = _Workspace("window")
+    other = _Workspace("other")
+    fake_bpy = SimpleNamespace(
+        context=SimpleNamespace(
+            workspace=current,
+            window_manager=SimpleNamespace(windows=[SimpleNamespace(workspace=window_workspace)]),
+        ),
+        data=SimpleNamespace(workspaces=[current, window_workspace, other]),
+    )
+    original_bpy = ops.bpy
+    ops.bpy = fake_bpy
+    try:
+        ops._set_status_text("Checking...")
+        assert calls == {"current": "Checking...", "window": "Checking..."}, calls
+        calls.clear()
+        # A workspace the user switched away from must not keep the old status behind.
+        ops._set_status_text(None)
+        assert calls == {"current": None, "window": None, "other": None}, calls
+    finally:
+        ops.bpy = original_bpy
+
+
+def test_setup_flow_uses_main_window_at_moment_of_use() -> None:
+    import contextlib
+
+    _name, ops, _prefs, _bootstrap = _mods()
+    used_windows: list[Any] = []
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+    registered: list[Any] = []
+
+    class _Timers:
+        def register(self, func, **_kwargs):
+            registered.append(func)
+
+        def is_registered(self, _func):
+            return False
+
+    class _Context:
+        def temp_override(self, **kwargs):
+            @contextlib.contextmanager
+            def _scope():
+                used_windows.append(kwargs.get("window"))
+                yield
+
+            return _scope()
+
+    class _Operator:
+        def __call__(self, *args, **kwargs):
+            calls.append((args, kwargs))
+            return {"RUNNING_MODAL"}
+
+    fake_bpy = SimpleNamespace(
+        app=SimpleNamespace(timers=_Timers(), background=True),
+        context=_Context(),
+        ops=SimpleNamespace(
+            plinth=SimpleNamespace(cad_setup=_Operator(), import_cad=_Operator())
+        ),
+    )
+    first_window = object()
+    second_window = object()
+    windows = [first_window]
+    original_bpy = ops.bpy
+    original_main_window = ops._main_window
+    original_pending = list(ops._PENDING_RESUME)
+    ops.bpy = fake_bpy
+    ops._main_window = lambda: windows[0]
+    ops._PENDING_RESUME.clear()
+    try:
+        ops._open_setup_progress()
+        assert len(registered) == 1
+        # The window from when the install started is gone: use the main window now.
+        windows[0] = second_window
+        registered.pop()()
+        assert used_windows == [second_window], used_windows
+        windows[0] = first_window
+        ops._open_setup_progress()
+        registered.pop()()
+        assert used_windows == [second_window, first_window], used_windows
+        ops._schedule_resume_import("/tmp/a.step")
+        assert ops._PENDING_RESUME == ["/tmp/a.step"], ops._PENDING_RESUME
+        windows[0] = first_window
+        ops._resume_timer()
+        assert used_windows[-1] is first_window
+        assert calls[-1][0] == ("INVOKE_DEFAULT",), calls
+        assert calls[-1][1].get("filepath") == "/tmp/a.step", calls
+        assert "window" not in ops._SETUP_STATE
+        assert ops._PENDING_RESUME == []
+    finally:
+        ops.bpy = original_bpy
+        ops._main_window = original_main_window
+        ops._PENDING_RESUME[:] = original_pending
+
+
+def test_close_setup_progress_reassigns_workspace() -> None:
+    _name, ops, _prefs, _bootstrap = _mods()
+    assignments: list[Any] = []
+    workspace = object()
+
+    class _Window:
+        @property
+        def workspace(self):
+            return workspace
+
+        @workspace.setter
+        def workspace(self, value):
+            assignments.append(value)
+
+    win = _Window()
+    original_main_window = ops._main_window
+    try:
+        ops._main_window = lambda: win
+        ops._close_setup_progress()
+        assert assignments == [workspace], assignments
+        ops._main_window = lambda: None
+        ops._close_setup_progress()
+        assert assignments == [workspace]
+    finally:
+        ops._main_window = original_main_window
+
+
+def test_setup_tooltips_pause_and_restore() -> None:
+    _name, ops, _prefs, _bootstrap = _mods()
+    registered: list[Any] = []
+
+    class _Timers:
+        def register(self, func, **_kwargs):
+            registered.append(func)
+
+    view = SimpleNamespace(show_tooltips=True)
+    fake_bpy = SimpleNamespace(
+        app=SimpleNamespace(background=False, timers=_Timers()),
+        context=SimpleNamespace(preferences=SimpleNamespace(view=view)),
+    )
+    original_bpy = ops.bpy
+    original_before = ops._TOOLTIPS_BEFORE
+    original_generation = ops._TOOLTIPS_GENERATION
+    ops.bpy = fake_bpy
+    ops._TOOLTIPS_BEFORE = None
+    ops._TOOLTIPS_GENERATION = 0
+    try:
+        ops._pause_tooltips()
+        assert view.show_tooltips is False
+        assert ops._TOOLTIPS_BEFORE is True
+        ops._schedule_restore_tooltips(0.0)
+        assert len(registered) == 1
+        old_restore = registered.pop()
+        # A fresh setup before the timer fires keeps tooltips off.
+        ops._restore_tooltips()
+        ops._pause_tooltips()
+        old_restore()
+        assert view.show_tooltips is False
+        ops._schedule_restore_tooltips(0.0)
+        registered.pop()()
+        assert view.show_tooltips is True
+        assert ops._TOOLTIPS_BEFORE is None
+    finally:
+        ops.bpy = original_bpy
+        ops._TOOLTIPS_BEFORE = original_before
+        ops._TOOLTIPS_GENERATION = original_generation
+
+
+def test_worker_missing_tells_user_to_click_import() -> None:
+    _name, ops, _prefs, bootstrap = _mods()
+    original_worker = ops._worker_python_or_none
+    original_bundled = bootstrap._bundled_wheels
+    ops._worker_python_or_none = lambda: None
+    bootstrap._bundled_wheels = lambda _wheels: []
+    try:
+        try:
+            ops._ensure_worker_for_sync()
+            raise AssertionError("_ensure_worker_for_sync did not raise")
+        except Exception as exc:  # noqa: BLE001
+            assert str(exc) == (
+                "Plinth's CAD worker is not installed. Click Import to set up CAD import."
+            ), str(exc)
+            assert getattr(exc, "code", "") == "worker_not_installed"
+    finally:
+        ops._worker_python_or_none = original_worker
+        bootstrap._bundled_wheels = original_bundled
 
 
 def test_preferences_text_has_no_python_version_or_allow_network() -> None:
@@ -300,19 +497,34 @@ def test_setup_install_shared_callbacks_and_single_install() -> None:
     import bpy
 
     _name, ops, prefs, bootstrap = _mods()
+    errors = importlib.import_module(_name + ".importers.errors")
     original_run = bootstrap.run_bootstrap_in_thread
     original_open = ops._open_setup_progress
     original_run_op = ops._run_import_operator
     original_status = ops._set_status_text
     original_redraw = ops._redraw_all
+    original_close = ops._close_setup_progress
+    original_show_error = ops.show_setup_error
     calls: list[dict[str, Any]] = []
     opened: list[Any] = []
-    ran: list[tuple[str, Any]] = []
+    ran: list[str] = []
     statuses: list[str | None] = []
-    ops._open_setup_progress = lambda window: opened.append(window)
-    ops._run_import_operator = lambda filepath, window: ran.append((filepath, window))
+    redraws: list[int] = []
+    events: list[str] = []
+    ops._open_setup_progress = lambda: opened.append(True)
+    ops._run_import_operator = lambda filepath: (
+        ran.append(filepath),
+        events.append("import"),
+    )
     ops._set_status_text = lambda text: statuses.append(text)
-    ops._redraw_all = lambda: None
+    ops._redraw_all = lambda: redraws.append(1)
+    ops._close_setup_progress = lambda: events.append("close")
+
+    def recording_show_error(exc, *, filepath=""):
+        events.append("error")
+        return original_show_error(exc, filepath=filepath)
+
+    ops.show_setup_error = recording_show_error
     bootstrap.run_bootstrap_in_thread = _fake_bootstrap(calls)
     ops._PENDING_RESUME.clear()
     prefs._WORKER_INSTALL_STATE.update(active=False, stage="", message="", error=None)
@@ -331,9 +543,19 @@ def test_setup_install_shared_callbacks_and_single_install() -> None:
         calls[0]["progress"]({"stage": "install", "message": "Collecting OCP\nSuccessfully"})
         assert prefs.run_install_poll() == 0.15
         assert statuses[-1] == "Downloading CAD import...", statuses
+        status_count = len(statuses)
+        open_count = len(opened)
+        redraw_count = len(redraws)
+        # The same word on the next tick must not rewrite status, redraw or reopen the popup.
+        assert prefs.run_install_poll() == 0.15
+        assert len(statuses) == status_count, "the status text was rewritten for the same word"
+        assert len(opened) == open_count, "the popup was reopened for the same word"
+        assert len(redraws) == redraw_count, "everything was redrawn for the same word"
         calls[0]["progress"]({"stage": "venv", "message": "Creating worker environment"})
         assert prefs.run_install_poll() == 0.15
         assert statuses[-1] == "Checking...", statuses
+        assert len(statuses) == status_count + 1, statuses
+        assert len(opened) == open_count + 1, opened
         assert all("Collecting" not in str(item) for item in statuses), statuses
 
         state = calls[0]["state"]
@@ -341,9 +563,11 @@ def test_setup_install_shared_callbacks_and_single_install() -> None:
         state["done"] = True
         assert prefs.run_install_poll() is None
         assert statuses[-1] is None, "status text was not cleared after success"
-        assert [item[0] for item in ops._PENDING_RESUME] == ["/tmp/a.step"], ops._PENDING_RESUME
+        assert ops._PENDING_RESUME == ["/tmp/a.step"], ops._PENDING_RESUME
+        assert events == ["close"], f"the progress popup was not closed: {events}"
         ops._resume_timer()
-        assert [item[0] for item in ran] == ["/tmp/a.step"], "the import did not start again"
+        assert ran == ["/tmp/a.step"], "the import did not start again"
+        assert events == ["close", "import"], events
         assert ops._PENDING_RESUME == []
 
         # Failure path: no import, message plus Try Again and Copy details.
@@ -357,13 +581,20 @@ def test_setup_install_shared_callbacks_and_single_install() -> None:
         assert prefs.run_install_poll() is None
         assert statuses[-1] is None, "status text was not cleared after failure"
         assert ops._PENDING_RESUME == [], "a failed setup re-ran the import"
-        assert [item[0] for item in ran] == ["/tmp/a.step"]
+        assert ran == ["/tmp/a.step"]
+        assert events[-2:] == ["close", "error"], (
+            f"the popup was not closed for the error: {events}"
+        )
         data = ops.last_setup_error_data()
-        assert data["message"] == str(error)
+        friendly = errors.friendly_error(error)
+        assert data["message"] == friendly["message"]
+        assert str(error) not in data["message"], "raw pip output is in the visible message"
+        assert str(error) in data["details"], "the raw text is not in Copy details"
         assert data["filepath"] == "/tmp/b.step"
         assert data["copy_button"] == "Copy details"
         menu_layout = _Layout()
         ops._draw_setup_error_popup(SimpleNamespace(layout=menu_layout), None)
+        assert not any("Worker dependency" in label for label in menu_layout.labels)
         buttons = {idname: item for idname, item in menu_layout.operators}
         assert "plinth.cad_setup_retry" in buttons
         assert buttons["plinth.cad_setup_retry"].text == "Try Again"
@@ -379,7 +610,8 @@ def test_setup_install_shared_callbacks_and_single_install() -> None:
         calls[2]["state"]["done"] = True
         assert prefs.run_install_poll() is None
         ops._resume_timer()
-        assert [item[0] for item in ran] == ["/tmp/a.step", "/tmp/b.step"], ran
+        assert ran == ["/tmp/a.step", "/tmp/b.step"], ran
+        assert events[-2:] == ["close", "import"], events
 
         # Preferences shares the same install and also refuses a second one.
         prefs_tool = SimpleNamespace(repair=True, report=lambda *_args: None)
@@ -403,6 +635,8 @@ def test_setup_install_shared_callbacks_and_single_install() -> None:
         ops._run_import_operator = original_run_op
         ops._set_status_text = original_status
         ops._redraw_all = original_redraw
+        ops._close_setup_progress = original_close
+        ops.show_setup_error = original_show_error
         ops._PENDING_RESUME.clear()
         ops._SETUP_STATE["joined"] = False
         prefs._WORKER_INSTALL_STATE.clear()
