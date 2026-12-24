@@ -25,7 +25,7 @@ _WORKER_INSTALL_PROGRESS_LISTENERS: list[Callable[[str], None]] = []
 _WORKER_INSTALL_DONE_LISTENERS: list[Callable[[BaseException | None], None]] = []
 
 SETUP_TEXT_ONE = "Plinth needs a one-time download to read STEP and IGES files."
-SETUP_TEXT_TWO = "About 80 MB to download, 450 MB on disk."
+SETUP_TEXT_TWO = "About 80 MB to download, up to 450 MB on disk."
 
 InstallProgress = Callable[[str], None]
 InstallDone = Callable[[BaseException | None], None]

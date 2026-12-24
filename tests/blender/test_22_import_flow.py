@@ -113,7 +113,7 @@ def test_import_invoke_picks_setup_browser_or_dialog() -> None:
         tool = _Tool("old.step")
         manager = _Manager()
         assert ops.PLINTH_OT_import_cad.invoke(tool, _context(manager), None) == {
-            "RUNNING_MODAL"
+            "CANCELLED"
         }
         assert tool.filepath == ""
         assert opened == [""], opened
@@ -221,7 +221,7 @@ def test_setup_popup_text_and_buttons() -> None:
     ops.PLINTH_OT_cad_setup.draw(tool, None)
     assert tool.layout.labels == [prefs.SETUP_TEXT_ONE, prefs.SETUP_TEXT_TWO]
     assert prefs.SETUP_TEXT_ONE == "Plinth needs a one-time download to read STEP and IGES files."
-    assert prefs.SETUP_TEXT_TWO == "About 80 MB to download, 450 MB on disk."
+    assert prefs.SETUP_TEXT_TWO == "About 80 MB to download, up to 450 MB on disk."
 
     manager = _Manager()
     original_state = dict(prefs._WORKER_INSTALL_STATE)
@@ -241,7 +241,7 @@ def test_setup_popup_text_and_buttons() -> None:
         assert len(manager.popups) == 2
         ops.PLINTH_OT_cad_setup.draw(progress_tool, None)
         assert progress_tool.layout.labels == [
-            ops.setup_progress_text(),
+            ops.SETUP_PROGRESS_TEXT,
             ops.SETUP_PROGRESS_NOTE,
         ]
         assert ops.SETUP_PROGRESS_NOTE == "Plinth carries on by itself when it is done."
@@ -287,7 +287,7 @@ def test_status_text_clear_reaches_every_workspace() -> None:
 def test_setup_flow_uses_main_window_at_moment_of_use() -> None:
     import contextlib
 
-    _name, ops, _prefs, _bootstrap = _mods()
+    _name, ops, prefs, _bootstrap = _mods()
     used_windows: list[Any] = []
     calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     registered: list[Any] = []
@@ -323,6 +323,7 @@ def test_setup_flow_uses_main_window_at_moment_of_use() -> None:
     first_window = object()
     second_window = object()
     windows = [first_window]
+    original_state = prefs.worker_install_state()
     original_bpy = ops.bpy
     original_main_window = ops._main_window
     original_pending = list(ops._PENDING_RESUME)
@@ -330,6 +331,12 @@ def test_setup_flow_uses_main_window_at_moment_of_use() -> None:
     ops._main_window = lambda: windows[0]
     ops._PENDING_RESUME.clear()
     try:
+        # Finished before the timer ran: a popup opened now would never close.
+        prefs._WORKER_INSTALL_STATE.update(active=False)
+        ops._open_setup_progress()
+        registered.pop()()
+        assert calls == [], calls
+        prefs._WORKER_INSTALL_STATE.update(active=True)
         ops._open_setup_progress()
         assert len(registered) == 1
         # The window from when the install started is gone: use the main window now.
@@ -350,6 +357,8 @@ def test_setup_flow_uses_main_window_at_moment_of_use() -> None:
         assert "window" not in ops._SETUP_STATE
         assert ops._PENDING_RESUME == []
     finally:
+        prefs._WORKER_INSTALL_STATE.clear()
+        prefs._WORKER_INSTALL_STATE.update(original_state)
         ops.bpy = original_bpy
         ops._main_window = original_main_window
         ops._PENDING_RESUME[:] = original_pending
@@ -584,7 +593,7 @@ def test_setup_install_shared_callbacks_and_single_install() -> None:
         assert prefs.run_install_poll() == 0.15
         assert statuses[-1] == "Checking...", statuses
         assert len(statuses) == status_count + 1, statuses
-        assert len(opened) == open_count + 1, opened
+        assert len(opened) == open_count, "a second popup was stacked for a new word"
         assert all("Collecting" not in str(item) for item in statuses), statuses
 
         state = calls[0]["state"]

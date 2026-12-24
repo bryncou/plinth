@@ -33,6 +33,7 @@ CAD_SETUP_TITLE = "Set Up CAD Import"
 IMPORT_ACTION_SETUP = "setup"
 IMPORT_ACTION_FILES = "files"
 IMPORT_ACTION_DIALOG = "dialog"
+SETUP_PROGRESS_TEXT = "Downloading and setting up CAD import..."
 SETUP_PROGRESS_NOTE = "Plinth carries on by itself when it is done."
 
 _IMPORT_MENU_FUNC: Any = None
@@ -256,14 +257,6 @@ def _close_setup_progress() -> None:
         pass
 
 
-def setup_progress_text() -> str:
-    """The plain-words status the setup popup shows: the running install's word."""
-    state = preferences.worker_install_state()
-    if state.get("active"):
-        return preferences.worker_install_progress_word(str(state.get("stage") or ""))
-    return str(_SETUP_STATE.get("message") or "Checking...")
-
-
 def _open_setup_dialog(context, filepath: str) -> Any:
     """Open the setup popup from Import, carrying a dropped file through."""
     _ = context
@@ -276,6 +269,9 @@ def _open_setup_progress() -> None:
     """Reopen the setup popup in progress mode so Studio users see the download."""
 
     def _show() -> float | None:
+        # The install can finish before this timer runs; a popup opened then would never close.
+        if not preferences.worker_install_state().get("active"):
+            return None
         win = _main_window()
         if win is None:
             return None
@@ -342,8 +338,6 @@ def start_setup_install(context, *, filepath: str = "", repair: bool = False) ->
         _set_status_text(word)
         _redraw_all()
         preferences.redraw_windows()
-        # Popup layouts are cached once drawn, so reopen the setup popup to show new words.
-        _open_setup_progress()
 
     def _on_done(error: BaseException | None) -> None:
         _SETUP_STATE["joined"] = False
@@ -449,7 +443,9 @@ class PLINTH_OT_cad_setup(bpy.types.Operator):
     def draw(self, context):
         layout = self.layout
         if self.progress:
-            layout.label(text=setup_progress_text(), icon="TIME")
+            # One fixed line: Blender does not repaint an open popup, and reopening it for each
+            # step stacks popups.
+            layout.label(text=SETUP_PROGRESS_TEXT, icon="TIME")
             layout.label(text=SETUP_PROGRESS_NOTE)
             return
         layout.label(text=preferences.SETUP_TEXT_ONE)
@@ -1455,7 +1451,9 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
             filepath=filepath,
         )
         if action == IMPORT_ACTION_SETUP:
-            return _open_setup_dialog(context, filepath)
+            _open_setup_dialog(context, filepath)
+            # The popup is its own operator; this one adds no modal handler, so it must end.
+            return {"CANCELLED"}
         if action == IMPORT_ACTION_FILES:
             context.window_manager.fileselect_add(self)
             return {"RUNNING_MODAL"}

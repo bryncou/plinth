@@ -50,11 +50,11 @@ MESSAGES = {
     ),
     "worker_start_failed": (
         "The CAD importer worker could not be started.",
-        "Click Import to set up CAD import.",
+        "Repair it: Plinth > Blender Settings > Add-ons > Plinth > Set Up CAD Import.",
     ),
     "bad_response": (
         "The CAD importer worker returned an invalid response.",
-        "Click Import to set up CAD import, then try again.",
+        "Repair it: Plinth > Blender Settings > Add-ons > Plinth > Set Up CAD Import.",
     ),
 }
 
