@@ -44,6 +44,10 @@ MESSAGES = {
         "The CAD import took too long and was stopped.",
         "Try a lower quality or increase the timeout if the model is very large.",
     ),
+    "bootstrap_failed": (
+        "The CAD import download did not finish.",
+        "Check your internet connection, then try again.",
+    ),
     "worker_start_failed": (
         "The CAD importer worker could not be started.",
         "Click Import to set up CAD import.",

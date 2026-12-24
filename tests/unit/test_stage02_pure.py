@@ -248,6 +248,14 @@ def test_friendly_worker_error_popup_data() -> None:
     assert python_hint["code"] == "python_missing"
     assert "Install Python 3.13 from python.org" in python_hint["hint"]
     assert "click Import to set up CAD import" in python_hint["hint"]
+    download = errors.friendly_error(client.WorkerError("pip failed", code="bootstrap_failed"))
+    assert download["code"] == "bootstrap_failed"
+    assert download["title"] == "The CAD import download did not finish."
+    assert download["hint"] == "Check your internet connection, then try again."
+    assert download["message"] == (
+        "The CAD import download did not finish.\n"
+        "Check your internet connection, then try again."
+    )
 
 
 def test_bundled_worker_package_matches_importer_service() -> None:

@@ -225,6 +225,9 @@ def fake_install(install_calls):
                 fake_python = bootstrap.worker_venv_python()
                 fake_python.parent.mkdir(parents=True, exist_ok=True)
                 fake_python.write_text("#!/bin/sh\n", encoding="utf-8")
+                # A finished install leaves the ready marker; the fake one must too.
+                marker = bootstrap.worker_venv_dir() / bootstrap.READY_MARKER_NAME
+                marker.write_text("ok\n", encoding="utf-8")
                 state["python"] = str(fake_python)
             except Exception as exc:  # noqa: BLE001
                 state["error"] = exc
@@ -280,6 +283,8 @@ def steps():
     temp_resources = os.environ.get("BLENDER_USER_RESOURCES")
     assert temp_resources, "GUI test needs a throw-away BLENDER_USER_RESOURCES"
     assert Path(temp_resources).resolve() in Path(ops.__file__).resolve().parents, ops.__file__
+    # The throw-away profile hides tooltips so a resting mouse cannot cover a popup.
+    bpy.context.preferences.view.show_tooltips = False
     repo = Path(os.environ.get("PLINTH_REPO_ROOT", Path.cwd())).resolve()
     data_dir = repo / "tests" / "data"
     source = data_dir / "simple_box.igs"

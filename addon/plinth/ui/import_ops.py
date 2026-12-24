@@ -36,8 +36,6 @@ IMPORT_ACTION_DIALOG = "dialog"
 SETUP_PROGRESS_NOTE = "Plinth carries on by itself when it is done."
 
 _IMPORT_MENU_FUNC: Any = None
-_TOOLTIPS_BEFORE: bool | None = None
-_TOOLTIPS_GENERATION = 0
 _SETUP_STATE: dict[str, Any] = {
     "message": "Checking...",
     "filepath": "",
@@ -146,7 +144,6 @@ class PLINTH_OT_dismiss_worker_error(bpy.types.Operator):
     bl_description = "Close this message"
 
     def execute(self, context):
-        _restore_tooltips()
         return {"CANCELLED"}
 
 
@@ -242,50 +239,6 @@ def _set_status_text(text: str | None) -> None:
             pass
 
 
-def _pause_tooltips() -> None:
-    """Keep asset tooltips from covering the progress popup without moving the user's mouse."""
-    global _TOOLTIPS_BEFORE, _TOOLTIPS_GENERATION
-    if getattr(bpy.app, "background", False):
-        return
-    try:
-        view = bpy.context.preferences.view
-        if _TOOLTIPS_BEFORE is None:
-            _TOOLTIPS_BEFORE = bool(view.show_tooltips)
-            _TOOLTIPS_GENERATION += 1
-        view.show_tooltips = False
-    except Exception:  # noqa: BLE001
-        pass
-
-
-def _restore_tooltips() -> None:
-    global _TOOLTIPS_BEFORE
-    if _TOOLTIPS_BEFORE is None:
-        return
-    try:
-        bpy.context.preferences.view.show_tooltips = _TOOLTIPS_BEFORE
-    except Exception:  # noqa: BLE001
-        pass
-    finally:
-        _TOOLTIPS_BEFORE = None
-
-
-def _schedule_restore_tooltips(delay: float = 2.0) -> None:
-    """Bring tooltips back after the window has settled; a tooltip must not cover a popup."""
-    if _TOOLTIPS_BEFORE is None:
-        return
-    generation = _TOOLTIPS_GENERATION
-
-    def _restore() -> float | None:
-        if generation == _TOOLTIPS_GENERATION:
-            _restore_tooltips()
-        return None
-
-    try:
-        bpy.app.timers.register(_restore, first_interval=delay, persistent=True)
-    except Exception:  # noqa: BLE001
-        _restore_tooltips()
-
-
 def _close_setup_progress() -> None:
     """Close open popups (the setup progress popup) on the main window.
 
@@ -326,7 +279,6 @@ def _open_setup_progress() -> None:
         win = _main_window()
         if win is None:
             return None
-        _pause_tooltips()
         try:
             with bpy.context.temp_override(window=win):
                 bpy.ops.plinth.cad_setup("INVOKE_DEFAULT", progress=True)
@@ -490,17 +442,9 @@ class PLINTH_OT_cad_setup(bpy.types.Operator):
             # A second Import click while an install runs shows its progress, not a new dialog.
             self.progress = True
             return wm.invoke_popup(self, width=380)
-        # The cursor stays where the user clicked; an asset tooltip underneath would cover
-        # the progress popup that opens at the same spot.
-        _pause_tooltips()
         return wm.invoke_props_dialog(
             self, width=380, title=CAD_SETUP_TITLE, confirm_text="Download"
         )
-
-    def cancel(self, context):
-        if not self.progress:
-            _restore_tooltips()
-        return None
 
     def draw(self, context):
         layout = self.layout
@@ -1531,16 +1475,10 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
         self._timer_handle = None
         self._session = None
         _IMPORT_PROGRESS["active"] = False
-        _schedule_restore_tooltips()
         try:
             context.window_manager.progress_end()
         except Exception:  # noqa: BLE001
             pass
-
-
-    def cancel(self, context):
-        _schedule_restore_tooltips()
-        return {"CANCELLED"}
 
     def execute(self, context):
         filepath = str(self.filepath or "")
@@ -1552,7 +1490,6 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
             )
             show_import_error(context, exc)
             self.report({"ERROR"}, message)
-            _restore_tooltips()
             return {"CANCELLED"}
         quality = self._resolved_quality()
         linear = self.linear_mm if self.linear_mm > 0.0 else None
@@ -1572,7 +1509,6 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
             except Exception as exc:  # noqa: BLE001
                 show_import_error(context, exc)
                 self.report({"ERROR"}, f"CAD import failed: {exc}")
-                _restore_tooltips()
                 return {"CANCELLED"}
             counts = response.get("counts") or {}
             message = (
@@ -1586,7 +1522,6 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
                 self._rules_line = finish_rules.rule_summary_text(rules_summary)
                 message += f"; {self._rules_line}"
             self.report({"INFO"}, message)
-            _restore_tooltips()
             return {"FINISHED"}
         try:
             session = ModalImportSession(
@@ -1601,7 +1536,6 @@ class PLINTH_OT_import_cad(bpy.types.Operator, ImportHelper):
         except Exception as exc:  # noqa: BLE001
             show_import_error(context, exc)
             self.report({"ERROR"}, f"CAD import failed: {exc}")
-            _restore_tooltips()
             return {"CANCELLED"}
         self._session: Any = session
         self._timer_handle: Any = None

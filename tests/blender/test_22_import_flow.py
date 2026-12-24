@@ -382,45 +382,74 @@ def test_close_setup_progress_reassigns_workspace() -> None:
         ops._main_window = original_main_window
 
 
-def test_setup_tooltips_pause_and_restore() -> None:
-    _name, ops, _prefs, _bootstrap = _mods()
-    registered: list[Any] = []
+def test_whole_fake_install_leaves_show_tooltips_unchanged() -> None:
+    import bpy
 
-    class _Timers:
-        def register(self, func, **_kwargs):
-            registered.append(func)
-
-    view = SimpleNamespace(show_tooltips=True)
-    fake_bpy = SimpleNamespace(
-        app=SimpleNamespace(background=False, timers=_Timers()),
-        context=SimpleNamespace(preferences=SimpleNamespace(view=view)),
-    )
-    original_bpy = ops.bpy
-    original_before = ops._TOOLTIPS_BEFORE
-    original_generation = ops._TOOLTIPS_GENERATION
-    ops.bpy = fake_bpy
-    ops._TOOLTIPS_BEFORE = None
-    ops._TOOLTIPS_GENERATION = 0
+    _name, ops, prefs, bootstrap = _mods()
+    original_run = bootstrap.run_bootstrap_in_thread
+    original_open = ops._open_setup_progress
+    original_close = ops._close_setup_progress
+    original_run_op = ops._run_import_operator
+    original_status = ops._set_status_text
+    original_redraw = ops._redraw_all
+    original_show_error = ops.show_setup_error
+    calls: list[dict[str, Any]] = []
+    ran: list[str] = []
+    ops._open_setup_progress = lambda: None
+    ops._close_setup_progress = lambda: None
+    ops._run_import_operator = lambda filepath: ran.append(filepath)
+    ops._set_status_text = lambda text: None
+    ops._redraw_all = lambda: None
+    ops.show_setup_error = lambda exc, *, filepath="": {}
+    bootstrap.run_bootstrap_in_thread = _fake_bootstrap(calls)
+    ops._PENDING_RESUME.clear()
+    prefs._WORKER_INSTALL_STATE.update(active=False, stage="", message="", error=None)
+    view = bpy.context.preferences.view
+    original_tooltips = bool(view.show_tooltips)
     try:
-        ops._pause_tooltips()
-        assert view.show_tooltips is False
-        assert ops._TOOLTIPS_BEFORE is True
-        ops._schedule_restore_tooltips(0.0)
-        assert len(registered) == 1
-        old_restore = registered.pop()
-        # A fresh setup before the timer fires keeps tooltips off.
-        ops._restore_tooltips()
-        ops._pause_tooltips()
-        old_restore()
-        assert view.show_tooltips is False
-        ops._schedule_restore_tooltips(0.0)
-        registered.pop()()
-        assert view.show_tooltips is True
-        assert ops._TOOLTIPS_BEFORE is None
+        # Both a user who sees tooltips and one who hides them keep their setting.
+        for wanted in (original_tooltips, not original_tooltips):
+            view.show_tooltips = wanted
+            manager = _Manager()
+            tool = SimpleNamespace(progress=False, filepath="", repair=False)
+            ops.PLINTH_OT_cad_setup.invoke(tool, _context(manager), None)
+            assert manager.dialogs, "the setup dialog did not open"
+            assert bool(view.show_tooltips) is wanted
+            assert ops.PLINTH_OT_cad_setup.execute(tool, _context(manager)) == {"FINISHED"}
+            assert bool(view.show_tooltips) is wanted
+            calls[-1]["progress"]({"stage": "install", "message": "Collecting OCP"})
+            assert prefs.run_install_poll() == 0.15
+            assert bool(view.show_tooltips) is wanted
+            calls[-1]["state"]["python"] = "/fake/worker/python"
+            calls[-1]["state"]["done"] = True
+            assert prefs.run_install_poll() is None
+            assert bool(view.show_tooltips) is wanted
+            ops._resume_timer()
+            assert bool(view.show_tooltips) is wanted
+        assert ran == ["", ""], ran
     finally:
-        ops.bpy = original_bpy
-        ops._TOOLTIPS_BEFORE = original_before
-        ops._TOOLTIPS_GENERATION = original_generation
+        view.show_tooltips = original_tooltips
+        prefs._WORKER_INSTALL_POLL = None
+        try:
+            if bpy.app.timers.is_registered(prefs._install_timer):
+                bpy.app.timers.unregister(prefs._install_timer)
+        except Exception:  # noqa: BLE001
+            pass
+        bootstrap.run_bootstrap_in_thread = original_run
+        ops._open_setup_progress = original_open
+        ops._close_setup_progress = original_close
+        ops._run_import_operator = original_run_op
+        ops._set_status_text = original_status
+        ops._redraw_all = original_redraw
+        ops.show_setup_error = original_show_error
+        ops._PENDING_RESUME.clear()
+        ops._SETUP_STATE["joined"] = False
+        prefs._WORKER_INSTALL_STATE.clear()
+        prefs._WORKER_INSTALL_STATE.update(
+            active=False, done=False, message="", stage="", error=None, python=""
+        )
+        prefs._WORKER_INSTALL_PROGRESS_LISTENERS[:] = []
+        prefs._WORKER_INSTALL_DONE_LISTENERS[:] = []
 
 
 def test_worker_missing_tells_user_to_click_import() -> None:
