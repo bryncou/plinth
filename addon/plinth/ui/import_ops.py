@@ -977,7 +977,7 @@ def _ensure_worker_for_sync() -> str | None:
         return str(bootstrap.bootstrap_worker(wheels=wheels))
     raise import_client.WorkerError(
         "Plinth's CAD worker is not installed. Open Preferences > Add-ons > "
-        "Plinth > Install / Repair worker, or set PLINTH_WORKER_PYTHON.",
+        "Plinth > Set Up CAD Import, or set PLINTH_WORKER_PYTHON.",
         code="worker_not_installed",
     )
 
