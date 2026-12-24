@@ -68,18 +68,18 @@ paths. Inputs: STEP AP203/AP214/AP242 and IGES.
 
 ## Worker environment and bootstrap
 
-The worker runs from a private CPython 3.12 virtual environment; the add-on
-never falls back to Blender's bundled Python or a random `python3` because
-those do not contain OCP. `find_worker_python()` resolves in this order:
+The worker runs from a private CPython 3.12 or 3.13 virtual environment,
+normally created with Blender's bundled Python; the add-on never runs the worker
+in Blender's own Python or a random `python3` because those do not contain OCP. `find_worker_python()` resolves in this order:
 
 1. `PLINTH_WORKER_PYTHON` (or `PLINTH_IMPORTER_PYTHON`) override;
 2. the bootstrapped venv at `bpy.utils.extension_path_user(...)/worker-venv`;
-3. a clear `worker_not_installed` error with instructions to repair it in
-   Preferences > Add-ons > Plinth.
+3. a clear `worker_not_installed` error that says to click Import, which
+   sets up CAD import.
 
 `importer_service/requirements.lock` pins the exact versions and SHA-256 hashes
 for `cadquery-ocp-novtk==8.0.1.1.0`, `cadquery-ocp-proxy`, `numpy` and the
-CPython 3.12 macOS arm64, Windows x64 and Linux x64 wheels. Regenerate it with
+CPython 3.12 and 3.13 macOS arm64, Windows x64 and Linux x64 wheels. Regenerate it with
 `uv pip compile --generate-hashes` (or `pip-compile --generate-hashes`), keeping
 the CPython 3.12 wheels for those three platforms, for example:
 
@@ -126,7 +126,7 @@ bootstrap runs:
 ```
 
 The add-on Preferences panel shows worker status, the venv path, an
-**Install / Repair worker** button and the worker memory cap (default 8000 MB).
+**Set Up CAD Import** button and the worker memory cap (default 8000 MB).
 
 ## Progress, cancellation, memory and errors
 
