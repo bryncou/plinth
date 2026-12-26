@@ -179,6 +179,7 @@ def check_background_modes() -> None:
     lit = render(scene, "mode_lighting")
     assert np.allclose(lit[edge][:, :3], 0.4, atol=0.01)
 
+    env.hdri_lights = True  # Colour and Gradient are only a backdrop for the camera.
     env.background_mode = "COLOUR"
     env.background_colour = (0.8, 0.1, 0.05)
     colour = render(scene, "mode_colour")
@@ -505,11 +506,52 @@ def pin_radiance(world, vectors: np.ndarray) -> np.ndarray:
                 math.sin(elevation),
             )
         )
-        angle = np.arccos((vectors @ centre).clip(-1.0, 1.0))
+        # A stretched pin is every direction near a line: try many points of that line.
+        stretch, turn = (node.inputs[name].default_value for name in ("Stretch", "Angle"))
+        right = np.array((math.sin(azimuth), -math.cos(azimuth), 0.0))
+        along = math.cos(turn) * right + math.sin(turn) * np.cross(right, centre)
+        half = min(math.pi, size / 2.0 * (stretch - 1.0))
+        steps = np.linspace(-half, half, 201 if half > 0.0 else 1)
+        points = np.cos(steps)[:, None] * centre + np.sin(steps)[:, None] * along
+        angle = np.arccos((vectors @ points.T).max(axis=-1).clip(-1.0, 1.0))
+        shape = node.inputs["Shape"].default_value
+        if shape == "Ring":
+            angle = np.abs(angle - 0.8 * size / 2.0) / 0.2
+        elif shape != "Round":
+            # Longitude and latitude, with the line as the equator.
+            side = np.abs(np.degrees(np.arctan2(vectors @ along, vectors @ centre)))
+            past = np.radians((side - math.degrees(half)).clip(0.0, None))
+            high = np.abs(np.arcsin((vectors @ np.cross(along, centre)).clip(-1.0, 1.0)))
+            angle = np.maximum(past, high)
         step = ((size / 2.0 - angle) / (size / 2.0 * max(softness, 0.01))).clip(0.0, 1.0)
         colour = np.array(node.inputs["Light Colour"].default_value[:3])
         total += (step * step * (3.0 - 2.0 * step) * brightness)[..., None] * colour
     return total
+
+
+def check_older_pins() -> None:
+    """Pins from a build without Stretch keep their settings and look, and get Stretch."""
+    scene = reset()
+    rig, tab, _builder, _core = modules()
+    tab._studio_poll = lambda: False
+    rig.set_hdri(scene, image_from("Old HDRI", np.full((32, 64, 3), 0.1)))
+    world = scene.world
+    pin = rig.add_pin(scene, world)
+    pin.inputs["Size"].default_value = 1.0
+    pin.inputs["Brightness"].default_value = 3.0
+    before = render(scene, "older_before")
+    group = pin.node_tree
+    for name in ("Stretch", "Angle", "Shape"):
+        group.interface.remove(group.interface.items_tree[name])
+    assert "Stretch" not in pin.inputs and rig.pin_values(pin)["Stretch"] == 1.0
+    assert rig.thumbnail_with_pins(world) is not None
+    tab.follow_scene(scene)
+    assert pin.node_tree == group and not rig.update_pin_groups()
+    assert pin.inputs["Stretch"].default_value == 1.0 and pin.inputs["Angle"].default_value == 0.0
+    assert pin.inputs["Size"].default_value == 1.0 and pin.inputs["Brightness"].default_value == 3.0
+    assert pin.inputs["Shape"].default_value == "Round"
+    assert np.abs(render(scene, "older_after") - before).max() < 1.0e-3
+    print("ENVIRONMENT_OLDER_PINS_OK")
 
 
 def check_light_pins() -> None:
@@ -541,6 +583,16 @@ def check_light_pins() -> None:
     second.inputs["Azimuth"].default_value = -2.0
     second.inputs["Elevation"].default_value = -0.4
     second.inputs["Softness"].default_value = 0.0
+    second.inputs["Size"].default_value = 0.3
+    second.inputs["Stretch"].default_value = 7.0
+    second.inputs["Angle"].default_value = 0.6
+    second.inputs["Shape"].default_value = "Box"
+    assert bpy.ops.plinth.env_pin_duplicate() == {"FINISHED"}  # Copies the shape as well.
+    third = tab.active_pin(world)
+    assert abs(third.inputs["Stretch"].default_value - 7.0) < 1.0e-6
+    assert abs(third.inputs["Angle"].default_value - 0.6) < 1.0e-6
+    assert third.inputs["Shape"].default_value == "Box"
+    assert bpy.ops.plinth.env_pin_remove() == {"FINISHED"}
     # Pins stay when Contrast changes, and the HDRI is still found behind them.
     env.contrast = 1.0
     assert rig.hdri_image(world).name == "Pin HDRI"
@@ -565,12 +617,42 @@ def check_light_pins() -> None:
         error = float(np.abs(got - wanted).mean() / wanted.mean())
         assert error < 0.02, (turn, error)
     env.rotation = 0.0
+    core_env = rig.core
     # The preview draws them where they are: the pin's centre is brighter than without it.
     with_pins = rig.thumbnail_with_pins(world, pin)
     column = int((0.5 - 0.9 / (2.0 * math.pi)) * 256)
     row = int((0.5 + 0.5 / math.pi) * 128)
     gain = with_pins[row, column] - rig.thumbnail(rig.hdri_image(world))[row, column]
     assert gain[0] > 0.05, gain
+    # It shows the strip where the camera sees it, and a press on the strip grabs that pin.
+    pin.mute = True
+    second.inputs["Size"].default_value = 0.6
+    for shape in rig.core.PIN_SHAPES:
+        second.inputs["Shape"].default_value = shape
+        for stretch in (1.0, 3.0):
+            second.inputs["Stretch"].default_value = stretch
+            added = pin_radiance(world, vectors)
+            got = render(scene, f"pin_{shape}_{stretch}")[:, :, :3]
+            wanted = plain + added
+            error = float(np.abs(got - wanted).mean() / wanted.mean())
+            # A pixel is wide next to the soft edge of a ring, which the maths doesn't average.
+            assert error < 0.06, (shape, stretch, error)
+            drawn = rig.thumbnail_with_pins(world)[:, :, 0]
+            drawn = drawn - rig.thumbnail(rig.hdri_image(world))[:, :, 0]
+            seen = added[:, :, 0] > 0.5
+            wrong = ((drawn > 0.02) != seen).mean()
+            assert seen.sum() > 100 and wrong < 0.01, (shape, stretch, seen.sum(), wrong)
+    second.inputs["Size"].default_value = 0.3
+    second.inputs["Stretch"].default_value = 7.0
+    pin.mute = False
+    ends = []
+    for way in (-1.0, 1.0):
+        reach = way * 0.8  # The line is 0.9 long each way.
+        along = np.array(core_env.pin_axes(-2.0, -0.4, 0.6)[0])
+        point = np.cos(reach) * np.array(core_env.pin_direction(-2.0, -0.4))
+        ends.append(tuple(point + np.sin(reach) * along))
+    assert all(rig.pin_covers(second, end) and not rig.pin_covers(pin, end) for end in ends)
+    assert not rig.pin_covers(second, core_env.pin_direction(-2.0, 0.3))
     # Switched off, a pin does nothing; removed, the world is as it was.
     pin.mute = second.mute = True
     muted = render(scene, "pins_muted")[:, :, :3]
@@ -596,6 +678,346 @@ def check_light_pins() -> None:
     got = render(scene, "pins_then_hdri")[:, :, :3]
     assert scene.world == bare and np.abs(got - wanted).mean() / wanted.mean() < 0.02
     print("ENVIRONMENT_PINS_OK")
+
+
+def check_colour_environment() -> None:
+    """Colour and Gradient can take the HDRI's place: light, reflections, picture and pins."""
+    scene = reset()
+    rig, tab, builder, core = modules()
+    tab._studio_poll = lambda: True
+    ui = bpy.context.window_manager.plinth_ui
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Red HDRI", np.full((32, 64, 3), 0.5) * (1.0, 0.1, 0.1)))
+    world = scene.world
+    ui.environment_brightness = -1.0
+    red = render(scene, "env_red")[:, :, :3]
+    product = product_mask(scene)
+
+    # Removing the HDRI gives white: behind the product, on it and in the picture.
+    assert bpy.ops.plinth.env_remove_hdri() == {"FINISHED"}
+    assert rig.designed_lights(world) and not env.hdri_lights
+    assert env.background_mode == "COLOUR" and ui.environment_brightness == 0.0
+    white = render(scene, "env_white")[:, :, :3]
+    assert np.abs(white[0, 0] - 1.0).max() < 0.01, white[0, 0]
+    lit = white[product].mean(axis=0)
+    assert np.ptp(lit) < 0.01 and lit[1] > 0.5, lit
+    assert rig.thumbnail_with_pins(world)[:, :, :3].min() > 0.99
+    # The picture doesn't wait for a hidden HDRI, for example in a file that was just opened.
+    tab._forget_preview(rig.hdri_image(world))
+    tab.preview_icon_id(world)
+    assert world.name not in tab._PENDING
+
+    # Brightness belongs to the colour now; the HDRI keeps its own.
+    ui.environment_brightness = -2.0
+    dim = render(scene, "env_dim")[:, :, :3]
+    assert np.abs(dim[0, 0] - 0.25).max() < 0.01, dim[0, 0]
+    assert np.allclose(dim[product].mean(axis=0), lit / 4.0, atol=0.02)
+    ui.environment_brightness = -10.0
+
+    # A pin sits on top of the colour, in light and for the camera, and leaves again.
+    assert bpy.ops.plinth.env_pin_add() == {"FINISHED"}
+    tab.active_pin(world).inputs["Brightness"].default_value = 20.0
+    pinned = render(scene, "env_pin")[:, :, :3]
+    assert pinned[product].mean() > 0.1, pinned[product].mean()
+    env.background_mode = "GRADIENT"
+    env.background_mode = "COLOUR"
+    assert rig.designed_lights(world)
+    again = render(scene, "env_pin_again")[:, :, :3]
+    assert np.abs(again - pinned).max() < 1.0e-3
+    assert bpy.ops.plinth.env_pin_remove() == {"FINISHED"}
+    assert rig.designed_lights(world) and env.background_mode == "COLOUR"
+
+    # A gradient lights from its own top and bottom; the camera sees it over the frame.
+    ui.environment_brightness = 0.0
+    env.background_mode = "GRADIENT"
+    env.gradient_bottom = (0.0, 0.0, 1.0)
+    env.gradient_top = (1.0, 0.0, 0.0)
+    shown = render(scene, "env_gradient")[:, :, :3]
+    assert shown[0, 0, 2] > 0.9 and shown[-1, 0, 0] > 0.9, (shown[0, 0], shown[-1, 0])
+    rows = np.nonzero(product.any(axis=1))[0]
+    top = shown[rows[-1] - 2][product[rows[-1] - 2]].mean(axis=0)
+    assert top[0] > 2.0 * top[2], top  # The top of the box faces the red half.
+    picture = rig.thumbnail_with_pins(world)
+    assert picture[-1, 0, 0] > 0.98 and picture[0, 0, 2] > 0.98
+
+    # Ticked, the HDRI lights the product again and the camera keeps the gradient.
+    env.hdri_lights = True
+    assert env.background_mode == "GRADIENT" and not rig.designed_lights(world)
+    kept = render(scene, "env_kept")[:, :, :3]
+    assert np.abs(kept[0, 0] - shown[0, 0]).max() < 0.01
+    assert np.abs(kept[product] - red[product]).mean() < 0.005
+    env.hdri_lights = False
+    assert rig.designed_lights(world)
+
+    # Back to the HDRI: as it was. A new HDRI takes over from a colour too.
+    env.background_mode = "LIGHTING"
+    assert ui.environment_brightness == -1.0
+    assert np.abs(render(scene, "env_back")[:, :, :3] - red).max() < 1.0e-3
+    env.background_mode = "COLOUR"
+    rig.set_hdri(scene, image_from("Next HDRI", np.full((32, 64, 3), 0.5)))
+    assert env.background_mode == "LIGHTING" and not rig.designed_lights(world)
+
+    # A studio preset keeps its backdrop and HDRI light until a mode is picked.
+    scene.world = world = builder.ensure_preset_world(core.PRESETS[0])
+    assert env.background_mode in ("COLOUR", "GRADIENT") and env.hdri_lights
+    assert bpy.ops.plinth.env_remove_hdri() == {"FINISHED"}
+    assert rig.designed_lights(world) and env.background_mode == "COLOUR"
+    print("ENVIRONMENT_COLOUR_OK")
+
+
+def check_only_a_pin() -> None:
+    """A pin lights the product by itself, whatever the HDRI's Brightness is."""
+    scene = reset()
+    rig, tab, builder, _core = modules()
+    tab._studio_poll = lambda: True
+    ui = bpy.context.window_manager.plinth_ui
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Dark HDRI", np.full((32, 64, 3), 0.5)))
+    world = scene.world
+    env.hdri_lights = True
+    env.background_mode = "COLOUR"
+    env.background_colour = (0.0, 0.0, 0.0)
+    assert not [obj for obj in scene.objects if obj.type == "LIGHT"]
+
+    def product(name: str) -> float:
+        pixels = render(scene, name)[:, :, :3]
+        middle = SIZE // 4
+        return float(pixels[middle:-middle, middle:-middle].mean())
+
+    ui.environment_brightness = -10.0
+    assert product("pin_none") < 0.005
+    assert bpy.ops.plinth.env_pin_add() == {"FINISHED"}
+    pin = tab.active_pin(world)
+    pin.inputs["Brightness"].default_value = 20.0
+    dark = product("pin_dark_hdri")
+    assert dark > 0.1, dark
+    # Each setting of the pin changes the light on the product, not only the picture.
+    scene.cycles.samples = 64
+    pin.inputs["Shape"].default_value = "Box"
+    pin.inputs["Stretch"].default_value = 3.0
+
+    part = product_mask(scene)
+
+    def lit() -> np.ndarray:
+        return render(scene, "pin_setting")[:, :, :3][part]
+
+    start = lit()
+    noise_seed, scene.cycles.seed = scene.cycles.seed, 7
+    noise = float(np.abs(lit() - start).mean())
+    scene.cycles.seed = noise_seed
+    for name, value in (
+        ("Azimuth", pin.inputs["Azimuth"].default_value + 0.6),
+        ("Elevation", 0.1),
+        ("Size", 0.3),
+        ("Stretch", 1.0),
+        ("Angle", 1.4),
+        ("Shape", "Ring"),
+        ("Softness", 1.0),
+        ("Brightness", 5.0),
+        ("Light Colour", (1.0, 0.2, 0.1, 1.0)),
+    ):
+        socket = pin.inputs[name]
+        old = (
+            socket.default_value if isinstance(value, (str, float)) else tuple(socket.default_value)
+        )
+        socket.default_value = value
+        change = float(np.abs(lit() - start).mean())
+        socket.default_value = old
+        print("ENVIRONMENT_PIN_LIGHT", name, round(change, 4), "noise", round(noise, 4))
+        assert change > 2.0 * noise, (name, change, noise)
+    scene.cycles.samples = 16
+    pin.inputs["Shape"].default_value = "Round"
+    pin.inputs["Stretch"].default_value = 1.0
+    env.background_on = False
+    off = product("pin_hdri_off")
+    assert abs(off - dark) < 0.02, (off, dark)
+    pin.mute = True
+    assert product("pin_off") < 0.001
+    pin.mute = False
+
+    # A file from build v11 or older has the pins in the HDRI's own Background.
+    tree = world.node_tree
+    env.background_on = True
+    tab._studio_poll = lambda: False  # Or the Studio repairs it before the render.
+    background = rig.background_node(world)
+    source = background.inputs["Color"].links[0].from_socket
+    rig._remove_pin_background(world)
+    tree.links.new(source, pin.inputs["Color"])
+    tree.links.new(pin.outputs["Color"], background.inputs["Color"])
+    old = product("pin_old_file")
+    strength = background.inputs["Strength"].default_value
+    assert old < 0.1 * dark, (old, dark, strength)
+    tab._studio_poll = lambda: True
+    tab.follow_scene(scene)
+    assert background.inputs["Color"].links[0].from_socket == source
+    assert not pin.inputs["Color"].is_linked and rig.light_pins(world) == [pin]
+    fixed = product("pin_old_file_fixed")
+    assert abs(fixed - dark) < 0.02, (fixed, dark)
+    assert not rig.separate_pins(world)
+
+    # The camera sees pin and HDRI together again, and a preset's world works the same.
+    env.background_mode = "LIGHTING"
+    mix = tree.nodes[rig.CAMERA_MIX_NODE]
+    assert {mix.inputs[1].links[0].from_node, mix.inputs[2].links[0].from_node} == {
+        tree.nodes[rig.PIN_ADD_NODE]
+    }
+    scene.world = builder.ensure_preset_world(_core.PRESETS[0])
+    env.hdri_lights = True
+    ui.environment_brightness = -10.0
+    env.background_mode = "COLOUR"
+    env.background_colour = (0.0, 0.0, 0.0)
+    assert bpy.ops.plinth.env_pin_add() == {"FINISHED"}
+    tab.active_pin(scene.world).inputs["Brightness"].default_value = 20.0
+    preset = product("pin_preset")
+    assert preset > 0.1, preset
+    print("ENVIRONMENT_ONLY_A_PIN_OK")
+
+
+def check_live_thumbnail() -> None:
+    """Every HDRI and pin setting changes the picture and makes the tab redraw it."""
+    scene = reset()
+    rig, tab, _builder, _core = modules()
+    tab._studio_poll = lambda: True
+    ui = bpy.context.window_manager.plinth_ui
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Live HDRI", directions(256, 128) * 0.25 + 0.35))
+    world = scene.world
+    assert bpy.ops.plinth.env_pin_add() == {"FINISHED"}
+    pin = tab.active_pin(world)
+    pin.inputs["Azimuth"].default_value = 0.8
+    pin.inputs["Elevation"].default_value = 0.4
+    pin.inputs["Size"].default_value = 1.0
+    pin.inputs["Softness"].default_value = 0.3
+    pin.inputs["Brightness"].default_value = 10.0
+    pin.inputs["Light Colour"].default_value = (1.0, 0.6, 0.3, 1.0)
+
+    def snap() -> tuple[np.ndarray, tuple]:
+        pixels = rig.thumbnail_with_pins(world, pin, tab.get_brightness(world))
+        return pixels.copy(), tab._pins_shown(world)
+
+    def check(name: str, apply, revert) -> None:
+        before_pixels, before_shown = snap()
+        apply()
+        tab.build_preview(world)
+        after_pixels, after_shown = snap()
+        difference = float(np.abs(after_pixels[..., :3] - before_pixels[..., :3]).max())
+        assert difference > 0.01, (name, difference)
+        assert after_shown != before_shown, f"{name} did not change _pins_shown"
+        shown = tab._SHOWN.get(tab._preview_name(rig.hdri_image(world)))
+        assert shown == after_shown, f"{name} did not redraw the preview"
+        revert()
+
+    def set_input(name: str, value) -> None:
+        pin.inputs[name].default_value = value
+
+    check(
+        "HDRI Brightness",
+        lambda: setattr(ui, "environment_brightness", 1.0),
+        lambda: setattr(ui, "environment_brightness", 0.0),
+    )
+    check(
+        "Contrast",
+        lambda: setattr(env, "contrast", 2.0),
+        lambda: setattr(env, "contrast", 1.0),
+    )
+    check(
+        "Rotation",
+        lambda: setattr(env, "rotation", math.pi / 2.0),
+        lambda: setattr(env, "rotation", 0.0),
+    )
+    check(
+        "Light the scene",
+        lambda: setattr(env, "background_on", False),
+        lambda: setattr(env, "background_on", True),
+    )
+    check(
+        "Pin Azimuth",
+        lambda: set_input("Azimuth", 1.6),
+        lambda: set_input("Azimuth", 0.8),
+    )
+    check(
+        "Pin Elevation",
+        lambda: set_input("Elevation", -0.5),
+        lambda: set_input("Elevation", 0.4),
+    )
+    check("Pin Size", lambda: set_input("Size", 0.5), lambda: set_input("Size", 1.0))
+    check("Pin Stretch", lambda: set_input("Stretch", 2.0), lambda: set_input("Stretch", 1.0))
+    set_input("Stretch", 2.0)
+    check("Pin Angle", lambda: set_input("Angle", 1.0), lambda: set_input("Angle", 0.0))
+    set_input("Stretch", 1.0)
+    for shape in ("Box", "Ring"):
+        check(
+            f"Pin {shape}",
+            lambda shape=shape: set_input("Shape", shape),
+            lambda: set_input("Shape", "Round"),
+        )
+    check(
+        "Pin Softness",
+        lambda: set_input("Softness", 1.0),
+        lambda: set_input("Softness", 0.3),
+    )
+    check(
+        "Pin Brightness",
+        lambda: set_input("Brightness", 1.0),
+        lambda: set_input("Brightness", 10.0),
+    )
+    check(
+        "Pin Colour",
+        lambda: set_input("Light Colour", (0.2, 0.4, 1.0, 1.0)),
+        lambda: set_input("Light Colour", (1.0, 0.6, 0.3, 1.0)),
+    )
+    check(
+        "Pin on/off",
+        lambda: setattr(pin, "mute", True),
+        lambda: setattr(pin, "mute", False),
+    )
+    # The selected pin's outline has the theme's selection colour, not a white one.
+    chosen = np.array(bpy.context.preferences.themes[0].view_3d.object_selected[:3])
+    with_outline = rig.thumbnail_with_pins(world, pin)[:, :, :3]
+    without = rig.thumbnail_with_pins(world)[:, :, :3]
+    assert (np.abs(with_outline - chosen).max(axis=2) < 0.02).sum() > 50
+    assert (np.abs(without - chosen).max(axis=2) < 0.02).sum() == 0
+    # A dark HDRI looks dark and one brighter than white still shows its detail.
+    for value, low, high in ((0.05, 0.2, 0.3), (0.5, 0.68, 0.78), (8.0, 0.99, 1.0)):
+        image = image_from(f"Even {value}", np.full((64, 128, 3), value))
+        image.pack()
+        shown = rig.thumbnail(image)[:, :, :3]
+        assert low <= shown.min() and shown.max() <= high, (value, shown.min(), shown.max())
+    print("ENVIRONMENT_THUMBNAIL_OK")
+
+
+def check_picture_rotation() -> None:
+    """A quarter turn rolls the picture the same way as an equirectangular render."""
+    scene = reset()
+    rig, _tab, _builder, _core = modules()
+    env = bpy.context.window_manager.plinth_env
+    rig.set_hdri(scene, image_from("Turn HDRI", directions(256, 128) * 0.25 + 0.35))
+    world = scene.world
+    for obj in [obj for obj in scene.objects if obj.type == "MESH"]:
+        bpy.data.objects.remove(obj)
+    camera = scene.camera
+    camera.data.type = "PANO"
+    camera.data.panorama_type = "EQUIRECTANGULAR"
+    scene.render.resolution_x, scene.render.resolution_y = 256, 128
+    camera.location = (0.0, 0.0, 0.0)
+    camera.rotation_euler = (math.pi / 2.0, 0.0, -math.pi / 2.0)  # Centre looks along +X.
+
+    def roll_sign(before: np.ndarray, after: np.ndarray, name: str) -> int:
+        quarter = before.shape[1] // 4
+        plus = float(np.abs(after - np.roll(before, quarter, axis=1)).mean())
+        minus = float(np.abs(after - np.roll(before, -quarter, axis=1)).mean())
+        assert min(plus, minus) < 0.5 * float(np.abs(after - before).mean()), (name, plus, minus)
+        return 1 if plus < minus else -1
+
+    env.rotation = 0.0
+    flat = rig.thumbnail_with_pins(world, None, 0.0)[..., :3]
+    plain = render(scene, "turn_0")[..., :3]
+    env.rotation = math.pi / 2.0
+    turned_flat = rig.thumbnail_with_pins(world, None, 0.0)[..., :3]
+    turned = render(scene, "turn_90")[..., :3]
+    assert roll_sign(plain, turned, "render") == roll_sign(flat, turned_flat, "picture")
+    env.rotation = 0.0
+    print("ENVIRONMENT_PICTURE_OK")
 
 
 def check_studio_defaults_keep_preset_world() -> None:
@@ -643,6 +1065,11 @@ check_ground_from_below()
 check_worlds_and_preview()
 check_lock()
 check_light_pins()
+check_older_pins()
+check_colour_environment()
+check_only_a_pin()
+check_live_thumbnail()
+check_picture_rotation()
 check_studio_defaults_keep_preset_world()
 save_fixture()
 print("ENVIRONMENT_PROBE_OK")

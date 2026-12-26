@@ -34,6 +34,7 @@ from mathutils import Euler, Vector
 from ..core import environment as core
 from ..core import lighting as lighting_core
 from . import lighting_builder as builder
+from . import surround
 
 BACKGROUND_NODE = "Backdrop Background"
 HDRI_NODE = "Backdrop HDRI"
@@ -43,6 +44,7 @@ DESIGNED_NODE = "Designed Backdrop"
 GRADIENT_NODE = "Backdrop Gradient"
 CAMERA_MIX_NODE = "Camera Backdrop Mix"
 CAMERA_RAY_NODE = "Camera Ray"
+GRADIENT_HEIGHT_NODE = "Backdrop Gradient Height"
 BACKPLATE_NODE = "Plinth Backplate"
 BACKPLATE_IMAGE_NODE = "Plinth Backplate Image"
 BACKPLATE_FIT_NODE = "Plinth Backplate Fit"
@@ -51,6 +53,8 @@ FLATTEN_NODE = "Plinth Flatten Ground"
 CONTRAST_GROUP = "Plinth Contrast"
 FLATTEN_GROUP = "Plinth Flatten Ground"
 PIN_GROUP = "Plinth Light Pin"
+PIN_BACKGROUND_NODE = "Plinth Pin Light"
+PIN_ADD_NODE = "Plinth Add Pin Light"
 PIN_LIGHT_COLOUR = "Light Colour"
 
 DEFAULT_HDRI = "studio.exr"
@@ -144,6 +148,9 @@ def _new(tree: Any, idname: str, name: str, location: tuple[float, float]) -> An
 
 _SAMPLES: dict[tuple, tuple[np.ndarray, np.ndarray] | None] = {}
 _THUMBS: dict[tuple, np.ndarray | None] = {}
+# Linear thumbnail (already divided by the 98 % exposure), so the settings redraw
+# without reading the image's pixels again.
+_THUMBS_LINEAR: dict[tuple, np.ndarray | None] = {}
 # What the thumbnail was divided by, so pins are drawn at the same exposure.
 _THUMB_EXPOSURE: dict[tuple, float] = {}
 _MAX_SAMPLES = 200_000
@@ -156,7 +163,7 @@ def image_key(image: Any) -> tuple:
 
 def forget_image(image: Any) -> None:
     """Drop cached samples (the file was reloaded)."""
-    for cache in (_SAMPLES, _THUMBS):
+    for cache in (_SAMPLES, _THUMBS, _THUMBS_LINEAR):
         cache.pop(image_key(image), None)
 
 
@@ -165,7 +172,7 @@ def _analyse(image: Any) -> None:
     width, height = image.size
     channels = int(image.channels)
     if width * height <= 0 or len(image.pixels) != width * height * channels:
-        _SAMPLES[key] = _THUMBS[key] = None
+        _SAMPLES[key] = _THUMBS[key] = _THUMBS_LINEAR[key] = None
         return
     buffer = np.empty(width * height * channels, dtype=np.float32)
     image.pixels.foreach_get(buffer)
@@ -175,15 +182,21 @@ def _analyse(image: Any) -> None:
     pixels = pixels[:, :, :3]
 
     # Thumbnail: nearest rows and columns, exposed so the brightest 2 % just clip.
+    # Never brightened: a dark HDRI has to look dark, like the light it gives.
     rows = (np.arange(THUMB_SIZE[1]) + 0.5) * height / THUMB_SIZE[1]
     cols = (np.arange(THUMB_SIZE[0]) + 0.5) * width / THUMB_SIZE[0]
     small = np.nan_to_num(pixels[rows.astype(int)][:, cols.astype(int)]).clip(0.0)
     if image.is_float:
-        _THUMB_EXPOSURE[key] = max(float(np.quantile(small.max(axis=2), 0.98)), 1.0e-6)
-        small = small / _THUMB_EXPOSURE[key]
-        small = small.clip(0.0, 1.0) ** (1.0 / 2.2)
+        exposure = max(float(np.quantile(small.max(axis=2), 0.98)), 1.0)
+        linear = small / exposure
+    else:
+        # A display-encoded picture (a PNG) is converted, so the same sums hold.
+        exposure = 1.0
+        linear = small**2.2
+    _THUMB_EXPOSURE[key] = exposure
+    _THUMBS_LINEAR[key] = linear.astype(np.float32)
     thumb = np.ones((THUMB_SIZE[1], THUMB_SIZE[0], 4), dtype=np.float32)
-    thumb[:, :, :3] = small
+    thumb[:, :, :3] = linear.clip(0.0, 1.0) ** (1.0 / 2.2)
     _THUMBS[key] = thumb
 
     # Samples: every very bright pixel (a sun is a handful of them) plus an even stride of
@@ -216,48 +229,144 @@ def thumbnail(image: Any) -> np.ndarray | None:
     return _THUMBS[image_key(image)]
 
 
-def thumbnail_with_pins(world: Any, active: Any = None) -> np.ndarray | None:
-    """The HDRI thumbnail with the light pins drawn in and a ring around the active one."""
+def _linear_thumbnail(image: Any) -> np.ndarray | None:
+    """The cached linear thumbnail (divided by the 98 % exposure), bottom row first."""
+    if not thumbnail_ready(image):
+        _analyse(image)
+    return _THUMBS_LINEAR[image_key(image)]
+
+
+def _roll_columns(pixels: np.ndarray, shift: float) -> np.ndarray:
+    """Move the columns right by ``shift`` pixels, interpolating and wrapping."""
+    width = pixels.shape[1]
+    shift = shift % width
+    if shift == 0.0:
+        return pixels
+    source = (np.arange(width) - shift) % width
+    low = np.floor(source).astype(int)
+    high = (low + 1) % width
+    frac = (source - low).astype(np.float32)[None, :, None]
+    return pixels[:, low] * (1.0 - frac) + pixels[:, high] * frac
+
+
+def contrast_gain(world: Any) -> float:
+    """The Gain input of the ``Plinth Contrast`` node (1 when the world has none)."""
+    node = _node(world, CONTRAST_NODE, "ShaderNodeGroup")
+    return float(node.inputs["Gain"].default_value) if node is not None else 1.0
+
+
+def lighting_on(world: Any) -> bool:
+    """Whether the HDRI still lights the scene (Background Strength above zero)."""
+    node = background_node(world)
+    return node is None or float(node.inputs["Strength"].default_value) > 1.0e-5
+
+
+def designed_lights(world: Any) -> bool:
+    """Whether the colour or gradient surrounds and lights the product, not the HDRI."""
+    if _camera_mix(world) is None:
+        return False
+    node = light_node(world)
+    return node is not None and node.name == DESIGNED_NODE
+
+
+def _designed_picture(world: Any) -> np.ndarray:
+    """The colour or gradient that lights the product, by height (linear, 1 x 1 or rows x 1)."""
+    if background_mode(world) != core.MODE_GRADIENT:
+        return np.array(background_colour(world), dtype=np.float32)[None, None, :]
+    ramp = _node(world, GRADIENT_NODE, "ShaderNodeValToRGB").color_ramp
+    height = THUMB_SIZE[1]
+    up = np.sin(np.pi * ((np.arange(height) + 0.5) / height - 0.5))
+    rows = [tuple(ramp.evaluate(0.5 + 0.5 * float(value)))[:3] for value in up]
+    return np.array(rows, dtype=np.float32)[:, None, :]
+
+
+def base_look(world: Any) -> tuple:
+    """What lights the product besides the pins when that is not the HDRI, to compare."""
+    if designed_lights(world):
+        return tuple(_designed_picture(world).ravel().tolist())
+    return tuple(_pins_base_colour(world)) if hdri_image(world) is None else ()
+
+
+def thumbnail_with_pins(
+    world: Any, active: Any = None, brightness: float = 0.0
+) -> np.ndarray | None:
+    """The HDRI picture as the product sees it, with all settings and the light pins.
+
+    ``brightness`` is the tab's Brightness in EV. Pins are blended in display space, so
+    Softness, Brightness and Colour show, and they do not get the HDRI Brightness.
+    """
     image = hdri_image(world)
     width, height = THUMB_SIZE
-    exposure = 1.0
-    if image is not None:
-        base = thumbnail(image)
-        if base is None:
+    designed = designed_lights(world)
+    if designed:
+        look = (_designed_picture(world) * 2.0 ** float(brightness)).clip(0.0, 1.0)
+        picture = np.broadcast_to(look ** (1.0 / 2.2), (height, width, 3)).astype(np.float32)
+    elif image is not None:
+        linear = _linear_thumbnail(image)
+        if linear is None:
             return None
         exposure = _THUMB_EXPOSURE.get(image_key(image), 1.0)
+        adjusted = (
+            (linear * exposure) ** contrast(world)
+            * contrast_gain(world)
+            * (2.0 ** float(brightness))
+            / exposure
+        )
+        picture = adjusted.clip(0.0, 1.0) ** (1.0 / 2.2)
     else:
-        base = np.ones((height, width, 4), dtype=np.float32)
-        base[:, :, :3] = _pins_base_colour(world).clip(0.0, 1.0) ** (1.0 / 2.2)
+        colour = _pins_base_colour(world).clip(0.0, 1.0) ** (1.0 / 2.2)
+        picture = np.broadcast_to(colour, (height, width, 3)).astype(np.float32).copy()
+    rotation = 0.0
+    mapping = mapping_node(world)
+    if mapping is not None:
+        rotation = float(mapping.inputs["Rotation"].default_value[2])
+    picture = _roll_columns(picture, rotation / (2.0 * np.pi) * width)
+    if not designed and not lighting_on(world):
+        picture = picture * 0.25
     pins = light_pins(world)
-    if not pins:
-        return base
-    azimuth = -2.0 * np.pi * ((np.arange(width) + 0.5) / width - 0.5)
-    elevation = np.pi * ((np.arange(height) + 0.5) / height - 0.5)[:, None]
-    result = base.copy()
-    light = base[:, :, :3] ** 2.2
-    ring = np.zeros((height, width), dtype=bool)
-    for node in pins:
-        values = {name: node.inputs[name].default_value for name in PIN_FLOATS}
-        across = np.cos(elevation) * np.cos(values["Elevation"])
-        cosine = across * np.cos(azimuth - values["Azimuth"])
-        cosine = cosine + np.sin(elevation) * np.sin(values["Elevation"])
-        angle = np.arccos(cosine.clip(-1.0, 1.0))
-        outer = values["Size"] / 2.0
-        if node == active:
-            ring = np.abs(angle - outer) < np.pi / height
-        if node.mute:
-            continue
-        edge = outer * max(values["Softness"], core.PIN_MIN_SOFTNESS)
-        mask = ((outer - angle) / edge).clip(0.0, 1.0)
-        mask = mask * mask * (3.0 - 2.0 * mask) * values["Brightness"] / exposure
-        colour = np.array(node.inputs[PIN_LIGHT_COLOUR].default_value[:3], dtype=np.float32)
-        light = light + mask[:, :, None] * colour
-    result[:, :, :3] = light.clip(0.0, 1.0) ** (1.0 / 2.2)
-    # The ring stays visible on bright and dark parts of the picture.
-    dark = result[:, :, :3].mean(axis=2) < 0.5
-    result[ring & dark, :3] = 1.0
-    result[ring & ~dark, :3] = 0.0
+    outline = np.zeros((height, width), dtype=np.float32)
+    if pins:
+        azimuth = -2.0 * np.pi * ((np.arange(width) + 0.5) / width - 0.5)
+        elevation = np.pi * ((np.arange(height) + 0.5) / height - 0.5)[:, None]
+        for node in pins:
+            values = pin_values(node)
+            # The picture shows world azimuths: a pin sits at its azimuth - rotation.
+            pin_azimuth = core.wrap_angle(values["Azimuth"] - rotation)
+            flat = np.cos(elevation)
+            rays = np.stack(
+                np.broadcast_arrays(
+                    flat * np.cos(azimuth), flat * np.sin(azimuth), np.sin(elevation)
+                ),
+                axis=2,
+            )
+            shape = pin_shape(node)
+            angle = _pin_distance(rays, values, shape, pin_azimuth)
+            outer = values["Size"] / 2.0
+            if node == active:
+                # Just outside the light, two pixels wide with smooth edges.
+                pixels = (angle - outer) * height / np.pi
+                outline = (1.5 - np.abs(pixels - 1.0)).clip(0.0, 1.0).astype(np.float32)
+            if node.mute:
+                continue
+            if shape == core.PIN_SHAPE_RING:
+                angle = np.abs(angle - core.PIN_RING_MIDDLE * outer) / core.PIN_RING_HALF_WIDTH
+            edge = outer * max(values["Softness"], core.PIN_MIN_SOFTNESS)
+            mask = ((outer - angle) / edge).clip(0.0, 1.0)
+            mask = mask * mask * (3.0 - 2.0 * mask)
+            strength = float(values["Brightness"])
+            alpha = (mask * strength / (strength + 3.0)).astype(np.float32)[:, :, None]
+            colour = np.array(node.inputs[PIN_LIGHT_COLOUR].default_value[:3], dtype=np.float32)
+            display = colour.clip(0.0, 1.0) ** (1.0 / 2.2)
+            picture = picture * (1.0 - alpha) + display[None, None, :] * alpha
+    result = np.ones((height, width, 4), dtype=np.float32)
+    result[:, :, :3] = picture.clip(0.0, 1.0)
+    if outline.any():
+        # A white or black outline would look like part of the light.
+        colour = np.array(
+            surround.selection_colour() or lighting_core.SHADER_WHITE[:3], dtype=np.float32
+        )
+        alpha = outline[:, :, None]
+        result[:, :, :3] = result[:, :, :3] * (1.0 - alpha) + colour * alpha
     return result
 
 
@@ -356,18 +465,98 @@ def ensure_mapping(world: Any) -> Any:
 # ---------------------------------------------------------------------------
 # Light pins
 
-PIN_FLOATS = ("Azimuth", "Elevation", "Size", "Softness", "Brightness")
+PIN_SHAPE = "Shape"
+PIN_FLOATS = ("Azimuth", "Elevation", "Size", "Stretch", "Angle", "Softness", "Brightness")
+# What a pin from a build without these inputs does.
+_PIN_MISSING = {"Stretch": core.PIN_ROUND, "Angle": 0.0}
+
+
+def pin_values(node: Any) -> dict[str, float]:
+    """The number settings of a pin node."""
+    values = {}
+    for name in PIN_FLOATS:
+        socket = node.inputs.get(name)
+        values[name] = float(socket.default_value) if socket else _PIN_MISSING.get(name, 0.0)
+    return values
+
+
+def pin_shape(node: Any) -> str:
+    socket = node.inputs.get(PIN_SHAPE)
+    shape = socket.default_value if socket is not None else ""
+    return shape if shape in core.PIN_SHAPES else core.PIN_SHAPE_ROUND
+
+
+def _pin_distance(
+    rays: np.ndarray, values: dict[str, float], shape: str, azimuth: float
+) -> np.ndarray:
+    """How far each unit direction is from the pin's middle, as the shape measures it: the
+    pin is everything up to half its Size. The hole of a ring counts as the ring."""
+    centre = np.array(core.pin_direction(azimuth, values["Elevation"]))
+    along, across = core.pin_axes(azimuth, values["Elevation"], values["Angle"])
+    half = core.pin_half_line(values["Size"], values["Stretch"])
+    forward = rays @ centre
+    side = np.abs(rays @ np.array(along))
+    to_end = np.arccos((side * np.sin(half) + forward * np.cos(half)).clip(-1.0, 1.0))
+    to_line = np.arcsin(np.abs(rays @ np.array(across)).clip(0.0, 1.0))
+    way = np.arctan2(side, forward)
+    if shape == core.PIN_SHAPE_BOX:
+        return np.maximum(way - half, to_line)
+    return np.where(way < half, to_line, to_end)
+
+
+def pin_covers(node: Any, direction: tuple[float, float, float]) -> bool:
+    """Whether the pin's light reaches the unit ``direction`` (in the HDRI's own space)."""
+    values = pin_values(node)
+    distance = _pin_distance(np.array(direction), values, pin_shape(node), values["Azimuth"])
+    return float(distance) <= values["Size"] / 2.0
+
+
+def _is_pin_group(group: Any) -> bool:
+    # Appending from another file can add a number: "Plinth Light Pin.001".
+    return group.name == PIN_GROUP or group.name.rpartition(".")[0] == PIN_GROUP
+
+
+def update_pin_groups() -> bool:
+    """Give the pins of files from build v15 or older Shape, Stretch and Angle; they stay round."""
+    changed = False
+    for group in bpy.data.node_groups:
+        if _is_pin_group(group) and group.library is None:
+            if PIN_SHAPE not in group.interface.items_tree:
+                _build_pin_group(group)
+                changed = True
+                for world in bpy.data.worlds:
+                    for node in light_pins(world):
+                        if node.node_tree == group:  # New inputs start at zero.
+                            node.inputs[PIN_SHAPE].default_value = core.PIN_SHAPE_ROUND
+                            for name, value in _PIN_MISSING.items():
+                                node.inputs[name].default_value = value
+    return changed
 
 
 def _pin_group() -> Any:
-    """Adds a round, soft-edged light around one direction to the incoming colour."""
+    update_pin_groups()
     group = bpy.data.node_groups.get(PIN_GROUP)
-    if group is not None:
-        return group
-    group = bpy.data.node_groups.new(PIN_GROUP, "ShaderNodeTree")
+    if group is None:
+        group = bpy.data.node_groups.new(PIN_GROUP, "ShaderNodeTree")
+        _build_pin_group(group)
+    return group
+
+
+def _build_pin_group(group: Any) -> None:
+    """Adds a soft-edged light around one direction to the incoming colour: a round, box
+    or ring shape that can be stretched into a strip. Existing inputs keep their values."""
     face, links = group.interface, group.links
-    face.new_socket("Color", in_out="INPUT", socket_type="NodeSocketColor")
-    face.new_socket("Vector", in_out="INPUT", socket_type="NodeSocketVector")
+    existing = {
+        item.name
+        for item in face.items_tree
+        if item.item_type == "SOCKET" and item.in_out == "INPUT"
+    }
+    group.nodes.clear()
+    if not existing:
+        face.new_socket("Color", in_out="INPUT", socket_type="NodeSocketColor")
+        face.new_socket("Vector", in_out="INPUT", socket_type="NodeSocketVector")
+    if PIN_SHAPE not in existing:
+        face.new_socket(PIN_SHAPE, in_out="INPUT", socket_type="NodeSocketMenu")
     half = math.pi / 2.0
     for name, subtype, default, low, high, tip in (
         ("Azimuth", "ANGLE", 0.0, -math.pi, math.pi, "Where the light is around the product"),
@@ -380,19 +569,31 @@ def _pin_group() -> Any:
             core.PIN_MAX_SIZE,
             "How wide the light is, seen from the product",
         ),
+        (
+            "Stretch",
+            "NONE",
+            core.PIN_ROUND,
+            core.PIN_ROUND,
+            core.PIN_MAX_STRETCH,
+            "How many times longer than wide the light is; 1 is round",
+        ),
+        ("Angle", "ANGLE", 0.0, -math.pi, math.pi, "Turns a stretched light; 0 lies flat"),
         ("Softness", "FACTOR", core.PIN_SOFTNESS, 0.0, 1.0, "How much the edge fades out"),
         ("Brightness", "NONE", core.PIN_BRIGHTNESS, 0.0, 1.0e6, "How bright the light is"),
     ):
+        if name in existing:
+            continue
         socket = face.new_socket(name, in_out="INPUT", socket_type="NodeSocketFloat")
         socket.subtype = subtype
         socket.default_value = default
         socket.min_value = low
         socket.max_value = high
         socket.description = tip
-    socket = face.new_socket(PIN_LIGHT_COLOUR, in_out="INPUT", socket_type="NodeSocketColor")
-    socket.default_value = lighting_core.SHADER_WHITE
-    socket.description = "Colour of the light"
-    face.new_socket("Color", in_out="OUTPUT", socket_type="NodeSocketColor")
+    if not existing:
+        socket = face.new_socket(PIN_LIGHT_COLOUR, in_out="INPUT", socket_type="NodeSocketColor")
+        socket.default_value = lighting_core.SHADER_WHITE
+        socket.description = "Colour of the light"
+        face.new_socket("Color", in_out="OUTPUT", socket_type="NodeSocketColor")
     column = 0
 
     def add(idname: str, name: str, operation: str = "", *inputs: Any) -> Any:
@@ -413,15 +614,75 @@ def _pin_group() -> Any:
 
     source = add("NodeGroupInput", "Input").outputs
     flat = scalar("Flat", "COSINE", source["Elevation"])
-    x = scalar("X", "MULTIPLY", flat, scalar("Cos", "COSINE", source["Azimuth"]))
-    y = scalar("Y", "MULTIPLY", flat, scalar("Sin", "SINE", source["Azimuth"]))
+    cos = scalar("Cos", "COSINE", source["Azimuth"])
+    sin = scalar("Sin", "SINE", source["Azimuth"])
+    x = scalar("X", "MULTIPLY", flat, cos)
+    y = scalar("Y", "MULTIPLY", flat, sin)
     z = scalar("Z", "SINE", source["Elevation"])
     centre = add("ShaderNodeCombineXYZ", "Pin Direction", "", x, y, z).outputs["Vector"]
     ray = add("ShaderNodeVectorMath", "Ray", "NORMALIZE", source["Vector"]).outputs["Vector"]
-    cosine = add("ShaderNodeVectorMath", "Cosine", "DOT_PRODUCT", ray, centre).outputs["Value"]
-    cosine = scalar("At most 1", "MINIMUM", scalar("At least -1", "MAXIMUM", cosine, -1.0), 1.0)
-    angle = scalar("Angle from Pin", "ARCCOSINE", cosine)
     outer = scalar("Radius", "MULTIPLY", source["Size"], 0.5)
+
+    def dot(name: str, direction: Any) -> Any:
+        return add("ShaderNodeVectorMath", name, "DOT_PRODUCT", ray, direction).outputs["Value"]
+
+    # The pin's own flat direction (to the right in the picture) and up, then turned by Angle.
+    right = add(
+        "ShaderNodeCombineXYZ", "Right", "", sin, scalar("-Cos", "MULTIPLY", cos, -1.0), 0.0
+    ).outputs["Vector"]
+    up = add("ShaderNodeVectorMath", "Up", "CROSS_PRODUCT", right, centre).outputs["Vector"]
+    turn_cos = scalar("Turn Cos", "COSINE", source["Angle"])
+    turn_sin = scalar("Turn Sin", "SINE", source["Angle"])
+    to_right, to_up, forward = dot("To Right", right), dot("To Up", up), dot("Forward", centre)
+    along = scalar(
+        "Along",
+        "ADD",
+        scalar("Along Right", "MULTIPLY", to_right, turn_cos),
+        scalar("Along Up", "MULTIPLY", to_up, turn_sin),
+    )
+    across = scalar(
+        "Across",
+        "SUBTRACT",
+        scalar("Across Up", "MULTIPLY", to_up, turn_cos),
+        scalar("Across Right", "MULTIPLY", to_right, turn_sin),
+    )
+    # A line of this half length through the centre; the light is everything near it.
+    longer = scalar("Extra Length", "SUBTRACT", source["Stretch"], core.PIN_ROUND)
+    longer = scalar("Never Shorter", "MAXIMUM", longer, 0.0)
+    line = scalar("Half Line", "MINIMUM", scalar("Line", "MULTIPLY", outer, longer), math.pi)
+    side = scalar("Side", "ABSOLUTE", along)
+    cosine = scalar(
+        "End Cosine",
+        "ADD",
+        scalar("End Side", "MULTIPLY", side, scalar("Line Sin", "SINE", line)),
+        scalar("End Forward", "MULTIPLY", forward, scalar("Line Cos", "COSINE", line)),
+    )
+    cosine = scalar("At most 1", "MINIMUM", scalar("At least -1", "MAXIMUM", cosine, -1.0), 1.0)
+    to_end = scalar("Angle from End", "ARCCOSINE", cosine)
+    sine = scalar("Line Sine", "MINIMUM", scalar("Off Line", "ABSOLUTE", across), 1.0)
+    to_line = scalar("Angle from Line", "ARCSINE", sine)
+    way = scalar("Way", "ARCTAN2", side, forward)
+    beside = scalar("Beside Line", "LESS_THAN", way, line)
+    pick = add("ShaderNodeMix", "Nearest")
+    pick.data_type = "FLOAT"
+    for name, value in (("Factor", beside), ("A", to_end), ("B", to_line)):
+        links.new(value, pick.inputs[name])
+    round_angle = pick.outputs["Result"]
+    box = scalar("Box", "MAXIMUM", scalar("Past Line", "SUBTRACT", way, line), to_line)
+    band = scalar("Ring Middle", "MULTIPLY", outer, core.PIN_RING_MIDDLE)
+    band = scalar("Off Ring", "ABSOLUTE", scalar("From Ring", "SUBTRACT", round_angle, band))
+    ring = scalar("Ring", "DIVIDE", band, core.PIN_RING_HALF_WIDTH)
+    shapes = add("GeometryNodeMenuSwitch", "Shape")
+    shapes.data_type = "FLOAT"
+    shapes.enum_items.clear()
+    for name in core.PIN_SHAPES:
+        shapes.enum_items.new(name)
+    links.new(source[PIN_SHAPE], shapes.inputs["Menu"])
+    for name, value in zip(core.PIN_SHAPES, (round_angle, box, ring), strict=True):
+        links.new(value, shapes.inputs[name])
+    face.items_tree[PIN_SHAPE].default_value = core.PIN_SHAPE_ROUND
+    face.items_tree[PIN_SHAPE].description = "Outline of the light"
+    angle = shapes.outputs["Output"]
     soft = scalar("Softness at least", "MAXIMUM", source["Softness"], core.PIN_MIN_SOFTNESS)
     inner = scalar("Hard Radius", "MULTIPLY", outer, scalar("Hard Part", "SUBTRACT", 1.0, soft))
     edge = add("ShaderNodeMapRange", "Edge")
@@ -436,14 +697,12 @@ def _pin_group() -> Any:
     total = add("ShaderNodeVectorMath", "Add", "ADD", source["Color"], light.outputs["Vector"])
     sink = add("NodeGroupOutput", "Output")
     links.new(total.outputs["Vector"], sink.inputs["Color"])
-    return group
 
 
 def is_pin(node: Any) -> bool:
     if node is None or node.bl_idname != "ShaderNodeGroup" or node.node_tree is None:
         return False
-    # Appending from another file can add a number: "Plinth Light Pin.001".
-    return node.node_tree.name.rpartition(".")[0] == PIN_GROUP or node.node_tree.name == PIN_GROUP
+    return _is_pin_group(node.node_tree)
 
 
 def light_pins(world: Any) -> list[Any]:
@@ -452,12 +711,98 @@ def light_pins(world: Any) -> list[Any]:
     return [node for node in tree.nodes if is_pin(node)] if tree is not None else []
 
 
+def lighting_output(world: Any) -> Any:
+    """The shader socket with all the light of the environment: the HDRI plus the pins."""
+    node = _node(world, PIN_ADD_NODE, "ShaderNodeAddShader")
+    if node is not None:
+        return node.outputs["Shader"]
+    return light_node(world).outputs["Background"]
+
+
+def light_node(world: Any) -> Any:
+    """The Background node that lights the product besides the pins: the HDRI's, or the
+    colour or gradient that replaces it. Its Strength is the tab's Brightness."""
+    background = background_node(world)
+    if background is None:
+        return None
+    add = _node(world, PIN_ADD_NODE, "ShaderNodeAddShader")
+    mix = _camera_mix(world)
+    source = _source(add.inputs[0]) if add is not None else None
+    if add is None and mix is not None:
+        source = _source(mix.inputs[1])
+    return source if source is not None and source.name == DESIGNED_NODE else background
+
+
+def _ensure_pin_background(world: Any) -> Any:
+    """The Background node of the pins, added to the HDRI's.
+
+    Its Strength stays 1, so neither the HDRI's Brightness nor "Light the scene" dims them.
+    """
+    node = _node(world, PIN_BACKGROUND_NODE, "ShaderNodeBackground")
+    if node is not None:
+        return node
+    tree = world.node_tree
+    source = light_node(world).outputs["Background"]
+    targets = [link.to_socket for link in source.links]
+    node = _new(tree, "ShaderNodeBackground", PIN_BACKGROUND_NODE, (140.0, 340.0))
+    node.label = "Light pins"
+    node.inputs["Color"].default_value = lighting_core.SHADER_BLACK
+    node.inputs["Strength"].default_value = 1.0
+    add = _new(tree, "ShaderNodeAddShader", PIN_ADD_NODE, (260.0, 240.0))
+    add.label = "HDRI + light pins"
+    tree.links.new(source, add.inputs[0])
+    tree.links.new(node.outputs["Background"], add.inputs[1])
+    for socket in targets:
+        tree.links.new(add.outputs["Shader"], socket)
+    return node
+
+
+def _remove_pin_background(world: Any) -> None:
+    """Take the pins' Background out again and give its place back to the HDRI."""
+    tree = world.node_tree
+    add = _node(world, PIN_ADD_NODE, "ShaderNodeAddShader")
+    if add is not None:
+        source = light_node(world).outputs["Background"]
+        for link in list(add.outputs["Shader"].links):
+            tree.links.new(source, link.to_socket)
+        tree.nodes.remove(add)
+    node = _node(world, PIN_BACKGROUND_NODE, "ShaderNodeBackground")
+    if node is not None:
+        tree.nodes.remove(node)
+
+
+def separate_pins(world: Any) -> bool:
+    """Rewire a world from build v11 or older, where the HDRI's Brightness dimmed the pins.
+
+    True if it changed anything.
+    """
+    background = background_node(world)
+    if background is None or world.library is not None:
+        return False
+    colour = background.inputs["Color"]
+    last = first = _source(colour)
+    if not is_pin(last):
+        return False
+    adopt(world)
+    while is_pin(_source(first.inputs["Color"])):
+        first = _source(first.inputs["Color"])
+    tree = world.node_tree
+    base = first.inputs["Color"]
+    if base.is_linked:
+        tree.links.new(base.links[0].from_socket, colour)
+        tree.links.remove(base.links[0])
+    else:
+        tree.links.remove(colour.links[0])
+        colour.default_value = base.default_value
+    base.default_value = lighting_core.SHADER_BLACK
+    tree.links.new(last.outputs["Color"], _ensure_pin_background(world).inputs["Color"])
+    return True
+
+
 def _pins_base_colour(world: Any) -> np.ndarray:
     """The plain colour the pins are added to in a world without an HDRI."""
     background = background_node(world)
     socket = background.inputs["Color"] if background is not None else None
-    while socket is not None and socket.is_linked and is_pin(_source(socket)):
-        socket = _source(socket).inputs["Color"]
     if socket is None or socket.is_linked:
         return np.zeros(3, dtype=np.float32)
     return np.array(socket.default_value[:3], dtype=np.float32)
@@ -491,13 +836,15 @@ def add_pin(scene: Any, world: Any, copy_of: Any = None) -> Any:
     """Add a light pin at the end of the row, or a copy of ``copy_of``."""
     if not adopt(world):
         return None
+    separate_pins(world)
     tree = world.node_tree
     vector = _pin_vector(world)
     names = [pin.label for pin in light_pins(world)]
-    target = background_node(world).inputs["Color"]
+    target = _ensure_pin_background(world).inputs["Color"]
     node = tree.nodes.new("ShaderNodeGroup")
     node.node_tree = _pin_group()
     node.name = PIN_GROUP
+    node.inputs[PIN_SHAPE].default_value = core.PIN_SHAPE_ROUND
     node.label = core.next_pin_name(names)
     node.location = (-20.0 + 20.0 * len(names), 520.0 + 260.0 * len(names))
     if target.is_linked:
@@ -511,13 +858,15 @@ def add_pin(scene: Any, world: Any, copy_of: Any = None) -> Any:
         node.inputs["Azimuth"].default_value = azimuth
         node.inputs["Elevation"].default_value = elevation
     else:
-        for name in (*PIN_FLOATS, PIN_LIGHT_COLOUR):
-            node.inputs[name].default_value = copy_of.inputs[name].default_value
+        for name in (PIN_SHAPE, *PIN_FLOATS, PIN_LIGHT_COLOUR):
+            if name in copy_of.inputs:
+                node.inputs[name].default_value = copy_of.inputs[name].default_value
     return node
 
 
 def remove_pin(world: Any, node: Any) -> None:
     """Take one pin out of the row and join its neighbours."""
+    separate_pins(world)
     tree = world.node_tree
     source = node.inputs["Color"]
     for link in list(node.outputs["Color"].links):
@@ -528,6 +877,8 @@ def remove_pin(world: Any, node: Any) -> None:
             tree.links.remove(link)
             target.default_value = source.default_value
     tree.nodes.remove(node)
+    if not light_pins(world):
+        _remove_pin_background(world)
 
 
 # ---------------------------------------------------------------------------
@@ -544,14 +895,14 @@ def _ensure_camera_mix(world: Any) -> Any:
     if mix is not None or not adopt(world):
         return mix
     tree = world.node_tree
-    background = background_node(world)
-    targets = [link.to_socket for link in background.outputs["Background"].links]
+    source = lighting_output(world)
+    targets = [link.to_socket for link in source.links]
     mix = _new(tree, "ShaderNodeMixShader", CAMERA_MIX_NODE, (380.0, 0.0))
     mix.label = "Camera rays see the background"
     light_path = _new(tree, "ShaderNodeLightPath", CAMERA_RAY_NODE, (-360.0, -620.0))
     tree.links.new(light_path.outputs["Is Camera Ray"], mix.inputs["Fac"])
     for index in (1, 2):
-        tree.links.new(background.outputs["Background"], mix.inputs[index])
+        tree.links.new(source, mix.inputs[index])
     for socket in targets:
         tree.links.new(mix.outputs["Shader"], socket)
     return mix
@@ -570,36 +921,89 @@ def _ensure_designed(world: Any) -> Any:
 def background_mode(world: Any) -> str:
     mix = _camera_mix(world)
     source = _source(mix.inputs[2]) if mix is not None else None
-    name = source.name if source is not None else ""
-    if name == BACKPLATE_NODE:
+    if source is not None and source.name == BACKPLATE_NODE:
         return core.MODE_BACKPLATE
-    if source is not None and name == DESIGNED_NODE:
+    if designed_lights(world):
+        source = light_node(world)
+    if source is not None and source.name == DESIGNED_NODE:
         linked = source.inputs["Color"].is_linked
         return core.MODE_GRADIENT if linked else core.MODE_COLOUR
     return core.MODE_LIGHTING
 
 
-def set_background_mode(world: Any, mode: str) -> None:
+def set_background_mode(world: Any, mode: str, *, hdri_lights: bool = True) -> None:
+    """Choose what surrounds the product.
+
+    With ``hdri_lights`` off, Colour and Gradient take the HDRI's place: they light the
+    product and show in reflections, with the light pins on top. With it on, only the
+    camera sees them.
+    """
     mix = _ensure_camera_mix(world)
-    if mix is None or mode == background_mode(world):
+    if mix is None:
+        return
+    replaces = mode in (core.MODE_COLOUR, core.MODE_GRADIENT) and not hdri_lights
+    if mode == background_mode(world) and replaces == designed_lights(world):
         return
     tree = world.node_tree
-    if mode == core.MODE_LIGHTING:
-        source = background_node(world)
-    elif mode == core.MODE_BACKPLATE:
+    background = background_node(world)
+    source = None
+    if mode == core.MODE_BACKPLATE:
         source = _ensure_backplate(world)
-    else:
+    elif mode != core.MODE_LIGHTING:
         source = _ensure_designed(world)
-        colour = source.inputs["Color"]
-        if mode == core.MODE_GRADIENT:
-            tree.links.new(_ensure_gradient(world).outputs["Color"], colour)
-        elif colour.is_linked:
-            # Start from the colour the bottom of the gradient showed.
-            ends = _gradient_ends(world)
-            if ends is not None:
-                colour.default_value = ends[0].color
-            tree.links.remove(colour.links[0])
-    tree.links.new(source.outputs["Background"], mix.inputs[2])
+        _show_gradient(world, source, mode == core.MODE_GRADIENT)
+        if replaces != designed_lights(world):
+            source.inputs["Strength"].default_value = 1.0  # Shows the colour as picked.
+        if replaces and mode == core.MODE_GRADIENT:
+            _gradient_all_around(world)
+    light_source = source if replaces and source is not None else background
+    light = light_source.outputs["Background"]
+    add = _node(world, PIN_ADD_NODE, "ShaderNodeAddShader")
+    if add is not None:
+        tree.links.new(light, add.inputs[0])
+        light = add.outputs["Shader"]
+    tree.links.new(light, mix.inputs[1])
+    seen = light if replaces or source is None else source.outputs["Background"]
+    tree.links.new(seen, mix.inputs[2])
+
+
+def _show_gradient(world: Any, designed: Any, gradient: bool) -> None:
+    tree = world.node_tree
+    colour = designed.inputs["Color"]
+    if gradient:
+        tree.links.new(_ensure_gradient(world).outputs["Color"], colour)
+    elif colour.is_linked:
+        # Start from the colour the bottom of the gradient showed.
+        ends = _gradient_ends(world)
+        if ends is not None:
+            colour.default_value = ends[0].color
+        tree.links.remove(colour.links[0])
+
+
+def _gradient_all_around(world: Any) -> None:
+    """The camera keeps seeing the gradient over the frame; light and reflections get it
+    from straight down to straight up, so it does not depend on the camera."""
+    tree = world.node_tree
+    if tree.nodes.get(GRADIENT_HEIGHT_NODE) is not None:
+        return
+    fac = _node(world, GRADIENT_NODE, "ShaderNodeValToRGB").inputs["Fac"]
+    if not fac.is_linked:
+        return
+    height = _new(tree, "ShaderNodeMix", GRADIENT_HEIGHT_NODE, (-440.0, -480.0))
+    height.data_type = "FLOAT"
+    height.label = "Camera: frame height, light: direction"
+    coords = _new(tree, "ShaderNodeTexCoord", COORDS_NODE, (-900.0, 160.0))
+    separate = _new(tree, "ShaderNodeSeparateXYZ", "Backdrop Direction", (-800.0, -480.0))
+    half = _new(tree, "ShaderNodeMath", "Backdrop Direction Height", (-620.0, -480.0))
+    half.operation = "MULTIPLY_ADD"
+    half.inputs[1].default_value = half.inputs[2].default_value = 0.5
+    rays = _new(tree, "ShaderNodeLightPath", CAMERA_RAY_NODE, (-360.0, -620.0))
+    tree.links.new(coords.outputs["Generated"], separate.inputs["Vector"])
+    tree.links.new(separate.outputs["Z"], half.inputs[0])
+    tree.links.new(rays.outputs["Is Camera Ray"], height.inputs["Factor"])
+    tree.links.new(half.outputs["Value"], height.inputs["A"])
+    tree.links.new(fac.links[0].from_socket, height.inputs["B"])
+    tree.links.new(height.outputs["Result"], fac)
 
 
 def background_colour(world: Any) -> tuple[float, float, float]:
@@ -608,7 +1012,8 @@ def background_colour(world: Any) -> tuple[float, float, float]:
 
 
 def set_background_colour(world: Any, colour: Any) -> None:
-    set_background_mode(world, core.MODE_COLOUR)
+    if background_mode(world) != core.MODE_COLOUR:
+        set_background_mode(world, core.MODE_COLOUR)
     if background_mode(world) == core.MODE_COLOUR:
         _ensure_designed(world).inputs["Color"].default_value = (*tuple(colour)[:3], 1.0)
 
@@ -932,6 +1337,8 @@ def activate(scene: Any, world: Any) -> None:
         # Blender drops a world nothing uses when the file is saved.
         if other is not None and other.library is None:
             other.use_fake_user = True
+    if world is not None:
+        separate_pins(world)
     scene.world = world
     if world is None or world.library is not None or world.lightgroup:
         return
@@ -953,13 +1360,14 @@ def set_hdri(scene: Any, image: Any) -> Any:
         activate(scene, world)
         return world
     adopt(world)
+    separate_pins(world)
+    if designed_lights(world):
+        set_background_mode(world, core.MODE_LIGHTING)  # Or the new HDRI would do nothing.
     texture = hdri_node(world)
     if texture is None:
         tree = world.node_tree
         texture = _new(tree, "ShaderNodeTexEnvironment", HDRI_NODE, (-260.0, 140.0))
         target = background.inputs["Color"]
-        while target.is_linked and is_pin(_source(target)):
-            target = _source(target).inputs["Color"]
         tree.links.new(texture.outputs["Color"], target)
         mapping = mapping_node(world)  # Pins may have added it already.
         if mapping is not None:

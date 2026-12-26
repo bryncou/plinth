@@ -35,12 +35,32 @@ from . import lighting_builder as builder
 BACKDROP_NODE = rig.BACKGROUND_NODE
 MAPPING_NODE = rig.MAPPING_NODE
 HDRI_FILTER = "*.hdr;*.exr;*.png;*.jpg;*.jpeg;*.tif;*.tiff"
-PREVIEW_SCALE = 8.0
 
 _SYNCING = False
 
 PAGE_SETTINGS = "SETTINGS"
 PAGE_EDITOR = "EDITOR"
+
+# The invisible button grid over the picture. Blender does not keep an EnumProperty's
+# item strings alive, so the items live here for as long as the module does.
+PIN_GRID_STRIDE = 64
+PIN_GRID_COLUMNS = 32
+PIN_GRID_ROWS = 16
+PIN_GRID_ITEMS = [
+    (f"{column}_{row}", "", "Drag to move the light", row * PIN_GRID_STRIDE + column)
+    for row in range(PIN_GRID_ROWS)
+    for column in range(PIN_GRID_COLUMNS)
+]
+# Where the last press was and the size of the picture on screen (pixels and cells).
+# ``busy``: the panel is drawn without the grid, so Blender lets go of the pressed button.
+# ``done``: the drag is over, and the grid comes back after one drawing without it.
+_GRID: dict[str, Any] = {
+    "cell": (0, 0),
+    "size": (32, 16),
+    "width": 1.0,
+    "busy": False,
+    "done": False,
+}
 
 
 def _studio_poll() -> bool:
@@ -78,7 +98,7 @@ def is_backdrop_world(world: Any) -> bool:
 
 def backdrop_ev(world: Any) -> float | None:
     """Return the real Backdrop strength in EV (``log2(strength)``) or None."""
-    node = backdrop_node(world)
+    node = rig.light_node(world)
     if node is None:
         return None
     try:
@@ -100,12 +120,14 @@ def set_brightness(world: Any, ev: float) -> None:
     """Write Brightness (EV) to the real world Background Strength node."""
     if not rig.adopt(world):
         return
-    node = backdrop_node(world)
+    node = rig.light_node(world)
     value = max(-10.0, min(10.0, float(ev)))
     try:
         node.inputs["Strength"].default_value = lighting_core.backdrop_strength_from_ev(value)
     except Exception:  # noqa: BLE001
         return
+    if rig.designed_lights(world):
+        return  # The HDRI keeps its own Brightness.
     try:
         world[lighting_core.KEY_BACKDROP_EV] = float(value)
         world[lighting_core.KEY_BACKDROP_ON] = True
@@ -131,19 +153,29 @@ def _preview_name(image: Any) -> str:
 
 
 def _pins_shown(world: Any) -> tuple:
-    """Everything about the pins that the preview draws."""
+    """Everything that the preview draws: the HDRI settings and the pins."""
     active = active_pin(world)
     pins = tuple(
         (
             node == active,
             node.mute,
-            *(node.inputs[name].default_value for name in rig.PIN_FLOATS),
+            rig.pin_shape(node),
+            *rig.pin_values(node).values(),
             *node.inputs[rig.PIN_LIGHT_COLOUR].default_value,
         )
         for node in rig.light_pins(world)
     )
-    base = tuple(rig._pins_base_colour(world)) if environment_image(world) is None else ()
-    return (pins, base)
+    base = rig.base_look(world)
+    rotation = rotation_radians(world)
+    return (
+        get_brightness(world),
+        rig.contrast(world),
+        rig.contrast_gain(world),
+        rig.lighting_on(world),
+        0.0 if rotation is None else float(rotation),
+        pins,
+        base,
+    )
 
 
 def build_preview(world: Any) -> int:
@@ -154,7 +186,7 @@ def build_preview(world: Any) -> int:
     shown = _pins_shown(world)
     preview = _PREVIEWS.get(name)
     if preview is None or _SHOWN.get(name) != shown:
-        pixels = rig.thumbnail_with_pins(world, active_pin(world))
+        pixels = rig.thumbnail_with_pins(world, active_pin(world), get_brightness(world))
         if pixels is None:
             return 0
         if preview is None:
@@ -189,7 +221,8 @@ def preview_icon_id(world: Any) -> int:
     if world is None or _PREVIEWS is None:
         return 0
     image = environment_image(world)
-    if image is None or rig.thumbnail_ready(image):
+    # A colour or gradient that replaces the HDRI doesn't need the HDRI's pixels.
+    if image is None or rig.designed_lights(world) or rig.thumbnail_ready(image):
         return build_preview(world)
     if world.name not in _PENDING:
         _PENDING.add(world.name)
@@ -419,7 +452,23 @@ def _background_mode_get(self: Any) -> int:
 
 
 def _background_mode_set(self: Any, value: int) -> None:
-    rig.set_background_mode(_world(), _MODE_IDS[value])
+    world = _world()
+    if world is None or _MODE_IDS[value] == rig.background_mode(world):
+        return
+    keep = bool(world.get(env_core.KEY_HDRI_LIGHTS, False))
+    rig.set_background_mode(world, _MODE_IDS[value], hdri_lights=keep)
+
+
+def _hdri_lights_get(self: Any) -> bool:
+    return not rig.designed_lights(_world())
+
+
+def _hdri_lights_set(self: Any, value: bool) -> None:
+    world = _world()
+    if world is None:
+        return
+    world[env_core.KEY_HDRI_LIGHTS] = bool(value)
+    rig.set_background_mode(world, rig.background_mode(world), hdri_lights=bool(value))
 
 
 def _background_colour_get(self: Any) -> Any:
@@ -532,7 +581,8 @@ class PLINTH_PG_environment(bpy.types.PropertyGroup):
     )
     background_on: bpy.props.BoolProperty(  # type: ignore[valid-type]
         name="Light the scene",
-        description="The HDRI lights the scene and shows in reflections",
+        description="The HDRI lights the scene and shows in reflections. "
+        "Light pins have their own switch",
         get=_get_background_on,
         set=_set_background_on,
     )
@@ -566,10 +616,17 @@ class PLINTH_PG_environment(bpy.types.PropertyGroup):
     )
     background_mode: bpy.props.EnumProperty(  # type: ignore[valid-type]
         name="Background",
-        description="What the camera sees behind the product",
+        description="What surrounds the product",
         items=env_core.BACKGROUND_MODES,
         get=_background_mode_get,
         set=_background_mode_set,
+    )
+    hdri_lights: bpy.props.BoolProperty(  # type: ignore[valid-type]
+        name="Light with the HDRI",
+        description="Only the camera sees the colour or gradient; the hidden HDRI lights the "
+        "product and shows in reflections",
+        get=_hdri_lights_get,
+        set=_hdri_lights_set,
     )
     background_colour: _colour_property(  # type: ignore[valid-type]
         "Colour", "Background colour", _background_colour_get, _background_colour_set
@@ -583,7 +640,7 @@ class PLINTH_PG_environment(bpy.types.PropertyGroup):
     flatten_ground: bpy.props.BoolProperty(  # type: ignore[valid-type]
         name="Flatten ground",
         description="Lay the floor in the HDRI flat under the product so it looks like it is "
-        "standing there. Needs Background set to Lighting environment",
+        "standing there. Needs Background set to HDRI",
         get=_flatten_get,
         set=_flatten_set,
     )
@@ -918,6 +975,37 @@ class PLINTH_OT_env_open_hdri(_OpenImage, bpy.types.Operator):
         return {"FINISHED"}
 
 
+class PLINTH_OT_env_remove_hdri(bpy.types.Operator):
+    """Replace the HDRI with plain white."""
+
+    bl_idname = "plinth.env_remove_hdri"
+    bl_label = "Remove HDRI"
+    bl_description = (
+        "Surround and light the product with plain white instead of the HDRI. "
+        "Pick another colour, or the HDRI again, under Background"
+    )
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        world = context.scene.world
+        return (
+            _studio_poll()
+            and _writable(context)
+            and environment_image(world) is not None
+            and not rig.is_locked(world)
+        )
+
+    def execute(self, context: Any):
+        world = context.scene.world
+        rig.set_background_mode(world, env_core.MODE_COLOUR, hdri_lights=False)
+        if not rig.designed_lights(world):
+            return {"CANCELLED"}
+        world[env_core.KEY_HDRI_LIGHTS] = False
+        rig.set_background_colour(world, lighting_core.SHADER_WHITE)
+        return {"FINISHED"}
+
+
 class PLINTH_OT_env_reload_hdri(bpy.types.Operator):
     """Read the HDRI file again."""
 
@@ -1057,6 +1145,187 @@ class PLINTH_OT_env_pin_remove(_PinOperator, bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _grid_done(area: Any = None) -> None:
+    """The drag is over. The grid returns once the panel was drawn without it: a quick
+    click can end before that, and Blender would then ignore the next press."""
+    _GRID["done"] = True
+    if area is not None:
+        area.tag_redraw()
+
+
+def _grid_back() -> None:
+    _GRID["busy"] = _GRID["done"] = False
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "PROPERTIES":
+                area.tag_redraw()
+
+
+def _pin_grid_press(_self: Any, value: int) -> None:
+    """A press on the invisible grid: remember the cell and start the drag.
+
+    Blender is still inside the pressed button here. Starting an operator now can free that
+    button under it and crash, so the drag starts from a timer, right after the event.
+    """
+    if _GRID["busy"]:
+        return
+    context = bpy.context
+    _GRID["cell"] = (int(value) % PIN_GRID_STRIDE, int(value) // PIN_GRID_STRIDE)
+    _GRID["busy"], _GRID["done"] = True, False
+    window, area, region = context.window, context.area, context.region
+
+    def start() -> None:
+        try:
+            with context.temp_override(window=window, area=area, region=region):
+                result = bpy.ops.plinth.env_pin_drag("INVOKE_DEFAULT", True)
+        except Exception:  # noqa: BLE001
+            result = {"CANCELLED"}
+        if "RUNNING_MODAL" not in result:
+            _grid_done(area)
+
+    bpy.app.timers.register(start, first_interval=0.0)
+
+
+class PLINTH_OT_env_pin_drag(bpy.types.Operator):
+    """Drag a light pin on the HDRI picture."""
+
+    bl_idname = "plinth.env_pin_drag"
+    bl_label = "Drag Light Pin"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context: Any) -> bool:
+        return _studio_poll() and _writable(context)
+
+    def _pin_at(
+        self,
+        pins: list[Any],
+        active: Any,
+        u: float,
+        v: float,
+        columns: int,
+        rows: int,
+    ) -> Any:
+        """The pin under the press: the active one, else the topmost."""
+        pressed = env_core.pin_direction(*env_core.picture_angles(u, v, self.rotation))
+        for pin in (active, *reversed(pins)):
+            if pin is None:
+                continue
+            pu, pv = env_core.picture_uv(
+                pin.inputs["Azimuth"].default_value,
+                pin.inputs["Elevation"].default_value,
+                self.rotation,
+            )
+            across = abs((u - pu + 0.5) % 1.0 - 0.5) * columns
+            down = abs(v - pv) * rows
+            inside = rig.pin_covers(pin, pressed)
+            # A small pin is easy to miss, so its neighbouring cells count too.
+            if inside or (across < 1.5 and down < 1.5):
+                return pin
+        return None
+
+    def _stop(self, restore: bool) -> None:
+        _grid_done(self.area)
+        try:
+            if restore and self.node is not None:
+                self.node.inputs["Azimuth"].default_value = self.start_angles[0]
+                self.node.inputs["Elevation"].default_value = self.start_angles[1]
+            if restore and self.env is not None:
+                self.env["pin"] = self.prev_pin
+        except Exception:  # noqa: BLE001
+            pass
+
+    def cancel(self, _context: Any) -> None:
+        """Blender ended the drag itself, for example because a file was opened."""
+        _grid_done()
+
+    def invoke(self, context: Any, event: Any) -> set[str]:
+        self.area = context.area
+        self.node = None
+        self.env = None
+        self.prev_pin = ""
+        self.start_angles = (0.0, 0.0)
+        self.rotation = 0.0
+        self.start: tuple[float, float, float, float] = (0.0, 0.0, 0, 0)
+        try:
+            world = context.scene.world if context.scene is not None else None
+            node = active_pin(world)
+            if (
+                node is None
+                or not is_backdrop_world(world)
+                or rig.is_locked(world)
+                or not _writable(context)
+            ):
+                return {"CANCELLED"}
+            env = context.window_manager.plinth_env
+            self.env = env
+            self.prev_pin = str(env.get("pin", ""))
+            columns, rows = _GRID["size"]
+            column, row = _GRID["cell"]
+            u = (column + 0.5) / columns
+            v = 1.0 - (row + 0.5) / rows
+            self.rotation = rotation_radians(world) or 0.0
+            hit = self._pin_at(rig.light_pins(world), node, u, v, columns, rows)
+            if hit is not None:
+                node = hit
+                env["pin"] = node.name
+                u, v = env_core.picture_uv(
+                    node.inputs["Azimuth"].default_value,
+                    node.inputs["Elevation"].default_value,
+                    self.rotation,
+                )
+            self.node = node
+            self.start_angles = (
+                float(node.inputs["Azimuth"].default_value),
+                float(node.inputs["Elevation"].default_value),
+            )
+            self.start = (u, v, float(event.mouse_x), float(event.mouse_y))
+            if hit is None:
+                # Pressed away from a pin: the active pin jumps there.
+                azimuth, elevation = env_core.picture_angles(u, v, self.rotation)
+                node.inputs["Azimuth"].default_value = azimuth
+                node.inputs["Elevation"].default_value = elevation
+            _GRID["busy"], _GRID["done"] = True, False
+            if self.area is not None:
+                self.area.tag_redraw()
+            if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                # A quick click: the button was let go before the drag could start.
+                self._stop(restore=False)
+                return {"FINISHED"}
+            context.window_manager.modal_handler_add(self)
+            return {"RUNNING_MODAL"}
+        except Exception:  # noqa: BLE001
+            self._stop(restore=True)
+            return {"CANCELLED"}
+
+    def modal(self, context: Any, event: Any) -> set[str]:
+        try:
+            if event.type == "MOUSEMOVE":
+                node = self.node
+                if node is None:
+                    raise RuntimeError("no pin to drag")
+                u, v, x, y = self.start
+                width = max(float(_GRID["width"]), 1.0)
+                across = (u + (event.mouse_x - x) / width) % 1.0
+                down = v + (event.mouse_y - y) / (width / 2.0)
+                down = max(0.0, min(1.0, down))
+                azimuth, elevation = env_core.picture_angles(across, down, self.rotation)
+                node.inputs["Azimuth"].default_value = azimuth
+                node.inputs["Elevation"].default_value = elevation
+                if self.area is not None:
+                    self.area.tag_redraw()
+            elif event.type == "LEFTMOUSE" and event.value == "RELEASE":
+                self._stop(restore=False)
+                return {"FINISHED"}
+            elif event.type in {"ESC", "RIGHTMOUSE"}:
+                self._stop(restore=True)
+                return {"CANCELLED"}
+        except Exception:  # noqa: BLE001
+            self._stop(restore=True)
+            return {"CANCELLED"}
+        return {"RUNNING_MODAL"}
+
+
 class PLINTH_UL_light_pins(bpy.types.UIList):
     """The light pins: the pin nodes among the world's nodes, by label."""
 
@@ -1112,7 +1381,14 @@ class PLINTH_FH_hdri(bpy.types.FileHandler):
 
 
 def follow_scene(scene: Any) -> None:
-    """Keep the backplate crop on the render frame and the flat floor under the model."""
+    """Keep the backplate crop on the render frame and the flat floor under the model.
+
+    Files from older builds also get their light pins separated from the HDRI's Brightness,
+    and Shape, Stretch and Angle for them.
+    """
+    rig.update_pin_groups()
+    for item in bpy.data.worlds:
+        rig.separate_pins(item)
     world = scene.world
     if world is None or world.library is not None:
         return
@@ -1123,7 +1399,7 @@ def follow_scene(scene: Any) -> None:
 
 @bpy.app.handlers.persistent
 def _on_depsgraph_update(scene: Any, *_args: Any) -> None:
-    # Only in the Studio: opening a file elsewhere in Blender changes nothing. Both calls
+    # Only in the Studio: opening a file elsewhere in Blender changes nothing. These calls
     # write only when a value is stale, so the update they cause ends here.
     if not _studio_poll() or bpy.app.is_job_running("RENDER"):
         return
@@ -1139,6 +1415,55 @@ def _draw_custom_world(layout: Any) -> None:
     """Shown for a world whose nodes the tab cannot map to its controls."""
     layout.label(text="This environment has custom nodes", icon=icons.INFO)
     layout.operator("plinth.env_add", icon=icons.ADD)
+
+
+def _grid_allowed(context: Any, world: Any) -> bool:
+    """Whether the HDRI Editor page may draw the drag grid over the picture."""
+    return (
+        world is not None
+        and context.window_manager.plinth_env.page == PAGE_EDITOR
+        and is_backdrop_world(world)
+        and active_pin(world) is not None
+        and not rig.is_locked(world)
+        and _writable(context)
+    )
+
+
+def _draw_picture(layout: Any, context: Any, world: Any, icon_id: int) -> None:
+    """The HDRI picture, as wide as the panel, with the drag grid over it when allowed."""
+    unit = 20.0 * context.preferences.system.ui_scale
+    units = max(1, min(16, int(context.region.width / unit - 2.6)))
+    columns, rows = units * 2, units
+    _GRID["size"], _GRID["width"] = (columns, rows), units * unit
+    col = layout.column(align=True)
+    if _GRID["busy"] and _GRID["done"] and not bpy.app.timers.is_registered(_grid_back):
+        bpy.app.timers.register(_grid_back, first_interval=0.0)
+    if _grid_allowed(context, world) and not _GRID["busy"]:
+        over = col.column(align=True)
+        over.ui_units_y = 0.01  # Takes no room, so the picture is drawn over it.
+        over.emboss = "NONE"
+        gap = over.column()
+        gap.ui_units_y = units / 4  # Empty quarter above a 2:1 picture in a square icon.
+        gap.label(text="")
+        for row in range(rows):
+            line = over.row(align=True)
+            line.alignment = "CENTER"
+            line.scale_y = 0.5
+            line = line.row(align=True)
+            line.ui_units_x = units
+            for column in range(columns):
+                cell = line.row(align=True)
+                cell.scale_x = 1.0
+                cell.prop_enum(
+                    context.window_manager,
+                    "plinth_pin_cell",
+                    f"{column}_{row}",
+                    text="",
+                    icon="BLANK1",
+                )
+    picture = col.column()
+    picture.ui_units_y = units * 0.75
+    picture.template_icon(icon_value=icon_id, scale=units)
 
 
 class PLINTH_PT_environments(bpy.types.Panel):
@@ -1183,10 +1508,11 @@ class PLINTH_PT_environments(bpy.types.Panel):
         env = context.window_manager.plinth_env
         col = layout.column(align=True)
         col.use_property_decorate = False
-        if image is not None or rig.light_pins(world):
+        designed = rig.designed_lights(world)
+        if image is not None or designed or rig.light_pins(world):
             icon_id = preview_icon_id(world)
             if icon_id:
-                col.template_icon(icon_value=icon_id, scale=PREVIEW_SCALE)
+                _draw_picture(layout, context, world, icon_id)
             elif rig.thumbnail_ready(image):
                 col.label(text="The HDRI file is missing", icon=icons.WARNING)
             else:
@@ -1195,14 +1521,19 @@ class PLINTH_PT_environments(bpy.types.Panel):
         if env.page != PAGE_SETTINGS:
             return
         row = layout.row(align=True)
-        if image is not None:
+        if designed:
+            gradient = env.background_mode == env_core.MODE_GRADIENT
+            row.label(text="Gradient, no HDRI" if gradient else "Plain colour, no HDRI")
+        elif image is not None:
             name = row.row(align=True)
             name.enabled = not rig.is_locked(world)
             name.prop(image, "name", text="")
         else:
             row.label(text="No HDRI")
         row.operator("plinth.env_open_hdri", text="", icon=icons.OPEN_FILE)
-        row.operator("plinth.env_reload_hdri", text="", icon=icons.RELOAD)
+        if image is not None and not designed:
+            row.operator("plinth.env_reload_hdri", text="", icon=icons.RELOAD)
+            row.operator("plinth.env_remove_hdri", text="", icon=icons.CLEAR)
 
 
 class _EnvironmentPanel:
@@ -1241,11 +1572,14 @@ class PLINTH_PT_environment_adjustments(_EnvironmentPanel, bpy.types.Panel):
         env = context.window_manager.plinth_env
         col = self.column()
         col.enabled = not rig.is_locked(world)
+        designed = rig.designed_lights(world)
         sub = col.column()
-        sub.active = env.background_on
+        sub.active = env.background_on or designed
         # Signed EV (Stage 05 presets sit below 0 EV): a plain number field, not a slider.
         sub.prop(context.window_manager.plinth_ui, "environment_brightness", text="Brightness")
         sub = sub.column()
+        if designed:
+            return  # Contrast and the switch belong to the HDRI.
         sub.enabled = environment_image(world) is not None
         sub.prop(env, "contrast", slider=True)
         col.prop(env, "background_on")
@@ -1262,7 +1596,8 @@ class PLINTH_PT_environment_transform(_EnvironmentPanel, bpy.types.Panel):
         world = context.scene.world
         env = context.window_manager.plinth_env
         col = self.column()
-        has_picture = environment_image(world) is not None or bool(rig.light_pins(world))
+        has_hdri = environment_image(world) is not None and not rig.designed_lights(world)
+        has_picture = has_hdri or bool(rig.light_pins(world))
         col.enabled = has_picture and not rig.is_locked(world)
         # A Cycles world is infinitely large: these need the flat floor to mean anything.
         sub = col.column()
@@ -1273,7 +1608,7 @@ class PLINTH_PT_environment_transform(_EnvironmentPanel, bpy.types.Panel):
 
 
 class PLINTH_PT_environment_background(_EnvironmentPanel, bpy.types.Panel):
-    """Background: what the camera sees behind the product."""
+    """Background: what surrounds the product, or only what the camera sees behind it."""
 
     bl_idname = "PLINTH_PT_environment_background"
     bl_label = "Background"
@@ -1302,6 +1637,9 @@ class PLINTH_PT_environment_background(_EnvironmentPanel, bpy.types.Panel):
             else:
                 row.label(text="No picture")
             row.operator("plinth.env_open_backplate", text="", icon=icons.OPEN_FILE)
+        designed = mode in (env_core.MODE_COLOUR, env_core.MODE_GRADIENT)
+        if designed and environment_image(world) is not None:
+            col.prop(env, "hdri_lights")
 
 
 class PLINTH_PT_environment_ground(_EnvironmentPanel, bpy.types.Panel):
@@ -1391,8 +1729,14 @@ class PLINTH_PT_environment_pins(_EnvironmentPanel, bpy.types.Panel):
         # The node's own inputs, so the values can be undone and keyframed like any other.
         col = self.column()
         col.active = not node.mute
-        for name in (*rig.PIN_FLOATS, rig.PIN_LIGHT_COLOUR):
-            col.prop(node.inputs[name], "default_value", text=name.removeprefix("Light "))
+        stretched = rig.pin_values(node)["Stretch"] > env_core.PIN_ROUND
+        turns = stretched or rig.pin_shape(node) == env_core.PIN_SHAPE_BOX
+        for name in (rig.PIN_SHAPE, *rig.PIN_FLOATS, rig.PIN_LIGHT_COLOUR):
+            if name not in node.inputs:
+                continue  # A pin linked from a file of an older build.
+            row = col.row()
+            row.active = name != "Angle" or turns
+            row.prop(node.inputs[name], "default_value", text=name.removeprefix("Light "))
 
 
 def ensure_panel_order() -> None:
@@ -1407,12 +1751,14 @@ _CLASSES: tuple[type[Any], ...] = (
     PLINTH_OT_env_lock,
     PLINTH_OT_env_remove,
     PLINTH_OT_env_open_hdri,
+    PLINTH_OT_env_remove_hdri,
     PLINTH_OT_env_reload_hdri,
     PLINTH_OT_env_open_backplate,
     PLINTH_OT_env_add_ground,
     PLINTH_OT_env_pin_add,
     PLINTH_OT_env_pin_duplicate,
     PLINTH_OT_env_pin_remove,
+    PLINTH_OT_env_pin_drag,
     PLINTH_UL_light_pins,
     PLINTH_FH_hdri,
     PLINTH_PG_environment,
@@ -1442,6 +1788,16 @@ def register() -> None:
             )
         except Exception:  # noqa: BLE001
             pass
+    if not hasattr(bpy.types.WindowManager, "plinth_pin_cell"):
+        try:
+            bpy.types.WindowManager.plinth_pin_cell = bpy.props.EnumProperty(  # type: ignore[attr-defined]
+                items=PIN_GRID_ITEMS,
+                get=lambda _self: 0,
+                set=_pin_grid_press,
+                options={"SKIP_SAVE"},
+            )
+        except Exception:  # noqa: BLE001
+            pass
     if _on_depsgraph_update not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(_on_depsgraph_update)
 
@@ -1454,6 +1810,14 @@ def unregister() -> None:
         bpy.app.timers.unregister(_build_pending)
     _PENDING.clear()
     _SHOWN.clear()
+    if bpy.app.timers.is_registered(_grid_back):
+        bpy.app.timers.unregister(_grid_back)
+    _GRID["busy"] = _GRID["done"] = False
+    if hasattr(bpy.types.WindowManager, "plinth_pin_cell"):
+        try:
+            delattr(bpy.types.WindowManager, "plinth_pin_cell")
+        except Exception:  # noqa: BLE001
+            pass
     if _PREVIEWS is not None:
         bpy.utils.previews.remove(_PREVIEWS)
         _PREVIEWS = None

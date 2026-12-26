@@ -12,21 +12,24 @@ import math
 
 # A locked environment (custom property on the world) keeps its settings and can't be removed.
 KEY_LOCKED = "plinth_locked"
+# Set when the user wants the HDRI to keep lighting the product behind a colour or gradient.
+KEY_HDRI_LIGHTS = "plinth_hdri_lights"
 
 # ---------------------------------------------------------------------------
-# Background modes (what the camera sees; the HDRI lights the scene in every mode)
+# Background modes. Colour and Gradient replace the HDRI, or are only a backdrop for the
+# camera while the HDRI keeps lighting the product.
 
 MODE_LIGHTING = "LIGHTING"
 MODE_COLOUR = "COLOUR"
 MODE_GRADIENT = "GRADIENT"
 MODE_BACKPLATE = "BACKPLATE"
 BACKGROUND_MODES: tuple[tuple[str, str, str], ...] = (
-    (MODE_LIGHTING, "Lighting environment", "The camera sees the HDRI that lights the scene"),
-    (MODE_COLOUR, "Colour", "The camera sees one colour; the HDRI still lights the scene"),
+    (MODE_LIGHTING, "HDRI", "The HDRI surrounds and lights the product"),
+    (MODE_COLOUR, "Colour", "One colour surrounds and lights the product, instead of the HDRI"),
     (
         MODE_GRADIENT,
         "Gradient",
-        "The camera sees a bottom-to-top gradient; the HDRI still lights the scene",
+        "A bottom-to-top gradient surrounds and lights the product, instead of the HDRI",
     ),
     (
         MODE_BACKPLATE,
@@ -115,6 +118,17 @@ PIN_MAX_SIZE = math.radians(180.0)
 PIN_SIZE = math.radians(30.0)
 PIN_SOFTNESS = 0.3
 PIN_BRIGHTNESS = 10.0
+# How many times longer than wide a pin is: 1 is round, more makes a strip with round ends.
+PIN_ROUND = 1.0
+PIN_MAX_STRETCH = 20.0
+# Pin shapes, as their names show in the menu.
+PIN_SHAPE_ROUND = "Round"
+PIN_SHAPE_BOX = "Box"
+PIN_SHAPE_RING = "Ring"
+PIN_SHAPES = (PIN_SHAPE_ROUND, PIN_SHAPE_BOX, PIN_SHAPE_RING)
+# The middle of a ring's band and half its width, as parts of the radius.
+PIN_RING_MIDDLE = 0.8
+PIN_RING_HALF_WIDTH = 0.2
 # A hard edge still needs a little width: the smooth step divides by it.
 PIN_MIN_SOFTNESS = 0.01
 
@@ -131,9 +145,59 @@ def pin_angles(direction: tuple[float, float, float]) -> tuple[float, float]:
     return math.atan2(y, x), math.atan2(z, math.hypot(x, y))
 
 
+def pin_half_line(size: float, stretch: float) -> float:
+    """Half the length of the line that a stretched pin is drawn around (0 when round)."""
+    return min(math.pi, 0.5 * size * max(0.0, stretch - PIN_ROUND))
+
+
+def pin_axes(
+    azimuth: float, elevation: float, angle: float
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Unit directions along and across a stretched pin.
+
+    Angle 0 lies flat; a positive angle turns it anticlockwise in the picture.
+    """
+    right = (math.sin(azimuth), -math.cos(azimuth), 0.0)
+    up = (
+        -math.sin(elevation) * math.cos(azimuth),
+        -math.sin(elevation) * math.sin(azimuth),
+        math.cos(elevation),
+    )
+    cos, sin = math.cos(angle), math.sin(angle)
+    along = tuple(cos * r + sin * u for r, u in zip(right, up, strict=True))
+    across = tuple(cos * u - sin * r for r, u in zip(right, up, strict=True))
+    return along, across  # type: ignore[return-value]
+
+
 def next_pin_name(names: list[str]) -> str:
     """``Pin 1``, ``Pin 2``... the first number not in use."""
     number = 1
     while f"Pin {number}" in names:
         number += 1
     return f"Pin {number}"
+
+
+# ---------------------------------------------------------------------------
+# Picture: the HDRI as the product sees it, with the world's rotation rolled in.
+# A world azimuth ``a`` shows HDRI azimuth ``a + rotation``, so an HDRI angle appears
+# in the picture at ``azimuth - rotation``. Pixels are bottom row first.
+
+
+def wrap_angle(angle: float) -> float:
+    """The angle in -pi..pi."""
+    return (angle + math.pi) % (2.0 * math.pi) - math.pi
+
+
+def picture_uv(azimuth: float, elevation: float, rotation: float) -> tuple[float, float]:
+    """Picture position (u, v) of an HDRI azimuth and elevation (radians)."""
+    u = (0.5 - (azimuth - rotation) / (2.0 * math.pi)) % 1.0
+    v = 0.5 + elevation / math.pi
+    return u, v
+
+
+def picture_angles(u: float, v: float, rotation: float) -> tuple[float, float]:
+    """HDRI azimuth (-pi..pi) and elevation (-pi/2..pi/2) at picture position (u, v)."""
+    azimuth = wrap_angle(2.0 * math.pi * (0.5 - u) + rotation)
+    limit = math.pi / 2.0
+    elevation = max(-limit, min(limit, (v - 0.5) * math.pi))
+    return azimuth, elevation
