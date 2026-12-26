@@ -118,6 +118,17 @@ PIN_MAX_SIZE = math.radians(180.0)
 PIN_SIZE = math.radians(30.0)
 PIN_SOFTNESS = 0.3
 PIN_BRIGHTNESS = 10.0
+# How many times longer than wide a pin is: 1 is round, more makes a strip with round ends.
+PIN_ROUND = 1.0
+PIN_MAX_STRETCH = 20.0
+# Pin shapes, as their names show in the menu.
+PIN_SHAPE_ROUND = "Round"
+PIN_SHAPE_BOX = "Box"
+PIN_SHAPE_RING = "Ring"
+PIN_SHAPES = (PIN_SHAPE_ROUND, PIN_SHAPE_BOX, PIN_SHAPE_RING)
+# The middle of a ring's band and half its width, as parts of the radius.
+PIN_RING_MIDDLE = 0.8
+PIN_RING_HALF_WIDTH = 0.2
 # A hard edge still needs a little width: the smooth step divides by it.
 PIN_MIN_SOFTNESS = 0.01
 
@@ -132,6 +143,30 @@ def pin_angles(direction: tuple[float, float, float]) -> tuple[float, float]:
     """Azimuth and elevation of a direction (the opposite of ``pin_direction``)."""
     x, y, z = direction
     return math.atan2(y, x), math.atan2(z, math.hypot(x, y))
+
+
+def pin_half_line(size: float, stretch: float) -> float:
+    """Half the length of the line that a stretched pin is drawn around (0 when round)."""
+    return min(math.pi, 0.5 * size * max(0.0, stretch - PIN_ROUND))
+
+
+def pin_axes(
+    azimuth: float, elevation: float, angle: float
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Unit directions along and across a stretched pin.
+
+    Angle 0 lies flat; a positive angle turns it anticlockwise in the picture.
+    """
+    right = (math.sin(azimuth), -math.cos(azimuth), 0.0)
+    up = (
+        -math.sin(elevation) * math.cos(azimuth),
+        -math.sin(elevation) * math.sin(azimuth),
+        math.cos(elevation),
+    )
+    cos, sin = math.cos(angle), math.sin(angle)
+    along = tuple(cos * r + sin * u for r, u in zip(right, up, strict=True))
+    across = tuple(cos * u - sin * r for r, u in zip(right, up, strict=True))
+    return along, across  # type: ignore[return-value]
 
 
 def next_pin_name(names: list[str]) -> str:

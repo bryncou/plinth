@@ -327,18 +327,25 @@ def thumbnail_with_pins(
         azimuth = -2.0 * np.pi * ((np.arange(width) + 0.5) / width - 0.5)
         elevation = np.pi * ((np.arange(height) + 0.5) / height - 0.5)[:, None]
         for node in pins:
-            values = {name: node.inputs[name].default_value for name in PIN_FLOATS}
+            values = pin_values(node)
             # The picture shows world azimuths: a pin sits at its azimuth - rotation.
             pin_azimuth = core.wrap_angle(values["Azimuth"] - rotation)
-            across = np.cos(elevation) * np.cos(values["Elevation"])
-            cosine = across * np.cos(azimuth - pin_azimuth)
-            cosine = cosine + np.sin(elevation) * np.sin(values["Elevation"])
-            angle = np.arccos(cosine.clip(-1.0, 1.0))
+            flat = np.cos(elevation)
+            rays = np.stack(
+                np.broadcast_arrays(
+                    flat * np.cos(azimuth), flat * np.sin(azimuth), np.sin(elevation)
+                ),
+                axis=2,
+            )
+            shape = pin_shape(node)
+            angle = _pin_distance(rays, values, shape, pin_azimuth)
             outer = values["Size"] / 2.0
             if node == active:
                 ring = np.abs(angle - outer) < np.pi / height
             if node.mute:
                 continue
+            if shape == core.PIN_SHAPE_RING:
+                angle = np.abs(angle - core.PIN_RING_MIDDLE * outer) / core.PIN_RING_HALF_WIDTH
             edge = outer * max(values["Softness"], core.PIN_MIN_SOFTNESS)
             mask = ((outer - angle) / edge).clip(0.0, 1.0)
             mask = mask * mask * (3.0 - 2.0 * mask)
@@ -451,18 +458,98 @@ def ensure_mapping(world: Any) -> Any:
 # ---------------------------------------------------------------------------
 # Light pins
 
-PIN_FLOATS = ("Azimuth", "Elevation", "Size", "Softness", "Brightness")
+PIN_SHAPE = "Shape"
+PIN_FLOATS = ("Azimuth", "Elevation", "Size", "Stretch", "Angle", "Softness", "Brightness")
+# What a pin from a build without these inputs does.
+_PIN_MISSING = {"Stretch": core.PIN_ROUND, "Angle": 0.0}
+
+
+def pin_values(node: Any) -> dict[str, float]:
+    """The number settings of a pin node."""
+    values = {}
+    for name in PIN_FLOATS:
+        socket = node.inputs.get(name)
+        values[name] = float(socket.default_value) if socket else _PIN_MISSING.get(name, 0.0)
+    return values
+
+
+def pin_shape(node: Any) -> str:
+    socket = node.inputs.get(PIN_SHAPE)
+    shape = socket.default_value if socket is not None else ""
+    return shape if shape in core.PIN_SHAPES else core.PIN_SHAPE_ROUND
+
+
+def _pin_distance(
+    rays: np.ndarray, values: dict[str, float], shape: str, azimuth: float
+) -> np.ndarray:
+    """How far each unit direction is from the pin's middle, as the shape measures it: the
+    pin is everything up to half its Size. The hole of a ring counts as the ring."""
+    centre = np.array(core.pin_direction(azimuth, values["Elevation"]))
+    along, across = core.pin_axes(azimuth, values["Elevation"], values["Angle"])
+    half = core.pin_half_line(values["Size"], values["Stretch"])
+    forward = rays @ centre
+    side = np.abs(rays @ np.array(along))
+    to_end = np.arccos((side * np.sin(half) + forward * np.cos(half)).clip(-1.0, 1.0))
+    to_line = np.arcsin(np.abs(rays @ np.array(across)).clip(0.0, 1.0))
+    way = np.arctan2(side, forward)
+    if shape == core.PIN_SHAPE_BOX:
+        return np.maximum(way - half, to_line)
+    return np.where(way < half, to_line, to_end)
+
+
+def pin_covers(node: Any, direction: tuple[float, float, float]) -> bool:
+    """Whether the pin's light reaches the unit ``direction`` (in the HDRI's own space)."""
+    values = pin_values(node)
+    distance = _pin_distance(np.array(direction), values, pin_shape(node), values["Azimuth"])
+    return float(distance) <= values["Size"] / 2.0
+
+
+def _is_pin_group(group: Any) -> bool:
+    # Appending from another file can add a number: "Plinth Light Pin.001".
+    return group.name == PIN_GROUP or group.name.rpartition(".")[0] == PIN_GROUP
+
+
+def update_pin_groups() -> bool:
+    """Give the pins of files from build v15 or older Shape, Stretch and Angle; they stay round."""
+    changed = False
+    for group in bpy.data.node_groups:
+        if _is_pin_group(group) and group.library is None:
+            if PIN_SHAPE not in group.interface.items_tree:
+                _build_pin_group(group)
+                changed = True
+                for world in bpy.data.worlds:
+                    for node in light_pins(world):
+                        if node.node_tree == group:  # New inputs start at zero.
+                            node.inputs[PIN_SHAPE].default_value = core.PIN_SHAPE_ROUND
+                            for name, value in _PIN_MISSING.items():
+                                node.inputs[name].default_value = value
+    return changed
 
 
 def _pin_group() -> Any:
-    """Adds a round, soft-edged light around one direction to the incoming colour."""
+    update_pin_groups()
     group = bpy.data.node_groups.get(PIN_GROUP)
-    if group is not None:
-        return group
-    group = bpy.data.node_groups.new(PIN_GROUP, "ShaderNodeTree")
+    if group is None:
+        group = bpy.data.node_groups.new(PIN_GROUP, "ShaderNodeTree")
+        _build_pin_group(group)
+    return group
+
+
+def _build_pin_group(group: Any) -> None:
+    """Adds a soft-edged light around one direction to the incoming colour: a round, box
+    or ring shape that can be stretched into a strip. Existing inputs keep their values."""
     face, links = group.interface, group.links
-    face.new_socket("Color", in_out="INPUT", socket_type="NodeSocketColor")
-    face.new_socket("Vector", in_out="INPUT", socket_type="NodeSocketVector")
+    existing = {
+        item.name
+        for item in face.items_tree
+        if item.item_type == "SOCKET" and item.in_out == "INPUT"
+    }
+    group.nodes.clear()
+    if not existing:
+        face.new_socket("Color", in_out="INPUT", socket_type="NodeSocketColor")
+        face.new_socket("Vector", in_out="INPUT", socket_type="NodeSocketVector")
+    if PIN_SHAPE not in existing:
+        face.new_socket(PIN_SHAPE, in_out="INPUT", socket_type="NodeSocketMenu")
     half = math.pi / 2.0
     for name, subtype, default, low, high, tip in (
         ("Azimuth", "ANGLE", 0.0, -math.pi, math.pi, "Where the light is around the product"),
@@ -475,19 +562,31 @@ def _pin_group() -> Any:
             core.PIN_MAX_SIZE,
             "How wide the light is, seen from the product",
         ),
+        (
+            "Stretch",
+            "NONE",
+            core.PIN_ROUND,
+            core.PIN_ROUND,
+            core.PIN_MAX_STRETCH,
+            "How many times longer than wide the light is; 1 is round",
+        ),
+        ("Angle", "ANGLE", 0.0, -math.pi, math.pi, "Turns a stretched light; 0 lies flat"),
         ("Softness", "FACTOR", core.PIN_SOFTNESS, 0.0, 1.0, "How much the edge fades out"),
         ("Brightness", "NONE", core.PIN_BRIGHTNESS, 0.0, 1.0e6, "How bright the light is"),
     ):
+        if name in existing:
+            continue
         socket = face.new_socket(name, in_out="INPUT", socket_type="NodeSocketFloat")
         socket.subtype = subtype
         socket.default_value = default
         socket.min_value = low
         socket.max_value = high
         socket.description = tip
-    socket = face.new_socket(PIN_LIGHT_COLOUR, in_out="INPUT", socket_type="NodeSocketColor")
-    socket.default_value = lighting_core.SHADER_WHITE
-    socket.description = "Colour of the light"
-    face.new_socket("Color", in_out="OUTPUT", socket_type="NodeSocketColor")
+    if not existing:
+        socket = face.new_socket(PIN_LIGHT_COLOUR, in_out="INPUT", socket_type="NodeSocketColor")
+        socket.default_value = lighting_core.SHADER_WHITE
+        socket.description = "Colour of the light"
+        face.new_socket("Color", in_out="OUTPUT", socket_type="NodeSocketColor")
     column = 0
 
     def add(idname: str, name: str, operation: str = "", *inputs: Any) -> Any:
@@ -508,15 +607,75 @@ def _pin_group() -> Any:
 
     source = add("NodeGroupInput", "Input").outputs
     flat = scalar("Flat", "COSINE", source["Elevation"])
-    x = scalar("X", "MULTIPLY", flat, scalar("Cos", "COSINE", source["Azimuth"]))
-    y = scalar("Y", "MULTIPLY", flat, scalar("Sin", "SINE", source["Azimuth"]))
+    cos = scalar("Cos", "COSINE", source["Azimuth"])
+    sin = scalar("Sin", "SINE", source["Azimuth"])
+    x = scalar("X", "MULTIPLY", flat, cos)
+    y = scalar("Y", "MULTIPLY", flat, sin)
     z = scalar("Z", "SINE", source["Elevation"])
     centre = add("ShaderNodeCombineXYZ", "Pin Direction", "", x, y, z).outputs["Vector"]
     ray = add("ShaderNodeVectorMath", "Ray", "NORMALIZE", source["Vector"]).outputs["Vector"]
-    cosine = add("ShaderNodeVectorMath", "Cosine", "DOT_PRODUCT", ray, centre).outputs["Value"]
-    cosine = scalar("At most 1", "MINIMUM", scalar("At least -1", "MAXIMUM", cosine, -1.0), 1.0)
-    angle = scalar("Angle from Pin", "ARCCOSINE", cosine)
     outer = scalar("Radius", "MULTIPLY", source["Size"], 0.5)
+
+    def dot(name: str, direction: Any) -> Any:
+        return add("ShaderNodeVectorMath", name, "DOT_PRODUCT", ray, direction).outputs["Value"]
+
+    # The pin's own flat direction (to the right in the picture) and up, then turned by Angle.
+    right = add(
+        "ShaderNodeCombineXYZ", "Right", "", sin, scalar("-Cos", "MULTIPLY", cos, -1.0), 0.0
+    ).outputs["Vector"]
+    up = add("ShaderNodeVectorMath", "Up", "CROSS_PRODUCT", right, centre).outputs["Vector"]
+    turn_cos = scalar("Turn Cos", "COSINE", source["Angle"])
+    turn_sin = scalar("Turn Sin", "SINE", source["Angle"])
+    to_right, to_up, forward = dot("To Right", right), dot("To Up", up), dot("Forward", centre)
+    along = scalar(
+        "Along",
+        "ADD",
+        scalar("Along Right", "MULTIPLY", to_right, turn_cos),
+        scalar("Along Up", "MULTIPLY", to_up, turn_sin),
+    )
+    across = scalar(
+        "Across",
+        "SUBTRACT",
+        scalar("Across Up", "MULTIPLY", to_up, turn_cos),
+        scalar("Across Right", "MULTIPLY", to_right, turn_sin),
+    )
+    # A line of this half length through the centre; the light is everything near it.
+    longer = scalar("Extra Length", "SUBTRACT", source["Stretch"], core.PIN_ROUND)
+    longer = scalar("Never Shorter", "MAXIMUM", longer, 0.0)
+    line = scalar("Half Line", "MINIMUM", scalar("Line", "MULTIPLY", outer, longer), math.pi)
+    side = scalar("Side", "ABSOLUTE", along)
+    cosine = scalar(
+        "End Cosine",
+        "ADD",
+        scalar("End Side", "MULTIPLY", side, scalar("Line Sin", "SINE", line)),
+        scalar("End Forward", "MULTIPLY", forward, scalar("Line Cos", "COSINE", line)),
+    )
+    cosine = scalar("At most 1", "MINIMUM", scalar("At least -1", "MAXIMUM", cosine, -1.0), 1.0)
+    to_end = scalar("Angle from End", "ARCCOSINE", cosine)
+    sine = scalar("Line Sine", "MINIMUM", scalar("Off Line", "ABSOLUTE", across), 1.0)
+    to_line = scalar("Angle from Line", "ARCSINE", sine)
+    way = scalar("Way", "ARCTAN2", side, forward)
+    beside = scalar("Beside Line", "LESS_THAN", way, line)
+    pick = add("ShaderNodeMix", "Nearest")
+    pick.data_type = "FLOAT"
+    for name, value in (("Factor", beside), ("A", to_end), ("B", to_line)):
+        links.new(value, pick.inputs[name])
+    round_angle = pick.outputs["Result"]
+    box = scalar("Box", "MAXIMUM", scalar("Past Line", "SUBTRACT", way, line), to_line)
+    band = scalar("Ring Middle", "MULTIPLY", outer, core.PIN_RING_MIDDLE)
+    band = scalar("Off Ring", "ABSOLUTE", scalar("From Ring", "SUBTRACT", round_angle, band))
+    ring = scalar("Ring", "DIVIDE", band, core.PIN_RING_HALF_WIDTH)
+    shapes = add("GeometryNodeMenuSwitch", "Shape")
+    shapes.data_type = "FLOAT"
+    shapes.enum_items.clear()
+    for name in core.PIN_SHAPES:
+        shapes.enum_items.new(name)
+    links.new(source[PIN_SHAPE], shapes.inputs["Menu"])
+    for name, value in zip(core.PIN_SHAPES, (round_angle, box, ring), strict=True):
+        links.new(value, shapes.inputs[name])
+    face.items_tree[PIN_SHAPE].default_value = core.PIN_SHAPE_ROUND
+    face.items_tree[PIN_SHAPE].description = "Outline of the light"
+    angle = shapes.outputs["Output"]
     soft = scalar("Softness at least", "MAXIMUM", source["Softness"], core.PIN_MIN_SOFTNESS)
     inner = scalar("Hard Radius", "MULTIPLY", outer, scalar("Hard Part", "SUBTRACT", 1.0, soft))
     edge = add("ShaderNodeMapRange", "Edge")
@@ -531,14 +690,12 @@ def _pin_group() -> Any:
     total = add("ShaderNodeVectorMath", "Add", "ADD", source["Color"], light.outputs["Vector"])
     sink = add("NodeGroupOutput", "Output")
     links.new(total.outputs["Vector"], sink.inputs["Color"])
-    return group
 
 
 def is_pin(node: Any) -> bool:
     if node is None or node.bl_idname != "ShaderNodeGroup" or node.node_tree is None:
         return False
-    # Appending from another file can add a number: "Plinth Light Pin.001".
-    return node.node_tree.name.rpartition(".")[0] == PIN_GROUP or node.node_tree.name == PIN_GROUP
+    return _is_pin_group(node.node_tree)
 
 
 def light_pins(world: Any) -> list[Any]:
@@ -680,6 +837,7 @@ def add_pin(scene: Any, world: Any, copy_of: Any = None) -> Any:
     node = tree.nodes.new("ShaderNodeGroup")
     node.node_tree = _pin_group()
     node.name = PIN_GROUP
+    node.inputs[PIN_SHAPE].default_value = core.PIN_SHAPE_ROUND
     node.label = core.next_pin_name(names)
     node.location = (-20.0 + 20.0 * len(names), 520.0 + 260.0 * len(names))
     if target.is_linked:
@@ -693,8 +851,9 @@ def add_pin(scene: Any, world: Any, copy_of: Any = None) -> Any:
         node.inputs["Azimuth"].default_value = azimuth
         node.inputs["Elevation"].default_value = elevation
     else:
-        for name in (*PIN_FLOATS, PIN_LIGHT_COLOUR):
-            node.inputs[name].default_value = copy_of.inputs[name].default_value
+        for name in (PIN_SHAPE, *PIN_FLOATS, PIN_LIGHT_COLOUR):
+            if name in copy_of.inputs:
+                node.inputs[name].default_value = copy_of.inputs[name].default_value
     return node
 
 

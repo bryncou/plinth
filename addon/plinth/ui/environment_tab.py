@@ -25,7 +25,6 @@ from typing import TYPE_CHECKING, Any
 
 import bpy
 import bpy.utils.previews
-from mathutils import Vector
 
 from ..core import environment as env_core
 from ..core import lighting as lighting_core
@@ -160,7 +159,8 @@ def _pins_shown(world: Any) -> tuple:
         (
             node == active,
             node.mute,
-            *(node.inputs[name].default_value for name in rig.PIN_FLOATS),
+            rig.pin_shape(node),
+            *rig.pin_values(node).values(),
             *node.inputs[rig.PIN_LIGHT_COLOUR].default_value,
         )
         for node in rig.light_pins(world)
@@ -221,7 +221,8 @@ def preview_icon_id(world: Any) -> int:
     if world is None or _PREVIEWS is None:
         return 0
     image = environment_image(world)
-    if image is None or rig.thumbnail_ready(image):
+    # A colour or gradient that replaces the HDRI doesn't need the HDRI's pixels.
+    if image is None or rig.designed_lights(world) or rig.thumbnail_ready(image):
         return build_preview(world)
     if world.name not in _PENDING:
         _PENDING.add(world.name)
@@ -1206,7 +1207,7 @@ class PLINTH_OT_env_pin_drag(bpy.types.Operator):
         rows: int,
     ) -> Any:
         """The pin under the press: the active one, else the topmost."""
-        pressed = Vector(env_core.pin_direction(*env_core.picture_angles(u, v, self.rotation)))
+        pressed = env_core.pin_direction(*env_core.picture_angles(u, v, self.rotation))
         for pin in (active, *reversed(pins)):
             if pin is None:
                 continue
@@ -1217,12 +1218,7 @@ class PLINTH_OT_env_pin_drag(bpy.types.Operator):
             )
             across = abs((u - pu + 0.5) % 1.0 - 0.5) * columns
             down = abs(v - pv) * rows
-            centre = Vector(
-                env_core.pin_direction(
-                    pin.inputs["Azimuth"].default_value, pin.inputs["Elevation"].default_value
-                )
-            )
-            inside = pressed.angle(centre) <= pin.inputs["Size"].default_value / 2.0
+            inside = rig.pin_covers(pin, pressed)
             # A small pin is easy to miss, so its neighbouring cells count too.
             if inside or (across < 1.5 and down < 1.5):
                 return pin
@@ -1387,8 +1383,10 @@ class PLINTH_FH_hdri(bpy.types.FileHandler):
 def follow_scene(scene: Any) -> None:
     """Keep the backplate crop on the render frame and the flat floor under the model.
 
-    Files from older builds also get their light pins separated from the HDRI's Brightness.
+    Files from older builds also get their light pins separated from the HDRI's Brightness,
+    and Shape, Stretch and Angle for them.
     """
+    rig.update_pin_groups()
     for item in bpy.data.worlds:
         rig.separate_pins(item)
     world = scene.world
@@ -1731,8 +1729,14 @@ class PLINTH_PT_environment_pins(_EnvironmentPanel, bpy.types.Panel):
         # The node's own inputs, so the values can be undone and keyframed like any other.
         col = self.column()
         col.active = not node.mute
-        for name in (*rig.PIN_FLOATS, rig.PIN_LIGHT_COLOUR):
-            col.prop(node.inputs[name], "default_value", text=name.removeprefix("Light "))
+        stretched = rig.pin_values(node)["Stretch"] > env_core.PIN_ROUND
+        turns = stretched or rig.pin_shape(node) == env_core.PIN_SHAPE_BOX
+        for name in (rig.PIN_SHAPE, *rig.PIN_FLOATS, rig.PIN_LIGHT_COLOUR):
+            if name not in node.inputs:
+                continue  # A pin linked from a file of an older build.
+            row = col.row()
+            row.active = name != "Angle" or turns
+            row.prop(node.inputs[name], "default_value", text=name.removeprefix("Light "))
 
 
 def ensure_panel_order() -> None:

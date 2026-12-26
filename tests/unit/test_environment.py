@@ -48,6 +48,24 @@ def test_pin_angles_and_names() -> None:
     assert env.next_pin_name(["Pin 1", "Rim", "Pin 3"]) == "Pin 2"
 
 
+def test_stretched_pin_axes_and_length() -> None:
+    # In the middle of the picture: flat runs to the right, a quarter turn stands up.
+    along, across = env.pin_axes(0.0, 0.0, 0.0)
+    assert along == pytest.approx((0.0, -1.0, 0.0)) and across == pytest.approx((0.0, 0.0, 1.0))
+    along, _across = env.pin_axes(0.0, 0.0, math.pi / 2.0)
+    assert along == pytest.approx((0.0, 0.0, 1.0))
+    for angles in ((0.9, 0.5, 0.3), (-2.0, -1.2, 2.0)):
+        axes = (env.pin_direction(*angles[:2]), *env.pin_axes(*angles))
+        for i, first in enumerate(axes):
+            for j, second in enumerate(axes):
+                dot = sum(a * b for a, b in zip(first, second, strict=True))
+                assert dot == pytest.approx(float(i == j), abs=1.0e-12)
+    # Round pins have no line; the longest strip closes a ring.
+    assert env.pin_half_line(0.5, 1.0) == env.pin_half_line(0.5, 0.0) == 0.0
+    assert env.pin_half_line(0.5, 5.0) == pytest.approx(1.0)
+    assert env.pin_half_line(3.0, 20.0) == pytest.approx(math.pi)
+
+
 def test_picture_uv_and_angles_are_inverse() -> None:
     for rotation in (0.0, 0.5, math.pi / 2.0, -2.0):
         for azimuth in (0.0, 0.9, -2.0, math.pi - 0.01, -math.pi + 0.01):

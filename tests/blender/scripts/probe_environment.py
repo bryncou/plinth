@@ -506,11 +506,52 @@ def pin_radiance(world, vectors: np.ndarray) -> np.ndarray:
                 math.sin(elevation),
             )
         )
-        angle = np.arccos((vectors @ centre).clip(-1.0, 1.0))
+        # A stretched pin is every direction near a line: try many points of that line.
+        stretch, turn = (node.inputs[name].default_value for name in ("Stretch", "Angle"))
+        right = np.array((math.sin(azimuth), -math.cos(azimuth), 0.0))
+        along = math.cos(turn) * right + math.sin(turn) * np.cross(right, centre)
+        half = min(math.pi, size / 2.0 * (stretch - 1.0))
+        steps = np.linspace(-half, half, 201 if half > 0.0 else 1)
+        points = np.cos(steps)[:, None] * centre + np.sin(steps)[:, None] * along
+        angle = np.arccos((vectors @ points.T).max(axis=-1).clip(-1.0, 1.0))
+        shape = node.inputs["Shape"].default_value
+        if shape == "Ring":
+            angle = np.abs(angle - 0.8 * size / 2.0) / 0.2
+        elif shape != "Round":
+            # Longitude and latitude, with the line as the equator.
+            side = np.abs(np.degrees(np.arctan2(vectors @ along, vectors @ centre)))
+            past = np.radians((side - math.degrees(half)).clip(0.0, None))
+            high = np.abs(np.arcsin((vectors @ np.cross(along, centre)).clip(-1.0, 1.0)))
+            angle = np.maximum(past, high)
         step = ((size / 2.0 - angle) / (size / 2.0 * max(softness, 0.01))).clip(0.0, 1.0)
         colour = np.array(node.inputs["Light Colour"].default_value[:3])
         total += (step * step * (3.0 - 2.0 * step) * brightness)[..., None] * colour
     return total
+
+
+def check_older_pins() -> None:
+    """Pins from a build without Stretch keep their settings and look, and get Stretch."""
+    scene = reset()
+    rig, tab, _builder, _core = modules()
+    tab._studio_poll = lambda: False
+    rig.set_hdri(scene, image_from("Old HDRI", np.full((32, 64, 3), 0.1)))
+    world = scene.world
+    pin = rig.add_pin(scene, world)
+    pin.inputs["Size"].default_value = 1.0
+    pin.inputs["Brightness"].default_value = 3.0
+    before = render(scene, "older_before")
+    group = pin.node_tree
+    for name in ("Stretch", "Angle", "Shape"):
+        group.interface.remove(group.interface.items_tree[name])
+    assert "Stretch" not in pin.inputs and rig.pin_values(pin)["Stretch"] == 1.0
+    assert rig.thumbnail_with_pins(world) is not None
+    tab.follow_scene(scene)
+    assert pin.node_tree == group and not rig.update_pin_groups()
+    assert pin.inputs["Stretch"].default_value == 1.0 and pin.inputs["Angle"].default_value == 0.0
+    assert pin.inputs["Size"].default_value == 1.0 and pin.inputs["Brightness"].default_value == 3.0
+    assert pin.inputs["Shape"].default_value == "Round"
+    assert np.abs(render(scene, "older_after") - before).max() < 1.0e-3
+    print("ENVIRONMENT_OLDER_PINS_OK")
 
 
 def check_light_pins() -> None:
@@ -542,6 +583,16 @@ def check_light_pins() -> None:
     second.inputs["Azimuth"].default_value = -2.0
     second.inputs["Elevation"].default_value = -0.4
     second.inputs["Softness"].default_value = 0.0
+    second.inputs["Size"].default_value = 0.3
+    second.inputs["Stretch"].default_value = 7.0
+    second.inputs["Angle"].default_value = 0.6
+    second.inputs["Shape"].default_value = "Box"
+    assert bpy.ops.plinth.env_pin_duplicate() == {"FINISHED"}  # Copies the shape as well.
+    third = tab.active_pin(world)
+    assert abs(third.inputs["Stretch"].default_value - 7.0) < 1.0e-6
+    assert abs(third.inputs["Angle"].default_value - 0.6) < 1.0e-6
+    assert third.inputs["Shape"].default_value == "Box"
+    assert bpy.ops.plinth.env_pin_remove() == {"FINISHED"}
     # Pins stay when Contrast changes, and the HDRI is still found behind them.
     env.contrast = 1.0
     assert rig.hdri_image(world).name == "Pin HDRI"
@@ -566,12 +617,42 @@ def check_light_pins() -> None:
         error = float(np.abs(got - wanted).mean() / wanted.mean())
         assert error < 0.02, (turn, error)
     env.rotation = 0.0
+    core_env = rig.core
     # The preview draws them where they are: the pin's centre is brighter than without it.
     with_pins = rig.thumbnail_with_pins(world, pin)
     column = int((0.5 - 0.9 / (2.0 * math.pi)) * 256)
     row = int((0.5 + 0.5 / math.pi) * 128)
     gain = with_pins[row, column] - rig.thumbnail(rig.hdri_image(world))[row, column]
     assert gain[0] > 0.05, gain
+    # It shows the strip where the camera sees it, and a press on the strip grabs that pin.
+    pin.mute = True
+    second.inputs["Size"].default_value = 0.6
+    for shape in rig.core.PIN_SHAPES:
+        second.inputs["Shape"].default_value = shape
+        for stretch in (1.0, 3.0):
+            second.inputs["Stretch"].default_value = stretch
+            added = pin_radiance(world, vectors)
+            got = render(scene, f"pin_{shape}_{stretch}")[:, :, :3]
+            wanted = plain + added
+            error = float(np.abs(got - wanted).mean() / wanted.mean())
+            # A pixel is wide next to the soft edge of a ring, which the maths doesn't average.
+            assert error < 0.06, (shape, stretch, error)
+            drawn = rig.thumbnail_with_pins(world)[:, :, 0]
+            drawn = drawn - rig.thumbnail(rig.hdri_image(world))[:, :, 0]
+            seen = added[:, :, 0] > 0.5
+            wrong = ((drawn > 0.02) != seen).mean()
+            assert seen.sum() > 100 and wrong < 0.01, (shape, stretch, seen.sum(), wrong)
+    second.inputs["Size"].default_value = 0.3
+    second.inputs["Stretch"].default_value = 7.0
+    pin.mute = False
+    ends = []
+    for way in (-1.0, 1.0):
+        reach = way * 0.8  # The line is 0.9 long each way.
+        along = np.array(core_env.pin_axes(-2.0, -0.4, 0.6)[0])
+        point = np.cos(reach) * np.array(core_env.pin_direction(-2.0, -0.4))
+        ends.append(tuple(point + np.sin(reach) * along))
+    assert all(rig.pin_covers(second, end) and not rig.pin_covers(pin, end) for end in ends)
+    assert not rig.pin_covers(second, core_env.pin_direction(-2.0, 0.3))
     # Switched off, a pin does nothing; removed, the world is as it was.
     pin.mute = second.mute = True
     muted = render(scene, "pins_muted")[:, :, :3]
@@ -621,6 +702,10 @@ def check_colour_environment() -> None:
     lit = white[product].mean(axis=0)
     assert np.ptp(lit) < 0.01 and lit[1] > 0.5, lit
     assert rig.thumbnail_with_pins(world)[:, :, :3].min() > 0.99
+    # The picture doesn't wait for a hidden HDRI, for example in a file that was just opened.
+    tab._forget_preview(rig.hdri_image(world))
+    tab.preview_icon_id(world)
+    assert world.name not in tab._PENDING
 
     # Brightness belongs to the colour now; the HDRI keeps its own.
     ui.environment_brightness = -2.0
@@ -819,6 +904,16 @@ def check_live_thumbnail() -> None:
         lambda: set_input("Elevation", 0.4),
     )
     check("Pin Size", lambda: set_input("Size", 0.5), lambda: set_input("Size", 1.0))
+    check("Pin Stretch", lambda: set_input("Stretch", 2.0), lambda: set_input("Stretch", 1.0))
+    set_input("Stretch", 2.0)
+    check("Pin Angle", lambda: set_input("Angle", 1.0), lambda: set_input("Angle", 0.0))
+    set_input("Stretch", 1.0)
+    for shape in ("Box", "Ring"):
+        check(
+            f"Pin {shape}",
+            lambda shape=shape: set_input("Shape", shape),
+            lambda: set_input("Shape", "Round"),
+        )
     check(
         "Pin Softness",
         lambda: set_input("Softness", 1.0),
@@ -921,6 +1016,7 @@ check_ground_from_below()
 check_worlds_and_preview()
 check_lock()
 check_light_pins()
+check_older_pins()
 check_colour_environment()
 check_only_a_pin()
 check_live_thumbnail()
