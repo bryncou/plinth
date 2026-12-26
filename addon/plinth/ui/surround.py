@@ -79,6 +79,12 @@ def _theme_view_3d():
         return None
 
 
+def selection_colour() -> tuple[float, ...] | None:
+    """The colour Blender outlines a selected object with (read only), None without a theme."""
+    theme = _theme_view_3d()
+    return tuple(theme.object_selected)[:3] if theme is not None else None
+
+
 def _active_workspace():
     """The active workspace (``bpy.context.workspace`` first, then the window's workspace)."""
     try:

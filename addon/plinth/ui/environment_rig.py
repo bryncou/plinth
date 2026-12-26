@@ -34,6 +34,7 @@ from mathutils import Euler, Vector
 from ..core import environment as core
 from ..core import lighting as lighting_core
 from . import lighting_builder as builder
+from . import surround
 
 BACKGROUND_NODE = "Backdrop Background"
 HDRI_NODE = "Backdrop HDRI"
@@ -323,7 +324,7 @@ def thumbnail_with_pins(
     if not designed and not lighting_on(world):
         picture = picture * 0.25
     pins = light_pins(world)
-    ring = np.zeros((height, width), dtype=bool)
+    outline = np.zeros((height, width), dtype=np.float32)
     if pins:
         azimuth = -2.0 * np.pi * ((np.arange(width) + 0.5) / width - 0.5)
         elevation = np.pi * ((np.arange(height) + 0.5) / height - 0.5)[:, None]
@@ -342,7 +343,9 @@ def thumbnail_with_pins(
             angle = _pin_distance(rays, values, shape, pin_azimuth)
             outer = values["Size"] / 2.0
             if node == active:
-                ring = np.abs(angle - outer) < np.pi / height
+                # Just outside the light, two pixels wide with smooth edges.
+                pixels = (angle - outer) * height / np.pi
+                outline = (1.5 - np.abs(pixels - 1.0)).clip(0.0, 1.0).astype(np.float32)
             if node.mute:
                 continue
             if shape == core.PIN_SHAPE_RING:
@@ -357,10 +360,13 @@ def thumbnail_with_pins(
             picture = picture * (1.0 - alpha) + display[None, None, :] * alpha
     result = np.ones((height, width, 4), dtype=np.float32)
     result[:, :, :3] = picture.clip(0.0, 1.0)
-    # The ring stays visible on bright and dark parts of the picture.
-    dark = result[:, :, :3].mean(axis=2) < 0.5
-    result[ring & dark, :3] = 1.0
-    result[ring & ~dark, :3] = 0.0
+    if outline.any():
+        # A white or black outline would look like part of the light.
+        colour = np.array(
+            surround.selection_colour() or lighting_core.SHADER_WHITE[:3], dtype=np.float32
+        )
+        alpha = outline[:, :, None]
+        result[:, :, :3] = result[:, :, :3] * (1.0 - alpha) + colour * alpha
     return result
 
 

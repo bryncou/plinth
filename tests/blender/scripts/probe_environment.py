@@ -971,6 +971,12 @@ def check_live_thumbnail() -> None:
         lambda: setattr(pin, "mute", True),
         lambda: setattr(pin, "mute", False),
     )
+    # The selected pin's outline has the theme's selection colour, not a white one.
+    chosen = np.array(bpy.context.preferences.themes[0].view_3d.object_selected[:3])
+    with_outline = rig.thumbnail_with_pins(world, pin)[:, :, :3]
+    without = rig.thumbnail_with_pins(world)[:, :, :3]
+    assert (np.abs(with_outline - chosen).max(axis=2) < 0.02).sum() > 50
+    assert (np.abs(without - chosen).max(axis=2) < 0.02).sum() == 0
     # A dark HDRI looks dark and one brighter than white still shows its detail.
     for value, low, high in ((0.05, 0.2, 0.3), (0.5, 0.68, 0.78), (8.0, 0.99, 1.0)):
         image = image_from(f"Even {value}", np.full((64, 128, 3), value))
