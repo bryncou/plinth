@@ -791,6 +791,43 @@ def check_only_a_pin() -> None:
     pin.inputs["Brightness"].default_value = 20.0
     dark = product("pin_dark_hdri")
     assert dark > 0.1, dark
+    # Each setting of the pin changes the light on the product, not only the picture.
+    scene.cycles.samples = 64
+    pin.inputs["Shape"].default_value = "Box"
+    pin.inputs["Stretch"].default_value = 3.0
+
+    part = product_mask(scene)
+
+    def lit() -> np.ndarray:
+        return render(scene, "pin_setting")[:, :, :3][part]
+
+    start = lit()
+    noise_seed, scene.cycles.seed = scene.cycles.seed, 7
+    noise = float(np.abs(lit() - start).mean())
+    scene.cycles.seed = noise_seed
+    for name, value in (
+        ("Azimuth", pin.inputs["Azimuth"].default_value + 0.6),
+        ("Elevation", 0.1),
+        ("Size", 0.3),
+        ("Stretch", 1.0),
+        ("Angle", 1.4),
+        ("Shape", "Ring"),
+        ("Softness", 1.0),
+        ("Brightness", 5.0),
+        ("Light Colour", (1.0, 0.2, 0.1, 1.0)),
+    ):
+        socket = pin.inputs[name]
+        old = (
+            socket.default_value if isinstance(value, (str, float)) else tuple(socket.default_value)
+        )
+        socket.default_value = value
+        change = float(np.abs(lit() - start).mean())
+        socket.default_value = old
+        print("ENVIRONMENT_PIN_LIGHT", name, round(change, 4), "noise", round(noise, 4))
+        assert change > 2.0 * noise, (name, change, noise)
+    scene.cycles.samples = 16
+    pin.inputs["Shape"].default_value = "Round"
+    pin.inputs["Stretch"].default_value = 1.0
     env.background_on = False
     off = product("pin_hdri_off")
     assert abs(off - dark) < 0.02, (off, dark)
@@ -934,6 +971,12 @@ def check_live_thumbnail() -> None:
         lambda: setattr(pin, "mute", True),
         lambda: setattr(pin, "mute", False),
     )
+    # A dark HDRI looks dark and one brighter than white still shows its detail.
+    for value, low, high in ((0.05, 0.2, 0.3), (0.5, 0.68, 0.78), (8.0, 0.99, 1.0)):
+        image = image_from(f"Even {value}", np.full((64, 128, 3), value))
+        image.pack()
+        shown = rig.thumbnail(image)[:, :, :3]
+        assert low <= shown.min() and shown.max() <= high, (value, shown.min(), shown.max())
     print("ENVIRONMENT_THUMBNAIL_OK")
 
 

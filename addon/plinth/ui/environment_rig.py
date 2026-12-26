@@ -181,11 +181,12 @@ def _analyse(image: Any) -> None:
     pixels = pixels[:, :, :3]
 
     # Thumbnail: nearest rows and columns, exposed so the brightest 2 % just clip.
+    # Never brightened: a dark HDRI has to look dark, like the light it gives.
     rows = (np.arange(THUMB_SIZE[1]) + 0.5) * height / THUMB_SIZE[1]
     cols = (np.arange(THUMB_SIZE[0]) + 0.5) * width / THUMB_SIZE[0]
     small = np.nan_to_num(pixels[rows.astype(int)][:, cols.astype(int)]).clip(0.0)
     if image.is_float:
-        exposure = max(float(np.quantile(small.max(axis=2), 0.98)), 1.0e-6)
+        exposure = max(float(np.quantile(small.max(axis=2), 0.98)), 1.0)
         linear = small / exposure
     else:
         # A display-encoded picture (a PNG) is converted, so the same sums hold.
